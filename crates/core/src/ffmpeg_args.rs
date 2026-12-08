@@ -737,7 +737,11 @@ mod tests {
     use crate::recording::RecordingTarget;
 
     fn ffmpeg() -> PathBuf {
-        PathBuf::from(r"C:\Tools\ffmpeg.exe")
+        if cfg!(windows) {
+            PathBuf::from(r"C:\Tools\ffmpeg.exe")
+        } else {
+            PathBuf::from("/opt/tools/ffmpeg")
+        }
     }
 
     fn region() -> Rect {
@@ -847,7 +851,7 @@ mod tests {
                         };
                         let command = command_video(&request);
                         let args = strings(&command);
-                        assert_eq!(command.program(), Path::new(r"C:\Tools\ffmpeg.exe"));
+                        assert_eq!(command.program(), ffmpeg().as_path());
                         assert_eq!(
                             value_after(&args, "-c:v"),
                             Some(encoder.name()),
@@ -1536,7 +1540,7 @@ mod tests {
             Err(error) => panic!("detection was rejected: {error}"),
         };
         assert_eq!(strings(&command), ["-hide_banner", "-encoders"]);
-        assert_eq!(command.program(), Path::new(r"C:\Tools\ffmpeg.exe"));
+        assert_eq!(command.program(), ffmpeg().as_path());
     }
 
     #[test]

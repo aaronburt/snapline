@@ -146,6 +146,15 @@ impl AudioPort for FakeAudio {
     }
 }
 
+/// An absolute FFmpeg path in the host's own style.
+fn test_ffmpeg() -> PathBuf {
+    if cfg!(windows) {
+        PathBuf::from(r"C:\Tools\ffmpeg.exe")
+    } else {
+        PathBuf::from("/opt/tools/ffmpeg")
+    }
+}
+
 fn pipe(index: u32, source: AudioSource) -> AudioPipe {
     AudioPipe {
         source,
@@ -407,7 +416,7 @@ impl Fixture {
             converted: (kind == RecordedKind::Gif)
                 .then(|| self.directory.path().join("capture.gif")),
             settings: SessionSettings {
-                ffmpeg: PathBuf::from(r"C:\Tools\ffmpeg.exe"),
+                ffmpeg: test_ffmpeg(),
                 frame_rate: VideoFrameRate::Fps30,
                 quality: VideoQuality::High,
                 format: VideoFormat::Mp4H264,
@@ -603,6 +612,7 @@ fn a_temporary_recording_is_not_published() {
         .is_empty());
 }
 
+#[cfg(windows)] // asserts Windows drive-letter paths and file URLs
 #[test]
 fn the_saved_notice_names_the_file_size_and_duration() {
     let saved = SavedRecording {
@@ -1034,7 +1044,10 @@ fn every_video_setting_reaches_the_request() {
     assert!(mapped.audio.system);
     assert!(mapped.audio.microphone);
     assert!(!mapped.border);
-    assert_eq!(mapped.ffmpeg, resolved.exe_dir.join("ffmpeg.exe"));
+    assert_eq!(
+        mapped.ffmpeg,
+        snapline_store::io::bundled_ffmpeg(&resolved.exe_dir)
+    );
 }
 
 #[test]
@@ -1057,7 +1070,7 @@ fn converting_a_recording_uses_the_palette_filter() {
     std::fs::write(&input, b"stub").expect("stub");
     let converted = convert_with(
         fixture.runner.as_ref(),
-        Path::new(r"C:\Tools\ffmpeg.exe"),
+        test_ffmpeg().as_path(),
         &input,
         &output,
         GifSettings::default(),
@@ -1081,7 +1094,7 @@ fn converting_a_missing_recording_reports_it() {
     let fixture = Fixture::new(Ok(target()), false, false);
     let error = convert_with(
         fixture.runner.as_ref(),
-        Path::new(r"C:\Tools\ffmpeg.exe"),
+        test_ffmpeg().as_path(),
         &fixture.directory.path().join("missing.mp4"),
         &fixture.directory.path().join("missing.gif"),
         GifSettings::default(),

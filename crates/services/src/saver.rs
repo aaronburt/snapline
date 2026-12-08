@@ -447,10 +447,16 @@ impl Saver {
 }
 
 pub fn file_url(path: &Path) -> String {
-    let mut url = String::from("file:///");
-    for character in path.to_string_lossy().chars() {
+    let text = path.to_string_lossy();
+    // `C:\a` becomes `file:///C:/a`; `/home/a` becomes `file:///home/a`.
+    let mut url = String::from(if text.starts_with('/') {
+        "file://"
+    } else {
+        "file:///"
+    });
+    for character in text.chars() {
         match character {
-            '\\' => url.push('/'),
+            '\\' if cfg!(windows) => url.push('/'),
             ' ' => url.push_str("%20"),
             '#' => url.push_str("%23"),
             '%' => url.push_str("%25"),
@@ -506,8 +512,15 @@ fn save_folder_message(folder: &Path, error: &std::io::Error) -> String {
     )
 }
 
+/// Expands the `%USERPROFILE%` token. Settings are written with Windows
+/// separators, so on other platforms they are converted to `/`.
 pub fn expand_profile(value: &str, profile: &Path) -> String {
-    value.replace("%USERPROFILE%", &profile.to_string_lossy())
+    let expanded = value.replace("%USERPROFILE%", &profile.to_string_lossy());
+    if cfg!(windows) {
+        expanded
+    } else {
+        expanded.replace('\\', "/")
+    }
 }
 
 pub fn step_enabled(steps: &[WorkflowStep], kind: WorkflowStepKind) -> bool {
@@ -1225,6 +1238,16 @@ mod tests {
         );
     }
 
+    #[cfg(not(windows))]
+    #[test]
+    fn unix_paths_become_file_urls_with_three_slashes() {
+        assert_eq!(
+            file_url(Path::new("/home/aaron/My Shots/a#b.png")),
+            "file:///home/aaron/My%20Shots/a%23b.png"
+        );
+    }
+
+    #[cfg(windows)]
     #[test]
     fn the_saved_notice_describes_the_capture_and_escapes_nothing_itself() {
         let notice = saved_notice(
@@ -1299,6 +1322,19 @@ mod tests {
         assert_eq!((tiny.width(), tiny.height()), (100, 50));
     }
 
+    #[cfg(not(windows))]
+    #[test]
+    fn profile_tokens_are_expanded_with_forward_slashes_off_windows() {
+        assert_eq!(
+            expand_profile(
+                "%USERPROFILE%\\Pictures\\Snapline",
+                Path::new("/home/aaron")
+            ),
+            "/home/aaron/Pictures/Snapline"
+        );
+    }
+
+    #[cfg(windows)]
     #[test]
     fn profile_tokens_are_expanded_in_the_save_folder() {
         assert_eq!(

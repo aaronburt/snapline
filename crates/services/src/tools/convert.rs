@@ -805,7 +805,11 @@ mod tests {
         fn new(input: ConvertInput, output: PathBuf) -> Self {
             Self {
                 input: Ok(input),
-                ffmpeg: PathBuf::from(r"C:\Tools\ffmpeg.exe"),
+                ffmpeg: PathBuf::from(if cfg!(windows) {
+                    r"C:\Tools\ffmpeg.exe"
+                } else {
+                    "/opt/tools/ffmpeg"
+                }),
                 output,
                 recorded: Mutex::new(Vec::new()),
             }

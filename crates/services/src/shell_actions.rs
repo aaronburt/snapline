@@ -228,7 +228,7 @@ mod tests {
         settings.general.save_folder = "%USERPROFILE%\\Pictures\\Snapline".to_owned();
         let folder = save_folder_path(&settings, &paths);
         assert!(!folder.to_string_lossy().contains("%USERPROFILE%"));
-        assert!(folder.to_string_lossy().ends_with("Pictures\\Snapline"));
+        assert!(folder.ends_with(Path::new("Pictures").join("Snapline")));
     }
 
     #[test]
