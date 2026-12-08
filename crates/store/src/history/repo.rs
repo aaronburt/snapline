@@ -633,6 +633,18 @@ mod tests {
         (directory, repo)
     }
 
+    /// A path under a fixed folder, written with the host's separator.
+    fn portable_path(name: &str) -> String {
+        std::path::Path::new(if cfg!(windows) {
+            "C:\\Pictures"
+        } else {
+            "/pictures"
+        })
+        .join(name)
+        .to_string_lossy()
+        .into_owned()
+    }
+
     fn capture(kind: CaptureKind, path: &str, created_at: i64) -> NewCapture {
         NewCapture {
             kind,
@@ -966,7 +978,7 @@ mod tests {
     fn get_returns_the_latest_upload() {
         let (_directory, mut repo) = repo();
         let id = repo
-            .record(capture(CaptureKind::Image, "C:\\Pictures\\a.png", BASE))
+            .record(capture(CaptureKind::Image, &portable_path("a.png"), BASE))
             .expect("record");
         let mut older = upload(id, UploadState::Failed, BASE + 10);
         older.dest_id = "s3".to_owned();
@@ -1276,8 +1288,12 @@ mod tests {
         let path = directory.path().join("history.db");
         {
             let mut repo = HistoryRepo::open_write(&path).expect("open");
-            repo.record(capture(CaptureKind::Image, "C:\\Pictures\\kept.png", BASE))
-                .expect("record");
+            repo.record(capture(
+                CaptureKind::Image,
+                &portable_path("kept.png"),
+                BASE,
+            ))
+            .expect("record");
             assert_eq!(repo.stats().expect("stats").count, 1);
         }
         {

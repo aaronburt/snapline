@@ -81,6 +81,26 @@ jobs:
       - name: Test
         run: cargo test --workspace -- --skip crash::tests::panic_child_process
 
+  # The portable crates must keep building and passing on Linux. The Windows
+  # shell, platform and overlay crates are not built here.
+  linux:
+    needs: changes
+    if: needs.changes.outputs.test == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Clippy
+        run: cargo clippy -p snapline-core -p snapline-store -p snapline-upload -p snapline-services -p snapline-ui --all-targets
+      - name: Test
+        run: cargo test -p snapline-core -p snapline-store -p snapline-upload -p snapline-services -p snapline-ui
+
   ui-e2e:
     needs: changes
     if: needs.changes.outputs.test == 'true'
@@ -258,7 +278,7 @@ jobs:
   # same tests when it lands on an identical tree.
   record-tested-tree:
     if: github.event_name == 'pull_request'
-    needs: [changes, lint, clippy, test, ui-e2e, package]
+    needs: [changes, lint, clippy, test, linux, ui-e2e, package]
     runs-on: ubuntu-latest
     steps:
       - name: Write tree
@@ -277,7 +297,7 @@ jobs:
       !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.deleted
       && needs.package.result == 'success' && needs.package.outputs.tag != ''
       && !contains(needs.*.result, 'failure')
-    needs: [changes, lint, clippy, test, package]
+    needs: [changes, lint, clippy, test, linux, package]
     runs-on: windows-latest
     permissions:
       contents: write

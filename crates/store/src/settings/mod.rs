@@ -291,7 +291,7 @@ mod tests {
             settings
                 .capture
                 .resolved_ffmpeg_path(Path::new("C:\\Apps\\Snapline")),
-            PathBuf::from("C:\\Apps\\Snapline\\ffmpeg.exe")
+            io::bundled_ffmpeg(Path::new("C:\\Apps\\Snapline"))
         );
         assert_eq!(settings.capture.gif_frame_rate, GifFrameRate::Fps15);
         assert_eq!(settings.capture.gif_max_width, GifMaxWidth::Px800);

@@ -145,7 +145,16 @@ fn write_atomic_with(
 }
 
 pub fn bundled_ffmpeg(exe_dir: &Path) -> PathBuf {
-    exe_dir.join("ffmpeg.exe")
+    #[cfg(windows)]
+    {
+        exe_dir.join("ffmpeg.exe")
+    }
+    #[cfg(not(windows))]
+    {
+        // Linux packages depend on the distribution's ffmpeg.
+        let _ = exe_dir;
+        PathBuf::from("/usr/bin/ffmpeg")
+    }
 }
 
 #[cfg(test)]
@@ -209,19 +218,27 @@ mod tests {
         );
         assert_eq!(
             paths.settings_file,
-            Path::new("C:\\Users\\Aaron\\AppData\\Roaming\\SnapLine\\settings.toml")
+            Path::new("C:\\Users\\Aaron\\AppData\\Roaming")
+                .join("SnapLine")
+                .join("settings.toml")
         );
         assert_eq!(
             paths.history_file,
-            Path::new("C:\\Users\\Aaron\\AppData\\Local\\SnapLine\\history.db")
+            Path::new("C:\\Users\\Aaron\\AppData\\Local")
+                .join("SnapLine")
+                .join("history.db")
         );
         assert_eq!(
             paths.webview2_dir,
-            Path::new("C:\\Users\\Aaron\\AppData\\Local\\SnapLine\\WebView2")
+            Path::new("C:\\Users\\Aaron\\AppData\\Local")
+                .join("SnapLine")
+                .join("WebView2")
         );
         assert_eq!(
             paths.captures_dir,
-            Path::new("C:\\Users\\Aaron\\Pictures\\Snapline")
+            Path::new("C:\\Users\\Aaron")
+                .join("Pictures")
+                .join("Snapline")
         );
     }
 

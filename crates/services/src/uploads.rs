@@ -1244,6 +1244,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)] // asserts Windows drive-letter paths and file URLs
     #[test]
     fn an_image_upload_notice_carries_the_link_thumbnail_and_buttons() {
         use snapline_core::ports::{NoticeButton, NoticeButtonTarget};
@@ -1282,6 +1283,7 @@ mod tests {
         );
     }
 
+    #[cfg(windows)] // asserts Windows drive-letter paths and file URLs
     #[test]
     fn an_upload_without_a_link_falls_back_to_the_folder() {
         let local = LocalCapture {
@@ -1296,6 +1298,7 @@ mod tests {
         assert!(upload_notice(&done_state("shot.png", None), None).is_none());
     }
 
+    #[cfg(windows)] // asserts Windows drive-letter paths and file URLs
     #[test]
     fn a_failed_image_upload_gets_a_final_notice_with_the_reason() {
         let mut state = done_state("shot.png", None);
