@@ -101,9 +101,44 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev
       - name: Clippy
-        run: cargo clippy -p snapline-core -p snapline-store -p snapline-upload -p snapline-services -p snapline-ui --all-targets
+        run: cargo clippy -p snapline-core -p snapline-store -p snapline-upload -p snapline-services -p snapline-ui -p snapline-linux -p snapline-app-linux --all-targets
       - name: Test
-        run: cargo test -p snapline-core -p snapline-store -p snapline-upload -p snapline-services -p snapline-ui
+        run: cargo test -p snapline-core -p snapline-store -p snapline-upload -p snapline-services -p snapline-ui -p snapline-linux -p snapline-app-linux
+
+  # Builds the .deb. Pull requests skip LTO like the Windows package job does.
+  linux-package:
+    needs: changes
+    if: needs.changes.outputs.test == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_RELEASE_LTO: ${{ github.event_name == 'pull_request' && 'off' || 'thin' }}
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ github.event_name == 'pull_request' && '16' || '1' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-package-${{ github.event_name == 'pull_request' && 'fast' || 'full' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install Slint build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev
+      - name: Build
+        run: cargo build --release -p snapline-app-linux
+      - name: Package
+        run: ./packaging/linux/build-deb.sh
+      - name: Check the package
+        run: |
+          dpkg-deb --info target/linux/*.deb
+          dpkg-deb --contents target/linux/*.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snapline-linux-deb
+          path: target/linux/*.deb
+          if-no-files-found: error
+          retention-days: 14
 
   ui-e2e:
     needs: changes
@@ -282,7 +317,7 @@ jobs:
   # same tests when it lands on an identical tree.
   record-tested-tree:
     if: github.event_name == 'pull_request'
-    needs: [changes, lint, clippy, test, linux, ui-e2e, package]
+    needs: [changes, lint, clippy, test, linux, linux-package, ui-e2e, package]
     runs-on: ubuntu-latest
     steps:
       - name: Write tree

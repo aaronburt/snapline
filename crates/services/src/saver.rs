@@ -448,7 +448,6 @@ impl Saver {
 
 pub fn file_url(path: &Path) -> String {
     let text = path.to_string_lossy();
-    // `C:\a` becomes `file:///C:/a`; `/home/a` becomes `file:///home/a`.
     let mut url = String::from(if text.starts_with('/') {
         "file://"
     } else {
@@ -512,8 +511,6 @@ fn save_folder_message(folder: &Path, error: &std::io::Error) -> String {
     )
 }
 
-/// Expands the `%USERPROFILE%` token. Settings are written with Windows
-/// separators, so on other platforms they are converted to `/`.
 pub fn expand_profile(value: &str, profile: &Path) -> String {
     let expanded = value.replace("%USERPROFILE%", &profile.to_string_lossy());
     if cfg!(windows) {

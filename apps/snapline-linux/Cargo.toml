@@ -1,0 +1,32 @@
+[package]
+name = "snapline-app-linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "SnapLine for Linux (Wayland): tray, main window and capture."
+
+[[bin]]
+name = "snapline-linux"
+path = "src/main.rs"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+snapline-core = { path = "../../crates/core" }
+snapline-store = { path = "../../crates/store" }
+snapline-upload = { path = "../../crates/upload" }
+snapline-services = { path = "../../crates/services" }
+snapline-ui = { path = "../../crates/ui-slint" }
+snapline-linux = { path = "../../crates/platform-linux" }
+ksni = { version = "=0.3.8", default-features = false, features = ["async-io", "blocking"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde_json.workspace = true
+crossbeam-channel.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tracing-appender.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

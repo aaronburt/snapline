@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=SnapLine
+GenericName=Screenshot tool
+Comment=Capture, annotate and share screenshots
+Exec=snapline %U
+Icon=snapline
+Terminal=false
+Categories=Utility;Graphics;
+Keywords=screenshot;capture;screen;upload;
+StartupWMClass=snapline
+Actions=capture-screen;
+
+[Desktop Action capture-screen]
+Name=Capture screen
+Exec=snapline --action capture_screen

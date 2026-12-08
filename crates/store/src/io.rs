@@ -25,9 +25,7 @@ impl Paths {
     pub fn discover() -> Result<Self, PathError> {
         let exe = env::current_exe().map_err(PathError::CurrentExe)?;
         let exe_dir = exe.parent().ok_or(PathError::NoExeDirectory)?;
-        let app_data = environment_path("APPDATA")?;
-        let local_app_data = environment_path("LOCALAPPDATA")?;
-        let user_profile = environment_path("USERPROFILE")?;
+        let (app_data, local_app_data, user_profile) = platform_folders()?;
         let portable = exe_dir.join("portable").is_file();
         Ok(Self::resolve(
             exe_dir,
@@ -105,6 +103,30 @@ pub enum PathError {
     MissingEnvironment(&'static str),
 }
 
+#[cfg(windows)]
+fn platform_folders() -> Result<(PathBuf, PathBuf, PathBuf), PathError> {
+    Ok((
+        environment_path("APPDATA")?,
+        environment_path("LOCALAPPDATA")?,
+        environment_path("USERPROFILE")?,
+    ))
+}
+
+#[cfg(not(windows))]
+fn platform_folders() -> Result<(PathBuf, PathBuf, PathBuf), PathError> {
+    let home = environment_path("HOME")?;
+    let config = xdg_folder("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
+    let data = xdg_folder("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local").join("share"));
+    Ok((config, data, home))
+}
+
+#[cfg(not(windows))]
+fn xdg_folder(name: &str) -> Option<PathBuf> {
+    env::var_os(name)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+}
+
 fn environment_path(name: &'static str) -> Result<PathBuf, PathError> {
     env::var_os(name)
         .map(PathBuf::from)
@@ -151,7 +173,6 @@ pub fn bundled_ffmpeg(exe_dir: &Path) -> PathBuf {
     }
     #[cfg(not(windows))]
     {
-        // Linux packages depend on the distribution's ffmpeg.
         let _ = exe_dir;
         PathBuf::from("/usr/bin/ffmpeg")
     }
