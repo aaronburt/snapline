@@ -5575,6 +5575,7 @@ dependencies = [
  "serde_json",
  "snapline-core",
  "snapline-linux",
+ "snapline-overlay-linux",
  "snapline-services",
  "snapline-store",
  "snapline-ui",
@@ -5622,6 +5623,18 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "windows",
+]
+
+[[package]]
+name = "snapline-overlay-linux"
+version = "0.1.0"
+dependencies = [
+ "i-slint-backend-testing",
+ "image",
+ "slint",
+ "slint-build",
+ "snapline-core",
+ "tracing",
 ]
 
 [[package]]

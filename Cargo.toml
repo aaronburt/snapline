@@ -6,6 +6,7 @@ members = [
     "crates/upload",
     "crates/platform-windows",
     "crates/platform-linux",
+    "crates/overlay-linux",
     "crates/overlay-windows",
     "crates/services",
     "crates/ui-slint",

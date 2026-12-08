@@ -1,0 +1,22 @@
+[package]
+name = "snapline-overlay-linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Region selection for Wayland: a full-screen window over a frozen screenshot."
+
+[target.'cfg(target_os = "linux")'.dependencies]
+snapline-core = { path = "../core" }
+slint = { version = "1.18.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "unstable-winit-030"] }
+tracing.workspace = true
+
+[target.'cfg(target_os = "linux")'.build-dependencies]
+slint-build = "1.18.1"
+
+[lints]
+workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+slint = { version = "1.18.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+i-slint-backend-testing = "=1.18.1"

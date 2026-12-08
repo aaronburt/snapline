@@ -11,14 +11,14 @@ The tray icon needs a StatusNotifier host. KDE has one; on GNOME install `gnome-
 ## What works
 
 - History, workflows, tools and settings in the main window.
-- Capture screen through the Screenshot portal. The first capture shows the desktop's permission prompt.
+- Capture screen and region capture through the Screenshot portal. The first capture shows the desktop's permission prompt. Region capture shows the screenshot full screen so you can drag the area (Esc or right click cancels).
 - Save, copy to clipboard, notifications and uploads (S3, GitHub Gist, custom HTTP).
 - Credentials in the desktop keyring (GNOME Keyring or KWallet).
 - Start at sign-in through an XDG autostart entry.
 
 ## Not there yet
 
-- Region capture (planned: a frozen-frame overlay), window capture and recording.
+- Window capture and recording, and picking a region on a second monitor (the overlay uses one screen).
 - Global hotkeys. Until then, bind a desktop shortcut to `snapline --action capture_screen`; the running instance receives the action.
 - SFTP uploads (known-hosts store), OCR, sounds.
 - Releases do not attach the `.deb` yet; CI builds it as the `snapline-linux-deb` artifact.
