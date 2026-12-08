@@ -633,7 +633,6 @@ mod tests {
         (directory, repo)
     }
 
-    /// A path under a fixed folder, written with the host's separator.
     fn portable_path(name: &str) -> String {
         std::path::Path::new(if cfg!(windows) {
             "C:\\Pictures"

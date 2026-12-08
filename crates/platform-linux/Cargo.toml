@@ -1,0 +1,19 @@
+[package]
+name = "snapline-linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Linux (Wayland) implementations of the platform ports: portals, notifications, clipboard, secrets."
+
+[target.'cfg(target_os = "linux")'.dependencies]
+snapline-core = { path = "../core" }
+thiserror.workspace = true
+tracing.workspace = true
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+ashpd = { version = "=0.14.3", default-features = false, features = ["async-io", "screenshot", "settings", "file_chooser", "open_uri"] }
+notify-rust = { version = "=4.19.0", default-features = false, features = ["z"] }
+oo7 = { version = "=0.7.3", default-features = false, features = ["async-std", "native_crypto"] }
+pollster = "=1.0.3"
+
+[lints]
+workspace = true

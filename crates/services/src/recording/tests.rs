@@ -146,7 +146,6 @@ impl AudioPort for FakeAudio {
     }
 }
 
-/// An absolute FFmpeg path in the host's own style.
 fn test_ffmpeg() -> PathBuf {
     if cfg!(windows) {
         PathBuf::from(r"C:\Tools\ffmpeg.exe")
@@ -612,7 +611,7 @@ fn a_temporary_recording_is_not_published() {
         .is_empty());
 }
 
-#[cfg(windows)] // asserts Windows drive-letter paths and file URLs
+#[cfg(windows)]
 #[test]
 fn the_saved_notice_names_the_file_size_and_duration() {
     let saved = SavedRecording {

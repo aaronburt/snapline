@@ -48,6 +48,10 @@ pub fn start(services: Services, host: Arc<dyn Host>) -> Result<UiHandle, String
                 .renderer_name("software".into())
                 .select();
             let failed = selected.is_err();
+            #[cfg(target_os = "linux")]
+            if !failed {
+                let _ = slint::set_xdg_app_id("snapline");
+            }
             let _ = ready.send(selected.map_err(|error| error.to_string()));
             if !failed {
                 if let Err(error) = slint::run_event_loop_until_quit() {
