@@ -6,6 +6,7 @@ pub mod capture;
 pub mod clipboard;
 pub mod codec;
 pub mod dialogs;
+pub mod hotkeys;
 pub mod notify;
 pub mod secrets;
 pub mod shell;

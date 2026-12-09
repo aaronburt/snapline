@@ -37,6 +37,9 @@ pub fn run() -> anyhow::Result<()> {
     let notifier = Arc::new(DesktopNotifier::new(activation_handler(shell.clone())));
     let services = build_services(&paths, notifier.clone(), &shell)?;
     shell.set_services(services.clone());
+    if let Err(error) = services.hotkeys().on_settings_changed() {
+        tracing::warn!(%error, "the hotkeys could not be registered");
+    }
 
     let (exit, wait) = mpsc::channel::<()>();
     let _keep_alive = exit.clone();
@@ -84,7 +87,14 @@ fn build_services(
     notifier: Arc<DesktopNotifier>,
     shell: &Shell,
 ) -> anyhow::Result<Services> {
-    let services = Services::with_paths(paths.clone())?.with_file_picker(Arc::new(FilePicker));
+    let hotkey_shell = shell.clone();
+    let hotkeys = crate::hotkeys::PortalHotkeys::start(
+        move |action| run_action(&hotkey_shell, &action),
+        notifier.clone(),
+    )?;
+    let services = Services::with_paths(paths.clone())?
+        .with_file_picker(Arc::new(FilePicker))
+        .with_hotkey_input(Arc::new(hotkeys));
     let settings = services.settings_snapshot()?;
     let secrets: Arc<dyn snapline_core::ports::SecretStore + Send + Sync> =
         Arc::new(LinuxSecretStore::new());
@@ -251,6 +261,7 @@ pub fn apply_settings_update(services: &Services, patch: Value) -> Result<Settin
         .settings_snapshot()
         .map_err(|error| error.to_string())?;
     let was_launch = before.general.launch_at_signin;
+    let affects_hotkeys = touches_hotkeys(&patch);
     let response = services
         .settings()
         .handle(SettingsReq::Update { patch })
@@ -268,11 +279,26 @@ pub fn apply_settings_update(services: &Services, patch: Value) -> Result<Settin
                 if let Err(error) = services.update_settings(&revert) {
                     tracing::error!(%error, "could not revert start at sign-in");
                 }
+                if affects_hotkeys {
+                    let _ = services.hotkeys().on_settings_changed();
+                }
                 return Err("SnapLine could not update the start-at-sign-in setting.".to_owned());
             }
         }
     }
+    if affects_hotkeys {
+        services
+            .hotkeys()
+            .on_settings_changed()
+            .map_err(|error| error.to_string())?;
+    }
     Ok(response)
+}
+
+fn touches_hotkeys(patch: &Value) -> bool {
+    patch
+        .as_object()
+        .is_some_and(|object| object.contains_key("hotkeys") || object.contains_key("workflows"))
 }
 
 struct NoCountdown;
@@ -354,5 +380,24 @@ impl HistoryHost for LinuxHistoryHost {
 
     fn recycle_file(&self, path: &Path) -> Result<(), ServiceError> {
         snapline_linux::trash::recycle(path).map_err(|error| ServiceError::Io(error.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_hotkey_and_workflow_changes_reregister_hotkeys() {
+        assert!(touches_hotkeys(
+            &serde_json::json!({ "hotkeys": { "bindings": {} } })
+        ));
+        assert!(touches_hotkeys(
+            &serde_json::json!({ "workflows": { "list": [] } })
+        ));
+        assert!(!touches_hotkeys(
+            &serde_json::json!({ "general": { "save_folder": "/x" } })
+        ));
+        assert!(!touches_hotkeys(&serde_json::json!(5)));
     }
 }

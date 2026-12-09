@@ -5606,6 +5606,7 @@ name = "snapline-linux"
 version = "0.1.0"
 dependencies = [
  "ashpd",
+ "futures-util",
  "image",
  "notify-rust",
  "oo7",
