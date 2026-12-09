@@ -47,6 +47,10 @@ impl Shell {
             .clone()
     }
 
+    pub fn ensure_started(&self) -> bool {
+        self.ui().is_some()
+    }
+
     pub fn open_main(&self, route: &str) {
         let Some(ui) = self.ui() else {
             self.report("SnapLine could not open its window.");

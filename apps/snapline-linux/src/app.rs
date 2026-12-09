@@ -4,14 +4,13 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use snapline_core::actions::ActionId;
-use snapline_core::ports::{
-    Clipboard, OverlayError, OverlayHost, OverlayRequest, OverlayResult, Sound, SoundId,
-};
+use snapline_core::ports::{Clipboard, Sound, SoundId};
 use snapline_linux::capture::PortalCapture;
 use snapline_linux::clipboard::LinuxClipboard;
 use snapline_linux::codec::LinuxCodec;
 use snapline_linux::notify::{Activation, DesktopNotifier};
 use snapline_linux::secrets::LinuxSecretStore;
+use snapline_overlay_linux::LinuxOverlay;
 use snapline_services::capture::{CaptureService, Countdown};
 use snapline_services::dto::settings::{SettingsReq, SettingsResp};
 use snapline_services::dto::upload::UploadStatus;
@@ -115,7 +114,10 @@ fn build_services(
 
     snapline_services::capture::install(CaptureService::new(
         Arc::new(PortalCapture::new()),
-        Arc::new(NoOverlay),
+        Arc::new(LinuxOverlay::new({
+            let shell = shell.clone();
+            Arc::new(move || shell.ensure_started())
+        })),
         Arc::new(LinuxClipboard::new()),
         Arc::new(NoCountdown),
         Arc::new(services.clone()),
@@ -271,16 +273,6 @@ pub fn apply_settings_update(services: &Services, patch: Value) -> Result<Settin
         }
     }
     Ok(response)
-}
-
-struct NoOverlay;
-
-impl OverlayHost for NoOverlay {
-    fn select_region(&self, _request: OverlayRequest) -> Result<OverlayResult, OverlayError> {
-        Err(OverlayError::Failed(
-            "Selecting a region is not available on Linux yet. Use Capture screen.".to_owned(),
-        ))
-    }
 }
 
 struct NoCountdown;

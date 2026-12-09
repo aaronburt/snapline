@@ -101,9 +101,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev
       - name: Clippy
-        run: cargo clippy -p snapline-core -p snapline-store -p snapline-upload -p snapline-services -p snapline-ui -p snapline-linux -p snapline-app-linux --all-targets
+        run: cargo clippy -p snapline-core -p snapline-store -p snapline-upload -p snapline-services -p snapline-ui -p snapline-linux -p snapline-overlay-linux -p snapline-app-linux --all-targets
       - name: Test
-        run: cargo test -p snapline-core -p snapline-store -p snapline-upload -p snapline-services -p snapline-ui -p snapline-linux -p snapline-app-linux
+        run: cargo test -p snapline-core -p snapline-store -p snapline-upload -p snapline-services -p snapline-ui -p snapline-linux -p snapline-overlay-linux -p snapline-app-linux
 
   # Builds the .deb. Pull requests skip LTO like the Windows package job does.
   linux-package:

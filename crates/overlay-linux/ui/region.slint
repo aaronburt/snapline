@@ -1,0 +1,175 @@
+export component RegionOverlay inherits Window {
+    in property <image> frame;
+    in property <string> hint: "Drag to select an area. Esc cancels.";
+    in property <int> frame-width;
+    in property <int> frame-height;
+    callback confirmed(length, length, length, length, length, length);
+    callback cancelled();
+
+    full-screen: true;
+    no-frame: true;
+    always-on-top: true;
+    background: #000000;
+    title: "SnapLine capture";
+
+    property <bool> dragging: false;
+    property <bool> has-selection: false;
+    property <length> start-x: 0px;
+    property <length> start-y: 0px;
+    property <length> end-x: 0px;
+    property <length> end-y: 0px;
+    property <length> left: min(start-x, end-x);
+    property <length> top: min(start-y, end-y);
+    property <length> sel-width: abs(end-x - start-x);
+    property <length> sel-height: abs(end-y - start-y);
+    property <length> pointer-x: 0px;
+    property <length> pointer-y: 0px;
+    property <float> scale-x: frame-width > 0 ? frame-width / (root.width / 1px) : 1;
+    property <float> scale-y: frame-height > 0 ? frame-height / (root.height / 1px) : 1;
+
+    Image {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        source: root.frame;
+        image-fit: fill;
+    }
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.has-selection ? root.top : root.height;
+        background: #00000099;
+    }
+
+    if root.has-selection: Rectangle {
+        x: 0px;
+        y: root.top;
+        width: root.left;
+        height: root.sel-height;
+        background: #00000099;
+    }
+
+    if root.has-selection: Rectangle {
+        x: root.left + root.sel-width;
+        y: root.top;
+        width: root.width - (root.left + root.sel-width);
+        height: root.sel-height;
+        background: #00000099;
+    }
+
+    if root.has-selection: Rectangle {
+        x: 0px;
+        y: root.top + root.sel-height;
+        width: root.width;
+        height: root.height - (root.top + root.sel-height);
+        background: #00000099;
+    }
+
+    if root.has-selection: Rectangle {
+        x: root.left;
+        y: root.top;
+        width: root.sel-width;
+        height: root.sel-height;
+        border-width: 2px;
+        border-color: #60cdff;
+        background: transparent;
+    }
+
+    if root.has-selection: Rectangle {
+        x: root.left;
+        y: max(0px, root.top - 30px);
+        width: size-label.preferred-width + 16px;
+        height: 24px;
+        border-radius: 4px;
+        background: #000000b8;
+        size-label := Text {
+            x: 8px;
+            text: round(root.sel-width / 1px * root.scale-x) + " x " + round(root.sel-height / 1px * root.scale-y);
+            color: #ffffff;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+    }
+
+    if !root.has-selection: Rectangle {
+        x: (root.width - hint-text.preferred-width) / 2 - 12px;
+        y: 24px;
+        width: hint-text.preferred-width + 24px;
+        height: 32px;
+        border-radius: 6px;
+        background: #000000b8;
+        hint-text := Text {
+            x: 12px;
+            text: root.hint;
+            color: #ffffff;
+            font-size: 14px;
+            vertical-alignment: center;
+        }
+    }
+
+    if root.pointer-x > 0px: Rectangle {
+        x: root.pointer-x;
+        y: 0px;
+        width: 1px;
+        height: root.height;
+        background: #ffffff55;
+    }
+
+    if root.pointer-y > 0px: Rectangle {
+        x: 0px;
+        y: root.pointer-y;
+        width: root.width;
+        height: 1px;
+        background: #ffffff55;
+    }
+
+    scope := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.cancelled();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    TouchArea {
+        mouse-cursor: crosshair;
+        moved => {
+            root.pointer-x = self.mouse-x;
+            root.pointer-y = self.mouse-y;
+            if root.dragging {
+                root.end-x = self.mouse-x;
+                root.end-y = self.mouse-y;
+            }
+        }
+        pointer-event(event) => {
+            if event.button == PointerEventButton.right && event.kind == PointerEventKind.down {
+                root.cancelled();
+            } else if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
+                root.dragging = true;
+                root.has-selection = true;
+                root.start-x = self.mouse-x;
+                root.start-y = self.mouse-y;
+                root.end-x = self.mouse-x;
+                root.end-y = self.mouse-y;
+            } else if event.button == PointerEventButton.left && event.kind == PointerEventKind.up && root.dragging {
+                root.dragging = false;
+                root.end-x = self.mouse-x;
+                root.end-y = self.mouse-y;
+                if root.sel-width > 3px && root.sel-height > 3px {
+                    root.confirmed(root.left, root.top, root.sel-width, root.sel-height, root.width, root.height);
+                } else {
+                    root.has-selection = false;
+                }
+            }
+        }
+    }
+
+    init => {
+        scope.focus();
+    }
+}
