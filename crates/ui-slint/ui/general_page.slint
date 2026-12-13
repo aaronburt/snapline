@@ -41,6 +41,9 @@ export component GeneralPage inherits VerticalLayout {
     property <bool> show-saving: SettingsState.text-matches("Saving", "", root.filter)
         || folder-visible || subfolders-visible || format-visible || quality-visible;
 
+    property <bool> preview-visible: SettingsState.text-matches("Preview on click", "Clicking an image, video or GIF in History opens a larger preview", root.filter);
+    property <bool> show-history: SettingsState.text-matches("History", "", root.filter) || preview-visible;
+
     property <bool> naming-visible: SettingsState.text-matches("File naming", "Click a token to add it. Tokens are filled in at the moment of capture.", root.filter)
         || SettingsState.text-matches("Name pattern", "", root.filter)
         || SettingsState.text-matches("Preview", "", root.filter);
@@ -112,6 +115,12 @@ export component GeneralPage inherits VerticalLayout {
             Toggle { label: "Open capture on tray click"; checked: SettingsState.tray-click-capture; toggled(v) => { SettingsState.update-bool("general.tray_click_capture", v); } } }
         if notifications-visible: Row { icon: Icons.bell; title: "Notifications"; description: "Show a toast when an upload finishes or a link is copied";
             Toggle { label: "Notifications"; checked: SettingsState.notifications; toggled(v) => { SettingsState.update-bool("general.notifications", v); } } }
+    }
+
+    if show-history: Section {
+        heading: "History";
+        if preview-visible: Row { icon: Icons.image; title: "Preview on click"; description: "Clicking an image, video or GIF in History opens a larger preview";
+            Toggle { label: "Preview on click"; checked: SettingsState.click-to-preview; toggled(v) => { SettingsState.update-bool("general.click_to_preview", v); } } }
     }
 
     if show-saving: Section {

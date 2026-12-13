@@ -36,6 +36,7 @@ export global SettingsState {
     in-out property <bool> launch-at-sign-in: true;
     in-out property <bool> start-minimised: false;
     in-out property <bool> tray-click-capture: true;
+    in-out property <bool> click-to-preview: false;
     in-out property <bool> notifications: true;
     in-out property <string> save-folder;
     in-out property <string> subfolders;
@@ -362,6 +363,18 @@ export global HistoryState {
     in-out property <bool> has-more: false;
     in-out property <bool> deleting: false;
     in-out property <bool> upload-busy: false;
+    in-out property <bool> preview-open: false;
+    in-out property <int> preview-id: -1;
+    in-out property <string> preview-name;
+    in-out property <string> preview-info;
+    in-out property <string> preview-kind;
+    in-out property <string> preview-position;
+    in-out property <image> preview-image;
+    in-out property <bool> preview-has-image: false;
+    in-out property <bool> preview-loading: false;
+    in-out property <string> preview-error;
+    in-out property <bool> preview-has-prev: false;
+    in-out property <bool> preview-has-next: false;
     in-out property <string> detail-name;
     in-out property <string> detail-kind;
     in-out property <string> detail-tag;
@@ -400,6 +413,9 @@ export global HistoryState {
     callback clear-selection();
     callback close-details();
     callback open-file(int);
+    callback preview(int);
+    callback close-preview();
+    callback step-preview(int);
     callback annotate(int);
     callback copy-image(int);
     callback show-in-folder(int);

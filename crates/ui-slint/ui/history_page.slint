@@ -1,6 +1,6 @@
 import { Tokens } from "tokens.slint";
 import { Icons } from "icons.slint";
-import { HistoryState, HistoryCellData } from "state.slint";
+import { HistoryState, HistoryCellData, SettingsState } from "state.slint";
 import { Icon, Segmented } from "widgets.slint";
 
 component Badge inherits Rectangle {
@@ -110,7 +110,12 @@ component CaptureCell inherits Rectangle {
                 self.last-shift = event.modifiers.shift;
             }
         }
-        clicked => { root.select(root.data.id, self.last-additive, self.last-shift); }
+        clicked => {
+            root.select(root.data.id, self.last-additive, self.last-shift);
+            if (SettingsState.click-to-preview && !self.last-additive && !self.last-shift) {
+                HistoryState.preview(root.data.id);
+            }
+        }
         double-clicked => {
             if (!self.last-additive && !self.last-shift) {
                 root.open(root.data.id);
@@ -170,7 +175,12 @@ component ListRow inherits Rectangle {
                 self.last-shift = event.modifiers.shift;
             }
         }
-        clicked => { root.select(root.data.id, self.last-additive, self.last-shift); }
+        clicked => {
+            root.select(root.data.id, self.last-additive, self.last-shift);
+            if (SettingsState.click-to-preview && !self.last-additive && !self.last-shift) {
+                HistoryState.preview(root.data.id);
+            }
+        }
         double-clicked => {
             if (!self.last-additive && !self.last-shift) {
                 root.open(root.data.id);
@@ -835,6 +845,12 @@ export component HistoryPage inherits Rectangle {
         }
 
         key-scope := FocusScope {
+            property <bool> preview-open: HistoryState.preview-open;
+            changed preview-open => {
+                if (!self.preview-open) {
+                    self.focus();
+                }
+            }
             vertical-stretch: 1;
             key-pressed(event) => {
                 if (event.text == Key.Escape && (HistoryState.has-selection || HistoryState.selected-count > 0)) {
@@ -859,6 +875,10 @@ export component HistoryPage inherits Rectangle {
                 }
                 if (event.text == Key.Return) {
                     HistoryState.activate-selected();
+                    return accept;
+                }
+                if (event.text == " " && SettingsState.click-to-preview && HistoryState.selected-count == 1) {
+                    HistoryState.preview(HistoryState.selected-id);
                     return accept;
                 }
                 if (event.text == Key.Delete) {

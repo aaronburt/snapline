@@ -11,7 +11,7 @@ use snapline_core::ports::{CodecError, ImageCodec, SecretStore};
 use snapline_services::destinations::Registry;
 use snapline_services::dto::app::{AppReq, AppResp};
 use snapline_services::dto::history::{
-    CaptureDto, Cursor, HistoryFilter, HistoryPage, HistoryReq, HistoryResp,
+    CaptureDto, CaptureKindDto, Cursor, HistoryFilter, HistoryPage, HistoryReq, HistoryResp,
 };
 use snapline_services::dto::hotkeys::{HotkeysReq, HotkeysResp};
 use snapline_services::dto::settings::{SettingsDto, SettingsReq, SettingsResp};
@@ -427,6 +427,18 @@ impl Backend {
     pub fn thumbnail(&self, id: i64) -> anyhow::Result<(Vec<u8>, &'static str)> {
         let thumb = self.services.thumbs().get(id)?;
         Ok((thumb.bytes, thumb.mime))
+    }
+
+    pub fn preview_pixels(
+        &self,
+        id: i64,
+        kind: CaptureKindDto,
+    ) -> anyhow::Result<SharedPixelBuffer<Rgba8Pixel>> {
+        let bytes = match kind {
+            CaptureKindDto::Image => self.services.history().preview_image(id)?,
+            _ => self.thumbnail(id)?.0,
+        };
+        crate::preview::decode(&bytes)
     }
 
     pub fn qr_make_preview(&self, text: &str) -> anyhow::Result<(slint::Image, Option<String>)> {

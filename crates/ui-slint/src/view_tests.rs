@@ -61,6 +61,7 @@ fn cells_report_only_what_is_near_the_viewport() {
     i_slint_backend_testing::init_integration_test_with_mock_time();
     grid_cells_report_only_what_is_near_the_viewport();
     list_rows_report_only_what_is_near_the_viewport();
+    preview_overlay_answers_the_keyboard();
 }
 
 fn grid_cells_report_only_what_is_near_the_viewport() {
@@ -130,4 +131,39 @@ fn list_rows_report_only_what_is_near_the_viewport() {
     assert!(!scrolled.contains(&1));
     assert!(scrolled.contains(&30));
     assert!(!scrolled.contains(&80));
+}
+
+fn press(app: &SnaplineWindow, key: slint::platform::Key) {
+    let text: slint::SharedString = key.into();
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::KeyPressed { text: text.clone() });
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::KeyReleased { text });
+    settle();
+}
+
+fn preview_overlay_answers_the_keyboard() {
+    let seen = Seen::default();
+    let app = window(&seen);
+    assert!(app.is_some());
+    let Some(app) = app else { return };
+    let s = app.global::<HistoryState>();
+    let steps = Rc::new(RefCell::new(Vec::<i32>::new()));
+    let closed = Rc::new(RefCell::new(0));
+    let sink = steps.clone();
+    s.on_step_preview(move |delta| sink.borrow_mut().push(delta));
+    let counter = closed.clone();
+    s.on_close_preview(move || *counter.borrow_mut() += 1);
+    s.set_preview_name("shot.png".into());
+    s.set_preview_kind("image".into());
+    s.set_preview_has_prev(false);
+    s.set_preview_has_next(true);
+    s.set_preview_open(true);
+    assert!(app.show().is_ok());
+    settle();
+    press(&app, slint::platform::Key::LeftArrow);
+    press(&app, slint::platform::Key::RightArrow);
+    assert_eq!(*steps.borrow(), vec![1]);
+    press(&app, slint::platform::Key::Escape);
+    assert_eq!(*closed.borrow(), 1);
 }
