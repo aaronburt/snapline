@@ -15,11 +15,11 @@ The tray icon needs a StatusNotifier host. KDE has one; on GNOME install `gnome-
 - Save, copy to clipboard, notifications and uploads (S3, GitHub Gist, custom HTTP).
 - Credentials in the desktop keyring (GNOME Keyring or KWallet).
 - Start at sign-in through an XDG autostart entry.
+- Global hotkeys through the GlobalShortcuts portal (GNOME 48 and newer, KDE Plasma 6). The Hotkeys page sets the preferred keys; the desktop may ask you to confirm them and has the final say. On Ubuntu 24.04 (GNOME 46) the portal does not exist: bind a system keyboard shortcut to `snapline --action capture_region` instead, the running instance receives the action.
 
 ## Not there yet
 
 - Window capture and recording, and picking a region on a second monitor (the overlay uses one screen).
-- Global hotkeys. Until then, bind a desktop shortcut to `snapline --action capture_screen`; the running instance receives the action.
 - SFTP uploads (known-hosts store), OCR, sounds.
 - Releases do not attach the `.deb` yet; CI builds it as the `snapline-linux-deb` artifact.
 
