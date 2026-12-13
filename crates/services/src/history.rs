@@ -37,6 +37,11 @@ pub enum Job {
 pub trait HistoryHost: Send + Sync {
     fn confirm_delete(&self, message: &str) -> Result<bool, ServiceError>;
     fn set_clipboard_image(&self, bytes: &[u8]) -> Result<(), ServiceError>;
+    fn set_clipboard_file(&self, _path: &Path) -> Result<(), ServiceError> {
+        Err(ServiceError::Invalid(
+            "Copying files is not available here.".to_owned(),
+        ))
+    }
     fn show_in_folder(&self, path: &Path) -> Result<(), ServiceError>;
     fn open_file(&self, path: &Path) -> Result<(), ServiceError>;
     fn open_url(&self, url: &str) -> Result<(), ServiceError>;
@@ -157,6 +162,16 @@ impl HistoryService {
                 self.host()?.set_clipboard_image(&bytes)?;
                 Ok(HistoryResp::CopyImage)
             }
+            HistoryReq::CopyFile { id } => {
+                let paths = self.paths()?;
+                let capture = self.capture(&paths, id)?;
+                let path = Path::new(&capture.path);
+                if !path.is_file() {
+                    return Err(ServiceError::Io("The file is missing.".to_owned()));
+                }
+                self.host()?.set_clipboard_file(path)?;
+                Ok(HistoryResp::CopyFile)
+            }
             HistoryReq::ShowInFolder { id } => {
                 let paths = self.paths()?;
                 let capture = self.capture(&paths, id)?;
@@ -191,6 +206,11 @@ impl HistoryService {
                 Ok(HistoryResp::OpenUrl)
             }
         }
+    }
+
+    pub fn capture_path(&self, id: i64) -> Result<String, ServiceError> {
+        let paths = self.paths()?;
+        Ok(self.capture(&paths, id)?.path)
     }
 
     pub fn preview_image(&self, id: i64) -> Result<Vec<u8>, ServiceError> {
@@ -516,6 +536,11 @@ mod tests {
         fn confirm_delete(&self, message: &str) -> Result<bool, ServiceError> {
             self.record(format!("confirm:{message}"));
             Ok(self.confirmed)
+        }
+
+        fn set_clipboard_file(&self, path: &Path) -> Result<(), ServiceError> {
+            self.record(format!("copy_file:{}", path.display()));
+            Ok(())
         }
 
         fn set_clipboard_image(&self, bytes: &[u8]) -> Result<(), ServiceError> {
@@ -907,6 +932,30 @@ mod tests {
         assert!(matches!(
             service.handle(HistoryReq::CopyImage { id: video }),
             Err(ServiceError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn copy_file_hands_the_stored_path_to_the_host_and_rejects_missing_files() {
+        let fixture = fixture();
+        let (id, path) = fixture.capture("clip.mp4", CaptureKind::Video, BASE);
+        let service = fixture.service();
+        assert_eq!(
+            service.handle(HistoryReq::CopyFile { id }).expect("copy"),
+            HistoryResp::CopyFile
+        );
+        assert_eq!(
+            fixture.host.calls(),
+            vec![format!("copy_file:{}", path.display())]
+        );
+        assert_eq!(
+            service.capture_path(id).expect("path"),
+            path.to_string_lossy()
+        );
+        fs::remove_file(path).expect("remove");
+        assert!(matches!(
+            service.handle(HistoryReq::CopyFile { id }),
+            Err(ServiceError::Io(_))
         ));
     }
 

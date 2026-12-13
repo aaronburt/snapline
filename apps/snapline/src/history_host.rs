@@ -30,6 +30,12 @@ impl HistoryHost for WindowsHistoryHost {
             .map_err(|error| ServiceError::Io(error.to_string()))
     }
 
+    fn set_clipboard_file(&self, path: &Path) -> Result<(), ServiceError> {
+        snapline_win::clipboard::Clipboard::new()
+            .set_files(&[path])
+            .map_err(|error| ServiceError::Io(error.to_string()))
+    }
+
     fn show_in_folder(&self, path: &Path) -> Result<(), ServiceError> {
         shell::show_in_folder(path).map_err(shell_error)
     }

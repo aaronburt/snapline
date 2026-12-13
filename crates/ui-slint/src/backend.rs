@@ -429,6 +429,10 @@ impl Backend {
         Ok((thumb.bytes, thumb.mime))
     }
 
+    pub fn capture_path(&self, id: i64) -> anyhow::Result<String> {
+        Ok(self.services.history().capture_path(id)?)
+    }
+
     pub fn preview_pixels(
         &self,
         id: i64,

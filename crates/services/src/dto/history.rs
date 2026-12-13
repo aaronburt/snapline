@@ -120,6 +120,9 @@ pub enum HistoryReq {
     CopyImage {
         id: i64,
     },
+    CopyFile {
+        id: i64,
+    },
     ShowInFolder {
         id: i64,
     },
@@ -148,6 +151,7 @@ pub enum HistoryResp {
     Delete { id: i64 },
     DeleteMany { removed: Vec<i64>, failed: usize },
     CopyImage,
+    CopyFile,
     ShowInFolder,
     OpenFile,
     OpenUrl,
