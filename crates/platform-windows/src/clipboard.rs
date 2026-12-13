@@ -1,4 +1,5 @@
 use std::mem::{forget, size_of};
+use std::path::Path;
 use std::ptr;
 use std::time::Duration;
 
@@ -14,7 +15,7 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{
     GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
 };
-use windows::Win32::System::Ole::{CF_DIBV5, CF_UNICODETEXT};
+use windows::Win32::System::Ole::{CF_DIBV5, CF_HDROP, CF_UNICODETEXT};
 
 pub const PNG_FORMAT_NAME: &str = "PNG";
 pub const OPEN_ATTEMPTS: u32 = 10;
@@ -111,6 +112,21 @@ impl Clipboard {
             }
             store_dibv5(image, &layout)
         })();
+        if result.is_err() {
+            // SAFETY: the clipboard is still open on this thread; clearing removes any partial data.
+            unsafe {
+                let _ = EmptyClipboard();
+            }
+        }
+        result
+    }
+
+    pub fn set_files(&self, paths: &[&Path]) -> Result<(), ClipboardError> {
+        let bytes = hdrop_bytes(paths);
+        let _session = ClipboardSession::open()?;
+        // SAFETY: the clipboard is open on this thread and is cleared before the file list is stored.
+        unsafe { EmptyClipboard() }.map_err(ClipboardError::Empty)?;
+        let result = store_blob(u32::from(CF_HDROP.0), &bytes);
         if result.is_err() {
             // SAFETY: the clipboard is still open on this thread; clearing removes any partial data.
             unsafe {
@@ -340,6 +356,24 @@ fn text_format() -> u32 {
     u32::from(CF_UNICODETEXT.0)
 }
 
+const DROPFILES_HEADER_LEN: u32 = 20;
+
+fn hdrop_bytes(paths: &[&Path]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&DROPFILES_HEADER_LEN.to_le_bytes());
+    bytes.extend_from_slice(&[0_u8; 8]);
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    for path in paths {
+        for unit in path.to_string_lossy().encode_utf16() {
+            bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        bytes.extend_from_slice(&[0_u8; 2]);
+    }
+    bytes.extend_from_slice(&[0_u8; 2]);
+    bytes
+}
+
 fn utf16_bytes(text: &str) -> Vec<u8> {
     let mut bytes = Vec::with_capacity((text.len() + 1) * 2);
     for unit in text.encode_utf16().chain(std::iter::once(0)) {
@@ -550,6 +584,21 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
+
+    #[test]
+    fn hdrop_lists_wide_paths_with_a_double_terminator() {
+        let first = Path::new("C:\\a.png");
+        let second = Path::new("C:\\b c.mp4");
+        let bytes = hdrop_bytes(&[first, second]);
+        assert_eq!(&bytes[0..4], &20_u32.to_le_bytes());
+        assert_eq!(&bytes[16..20], &1_u32.to_le_bytes());
+        let units: Vec<u16> = bytes[20..]
+            .chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect();
+        let text = String::from_utf16_lossy(&units);
+        assert_eq!(text, "C:\\a.png\0C:\\b c.mp4\0\0");
+    }
 
     static DESKTOP_LOCK: Mutex<()> = Mutex::new(());
 

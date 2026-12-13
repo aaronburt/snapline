@@ -328,6 +328,12 @@ export struct HistoryCellData {
     cancellable: bool,
 }
 
+export struct PreviewAction {
+    id: string,
+    label: string,
+    icon: string,
+}
+
 export struct HistoryDestOption {
     id: string,
     name: string,
@@ -373,6 +379,8 @@ export global HistoryState {
     in-out property <bool> preview-has-image: false;
     in-out property <bool> preview-loading: false;
     in-out property <string> preview-error;
+    in-out property <string> preview-notice;
+    in-out property <[PreviewAction]> preview-actions;
     in-out property <bool> preview-has-prev: false;
     in-out property <bool> preview-has-next: false;
     in-out property <string> detail-name;
@@ -416,6 +424,7 @@ export global HistoryState {
     callback preview(int);
     callback close-preview();
     callback step-preview(int);
+    callback preview-action(string);
     callback annotate(int);
     callback copy-image(int);
     callback show-in-folder(int);

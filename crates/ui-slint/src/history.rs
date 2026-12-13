@@ -1219,6 +1219,8 @@ pub(crate) struct PreviewItem {
     pub name: String,
     pub info: String,
     pub missing: bool,
+    pub owned: bool,
+    pub link: String,
 }
 
 impl PreviewItem {
@@ -1239,6 +1241,13 @@ impl PreviewItem {
             name: capture.name.clone(),
             info: parts.join(" · "),
             missing: capture.missing,
+            owned: capture.owned,
+            link: capture
+                .upload
+                .as_ref()
+                .filter(|upload| upload.state == UploadStateDto::Done)
+                .and_then(|upload| upload.url.clone())
+                .unwrap_or_default(),
         }
     }
 }
