@@ -1212,12 +1212,52 @@ impl HistoryController {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PreviewItem {
+    pub id: i64,
+    pub kind: CaptureKindDto,
+    pub name: String,
+    pub info: String,
+    pub missing: bool,
+}
+
+impl PreviewItem {
+    fn from_capture(capture: &CaptureDto) -> Self {
+        let mut parts = vec![type_label(capture.kind, &capture.name)];
+        if let (Some(width), Some(height)) = (capture.width, capture.height) {
+            parts.push(format!("{width} × {height}"));
+        }
+        if is_timed(capture.kind) {
+            if let Some(duration) = capture.duration_ms {
+                parts.push(format_duration(duration));
+            }
+        }
+        parts.push(format_bytes(capture.bytes));
+        Self {
+            id: capture.id,
+            kind: capture.kind,
+            name: capture.name.clone(),
+            info: parts.join(" · "),
+            missing: capture.missing,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct HistoryHandle(Arc<Mutex<HistoryController>>);
 
 impl HistoryHandle {
     pub fn new(app: Weak<SnaplineWindow>, cache: Arc<ThumbCache>) -> Self {
         Self(Arc::new(Mutex::new(HistoryController::new(app, cache))))
+    }
+
+    pub(crate) fn preview_items(&self) -> Vec<PreviewItem> {
+        self.lock()
+            .items
+            .iter()
+            .filter(|item| wants_thumb(item.kind))
+            .map(PreviewItem::from_capture)
+            .collect()
     }
 
     fn lock(&self) -> MutexGuard<'_, HistoryController> {

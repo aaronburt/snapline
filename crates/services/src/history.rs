@@ -18,6 +18,8 @@ use crate::dto::history::{
 };
 use crate::{ServiceError, Services};
 
+const PREVIEW_MAX_BYTES: u64 = 128 * 1024 * 1024;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "data", rename_all = "camelCase")]
 pub enum Event {
@@ -189,6 +191,27 @@ impl HistoryService {
                 Ok(HistoryResp::OpenUrl)
             }
         }
+    }
+
+    pub fn preview_image(&self, id: i64) -> Result<Vec<u8>, ServiceError> {
+        let paths = self.paths()?;
+        let capture = self.capture(&paths, id)?;
+        if capture.kind != CaptureKind::Image {
+            return Err(ServiceError::Invalid(
+                "Only images can be previewed.".to_owned(),
+            ));
+        }
+        let unreadable = |error: std::io::Error| {
+            tracing::warn!(%error, "history capture could not be read for the preview");
+            ServiceError::Io("The image could not be read.".to_owned())
+        };
+        let length = fs::metadata(&capture.path).map_err(unreadable)?.len();
+        if length > PREVIEW_MAX_BYTES {
+            return Err(ServiceError::Invalid(
+                "This image is too large to preview.".to_owned(),
+            ));
+        }
+        fs::read(&capture.path).map_err(unreadable)
     }
 
     pub fn open_from_notification(&self, id: i64) -> Result<(), ServiceError> {
@@ -884,6 +907,31 @@ mod tests {
         assert!(matches!(
             service.handle(HistoryReq::CopyImage { id: video }),
             Err(ServiceError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn preview_image_returns_the_file_and_rejects_other_kinds_and_missing_files() {
+        let fixture = fixture();
+        let (id, path) = fixture.capture("preview.png", CaptureKind::Image, BASE);
+        let service = fixture.service();
+        assert_eq!(
+            service.preview_image(id).expect("preview"),
+            b"capture bytes"
+        );
+        let (video, _path) = fixture.capture("clip.mp4", CaptureKind::Video, BASE + 1);
+        assert!(matches!(
+            service.preview_image(video),
+            Err(ServiceError::Invalid(_))
+        ));
+        fs::remove_file(path).expect("remove");
+        assert!(matches!(
+            service.preview_image(id),
+            Err(ServiceError::Io(_))
+        ));
+        assert!(matches!(
+            service.preview_image(9999),
+            Err(ServiceError::NotFound)
         ));
     }
 

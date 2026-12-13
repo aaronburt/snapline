@@ -9,6 +9,7 @@ import { UploadsPage } from "uploads_page.slint";
 import { WorkflowsPage } from "workflows_page.slint";
 import { HistoryPage } from "history_page.slint";
 import { ToolsPage } from "tools_page.slint";
+import { PreviewOverlay } from "preview.slint";
 
 component NavItem inherits Rectangle {
     in property <string> label;
@@ -351,6 +352,7 @@ export component SnaplineWindow inherits Window {
             }
         }
     }
+    if HistoryState.preview-open: PreviewOverlay { }
     if root.nav-collapsed && root.nav-tip != "": Rectangle {
         x: 60px;
         y: root.nav-tip-y + 4px;

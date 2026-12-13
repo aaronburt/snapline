@@ -3,6 +3,7 @@ mod destination_form;
 mod history;
 pub mod host;
 mod labels;
+mod preview;
 pub mod runner;
 pub mod secrets;
 mod tools;
@@ -331,6 +332,7 @@ fn apply_settings(s: &SettingsState, v: &Value, mics: Vec<String>, monitors: &[M
     s.set_launch_at_sign_in(bool_of(&general["launchAtSignin"]));
     s.set_start_minimised(bool_of(&general["startMinimised"]));
     s.set_tray_click_capture(bool_of(&general["trayClickCapture"]));
+    s.set_click_to_preview(bool_of(&general["clickToPreview"]));
     s.set_notifications(bool_of(&general["notifications"]));
     let save_folder = string_of(&general["saveFolder"]);
     if s.get_save_folder().as_str() != save_folder {
@@ -1087,6 +1089,7 @@ pub(crate) fn create_window_with_cache(
     wire_uploads(&app, backend.clone());
     wire_workflows(&app, backend.clone());
     let history_handle = history::wire(&app, backend.clone(), cache);
+    preview::wire(&app, backend.clone(), history_handle.clone());
     if let Ok(id) = crate::dev_var("SNAPLINE_EDIT_WORKFLOW") {
         app.global::<WorkflowsState>().invoke_edit(id.into());
     }
