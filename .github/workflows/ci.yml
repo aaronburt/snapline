@@ -357,3 +357,11 @@ jobs:
           RESUME_DRAFT: ${{ needs.package.outputs.resume_draft }}
           MARK_LATEST: ${{ needs.package.outputs.mark_latest }}
         run: ./.github/scripts/publish-release.ps1
+      - name: Scan release assets with VirusTotal
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+          RELEASE_TAG: ${{ needs.package.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.package.outputs.version }}
+        run: ./.github/scripts/virustotal-scan.ps1
