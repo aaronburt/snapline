@@ -229,12 +229,21 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     #[test]
+    fn a_settings_file_without_the_preview_key_turns_it_on() {
+        let parsed = toml::from_str::<General>("notifications = false\n");
+        assert!(
+            matches!(&parsed, Ok(general) if general.click_to_preview && !general.notifications)
+        );
+    }
+
+    #[test]
     fn defaults_match_the_plan() {
         let settings = Settings::default();
         assert_eq!(settings.version, 2);
         assert!(settings.general.launch_at_signin);
         assert!(settings.general.start_minimised);
         assert!(settings.general.notifications);
+        assert!(settings.general.click_to_preview);
         assert_eq!(
             settings.general.save_folder,
             "%USERPROFILE%\\Pictures\\Snapline"

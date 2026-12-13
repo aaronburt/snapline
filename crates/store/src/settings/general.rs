@@ -27,7 +27,7 @@ impl Default for General {
             launch_at_signin: true,
             start_minimised: true,
             tray_click_capture: true,
-            click_to_preview: false,
+            click_to_preview: true,
             notifications: true,
             save_folder: "%USERPROFILE%\\Pictures\\Snapline".to_owned(),
             subfolders: Subfolders::ByMonth,
