@@ -80,6 +80,20 @@ pub const CATALOGUE: &[ActionDef] = &[
         available_from_milestone: 3,
     },
     ActionDef {
+        id: "capture_ellipse",
+        label: "Capture ellipse",
+        default_chord: None,
+        group: "capture",
+        available_from_milestone: 3,
+    },
+    ActionDef {
+        id: "capture_freehand",
+        label: "Capture freehand shape",
+        default_chord: None,
+        group: "capture",
+        available_from_milestone: 3,
+    },
+    ActionDef {
         id: "record_video",
         label: "Record video",
         default_chord: Some("Shift+PrtSc"),
@@ -213,13 +227,6 @@ pub const CATALOGUE: &[ActionDef] = &[
         available_from_milestone: 9,
     },
     ActionDef {
-        id: "tool_hash",
-        label: "Hash checker",
-        default_chord: None,
-        group: "tools",
-        available_from_milestone: 9,
-    },
-    ActionDef {
         id: "tool_split",
         label: "Image splitter",
         default_chord: None,
@@ -229,6 +236,13 @@ pub const CATALOGUE: &[ActionDef] = &[
     ActionDef {
         id: "tool_thumbnail",
         label: "Image thumbnailer",
+        default_chord: None,
+        group: "tools",
+        available_from_milestone: 9,
+    },
+    ActionDef {
+        id: "tool_video_thumbnail",
+        label: "Video thumbnailer",
         default_chord: None,
         group: "tools",
         available_from_milestone: 9,

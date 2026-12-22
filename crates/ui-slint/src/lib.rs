@@ -4,7 +4,6 @@ mod destination_form;
 mod directory_index;
 mod effect_fields;
 mod effects_page;
-mod hash;
 mod history;
 pub mod host;
 mod image_tools;
@@ -80,6 +79,8 @@ const HOTKEY_ROWS: &[(&str, &str, &str, &str)] = &[
         "Capture multiple regions",
         "Drag each area, then press Esc",
     ),
+    ("capture", "capture_ellipse", "Capture ellipse", ""),
+    ("capture", "capture_freehand", "Capture freehand shape", ""),
     ("recording", "record_video", "Record video", ""),
     ("recording", "record_gif", "Record GIF", ""),
     ("recording", "record_window", "Record active window", ""),
@@ -1243,7 +1244,6 @@ pub(crate) fn create_window_with_cache(
     tools::wire(&app, backend.clone(), history_handle.clone());
     effects_page::wire(&app, backend.clone());
     auto_capture::wire(&app, backend.clone());
-    hash::wire(&app, backend.clone());
     viewers::wire(&app, backend.clone());
     image_tools::wire(&app, backend.clone());
     directory_index::wire(&app, backend.clone());

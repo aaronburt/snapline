@@ -3,7 +3,7 @@ use std::sync::Arc;
 use thiserror::Error;
 use time::OffsetDateTime;
 
-use crate::geometry::{DpiScale, Rect};
+use crate::geometry::{DpiScale, Point, Rect};
 use crate::ids::WindowId;
 use crate::image::{Image, ImageFormat};
 use crate::secret::{Secret, SecretKey};
@@ -336,6 +336,13 @@ pub struct OverlayResult {
     pub image: Option<Image>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShapedSelection {
+    pub selection: Rect,
+    pub monitor: Option<u32>,
+    pub outline: Vec<Point>,
+}
+
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum OverlayError {
     #[error("The overlay was cancelled.")]
@@ -348,4 +355,14 @@ pub enum OverlayError {
 
 pub trait OverlayHost {
     fn select_region(&self, request: OverlayRequest) -> Result<OverlayResult, OverlayError>;
+
+    fn select_shape(
+        &self,
+        _request: OverlayRequest,
+        _shape: crate::overlay::RegionShape,
+    ) -> Result<ShapedSelection, OverlayError> {
+        Err(OverlayError::Failed(
+            "Shaped regions are not available on this system.".to_owned(),
+        ))
+    }
 }

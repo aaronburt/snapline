@@ -5,6 +5,7 @@ use snapline_core::annotate::{
 };
 use snapline_core::geometry::{Point, Px, Rect, Size};
 use snapline_core::image::Image;
+use snapline_core::overlay::shape::{self, RegionShape};
 use snapline_core::overlay::{
     Effect, Input, Overlay, Selection, SnapCandidate, SnapSet, State, Tool,
 };
@@ -132,6 +133,8 @@ impl SnapFeed {
 
 pub(crate) struct Scene {
     pub overlay: Overlay,
+    pub shape: RegionShape,
+    pub trail: Vec<Point>,
     pub annotate: bool,
     pub editing: bool,
     pub upload_on_finish: bool,
@@ -154,6 +157,9 @@ pub(crate) struct Scene {
 impl Scene {
     pub(crate) fn live_rect(&self) -> Option<Rect> {
         match &self.overlay.state {
+            State::Dragging { .. } if self.shape == RegionShape::Freehand => {
+                shape::bounds(&self.trail)
+            }
             State::Dragging { from } => self
                 .overlay
                 .pointer
@@ -234,6 +240,7 @@ pub(crate) struct Context {
 impl Context {
     pub(crate) fn build_select(req: SelectRequest) -> Result<Self, OverlayError> {
         let SelectRequest {
+            shape,
             desktop,
             annotate,
             upload_on_finish,
@@ -266,6 +273,10 @@ impl Context {
             theme,
         )?;
         context.scene.upload_on_finish = upload_on_finish;
+        context.scene.shape = shape;
+        if shape != RegionShape::Rectangle {
+            context.snap_worker = None;
+        }
         Ok(context)
     }
 
@@ -366,6 +377,8 @@ impl Context {
             colour => colour,
         };
         let scene = Scene {
+            shape: RegionShape::Rectangle,
+            trail: Vec::new(),
             overlay,
             annotate,
             editing,
@@ -447,6 +460,9 @@ impl Context {
     }
 
     fn feed_windows(&mut self) {
+        if self.scene.shape != RegionShape::Rectangle {
+            return;
+        }
         let exclude: Vec<HWND> = self.windows.iter().map(|window| window.hwnd).collect();
         if self.scene.record {
             let entries = windows_enum::enumerate(&exclude);
@@ -1102,6 +1118,23 @@ impl Context {
         unsafe { PostQuitMessage(0) };
     }
 
+    fn drawing_freehand(&self) -> bool {
+        self.scene.shape == RegionShape::Freehand
+            && matches!(self.scene.overlay.state, State::Dragging { .. })
+    }
+
+    fn finish_freehand(&mut self, point: Point) {
+        match shape::bounds(&self.scene.trail) {
+            Some(area) if area.width.get() > 2 && area.height.get() > 2 => {
+                self.finish(None, Selection::new(area));
+            }
+            _ => {
+                self.scene.trail.clear();
+                self.apply(Input::Release(point));
+            }
+        }
+    }
+
     fn finish_record_window(&mut self, point: Point) -> bool {
         let Some((rect, window, start)) = self.record_press.take() else {
             return false;
@@ -1628,6 +1661,9 @@ impl Context {
                 let point = self.pointer(index, lparam);
                 self.scene.cursor = Some(point);
                 self.scene.pointer_monitor = self.monitor_index(point);
+                if self.drawing_freehand() && self.scene.trail.last() != Some(&point) {
+                    self.scene.trail.push(point);
+                }
                 if self.annotating() {
                     if self.tools.is_active() {
                         let local = self.document_point(point);
@@ -1738,6 +1774,8 @@ impl Context {
                         SetCapture(hwnd);
                     }
                     self.apply(Input::Press(point));
+                    self.scene.trail.clear();
+                    self.scene.trail.push(point);
                 }
                 self.refresh();
                 return LRESULT(0);
@@ -1748,6 +1786,11 @@ impl Context {
                 // SAFETY: releases a capture held by this thread.
                 unsafe {
                     let _ = ReleaseCapture();
+                }
+                if self.drawing_freehand() {
+                    self.finish_freehand(point);
+                    self.refresh();
+                    return LRESULT(0);
                 }
                 if self.scene.record && self.finish_record_window(point) {
                     self.refresh();
@@ -2223,7 +2266,42 @@ fn draw_window(
                 let _ = context.PopAxisAlignedClip();
             }
         }
-        draw_selection(context, palette, local_selection, scale);
+        match scene.shape {
+            RegionShape::Rectangle => {
+                draw_selection(context, palette, local_selection, scale);
+            }
+            RegionShape::Ellipse => {
+                draw_selection(context, palette, local_selection, 1.0);
+                crate::d2d::stroke_ellipse(
+                    context,
+                    d2d_rect(
+                        local_selection.x.get() as f32,
+                        local_selection.y.get() as f32,
+                        local_selection.width.get() as f32,
+                        local_selection.height.get() as f32,
+                    ),
+                    scale.max(1.0) * 2.0,
+                    palette.accent,
+                );
+            }
+            RegionShape::Freehand => {
+                for pair in scene.trail.windows(2) {
+                    crate::d2d::stroke_line(
+                        context,
+                        (
+                            (pair[0].x.get() - origin.x.get()) as f32,
+                            (pair[0].y.get() - origin.y.get()) as f32,
+                        ),
+                        (
+                            (pair[1].x.get() - origin.x.get()) as f32,
+                            (pair[1].y.get() - origin.y.get()) as f32,
+                        ),
+                        scale.max(1.0) * 2.0,
+                        palette.accent,
+                    );
+                }
+            }
+        }
         if scene.shown_selection().is_some() {
             draw_handles(context, palette, local_selection, scale);
         }

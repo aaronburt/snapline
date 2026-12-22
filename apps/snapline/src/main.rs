@@ -1165,6 +1165,9 @@ fn forward_input(shell: &Shell, event: InputEvent) {
             let Some(services) = shell.services() else {
                 return;
             };
+            if slint_ui::start_screen_tool(&services, action.as_str()) {
+                return;
+            }
             let background = action.as_str().starts_with("workflow:");
             let run = move || {
                 if let Err(error) =
