@@ -167,6 +167,14 @@ pub(crate) const TOOL_CATALOGUE: &[ToolCatalogEntry] = &[
         keywords: "resize small preview shrink",
     },
     ToolCatalogEntry {
+        id: "tool_video_thumbnail",
+        name: "Video thumbnailer",
+        description: "Make a sheet of frames from a video.",
+        icon: "video-thumbnail",
+        action: "panel:video-thumbnail",
+        keywords: "contact sheet frames preview screenshots movie",
+    },
+    ToolCatalogEntry {
         id: "tool_index",
         name: "Directory indexer",
         description: "List a folder as text, HTML or JSON.",
@@ -1557,6 +1565,9 @@ fn open_panel_inner(
         }
         "thumbnail" => {
             ts.set_active_panel("thumbnail".into());
+        }
+        "video-thumbnail" => {
+            ts.set_active_panel("video-thumbnail".into());
         }
         "index" => {
             ts.set_active_panel("index".into());

@@ -220,6 +220,13 @@ pub const CATALOGUE: &[ActionDef] = &[
         available_from_milestone: 9,
     },
     ActionDef {
+        id: "tool_video_thumbnail",
+        label: "Video thumbnailer",
+        default_chord: None,
+        group: "tools",
+        available_from_milestone: 9,
+    },
+    ActionDef {
         id: "tool_index",
         label: "Directory indexer",
         default_chord: None,
