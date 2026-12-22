@@ -530,6 +530,37 @@ export component DestinationFormPanel inherits Rectangle {
                 }
             }
 
+            if DestinationForm.kind == "ftp": VerticalLayout {
+                spacing: 18px;
+                HorizontalLayout {
+                    spacing: 16px;
+                    FormField { label: "Host"; value <=> DestinationForm.host; }
+                    FormField { label: "Port"; value <=> DestinationForm.port; }
+                }
+                HorizontalLayout {
+                    spacing: 16px;
+                    FormField { label: "Username"; value <=> DestinationForm.username; }
+                    SecretField { label: "Password"; saved: DestinationForm.password-saved; value <=> DestinationForm.password; }
+                }
+                HorizontalLayout {
+                    spacing: 16px;
+                    FormChoice {
+                        label: "Encryption";
+                        model: ["Explicit TLS", "Implicit TLS", "None (plain FTP)"];
+                        current: DestinationForm.security;
+                        selected(entry) => {
+                            if entry == "Implicit TLS" && DestinationForm.port == "21" { DestinationForm.port = "990"; }
+                            if entry != "Implicit TLS" && DestinationForm.port == "990" { DestinationForm.port = "21"; }
+                            DestinationForm.security = entry;
+                            DestinationForm.error = "";
+                            DestinationForm.notice = "";
+                        }
+                    }
+                    FormField { label: "Remote folder"; mono: true; value <=> DestinationForm.remote-folder; }
+                }
+                FormField { label: "Public URL pattern"; mono: true; placeholder: "https://example.com/<key>"; value <=> DestinationForm.public-url-pattern; }
+            }
+
             if DestinationForm.kind == "custom": VerticalLayout {
                 spacing: 18px;
                 VerticalLayout {

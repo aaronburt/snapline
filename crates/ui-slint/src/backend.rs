@@ -597,6 +597,7 @@ mod tests {
             destination_kind("sftp").ok(),
             Some(DestinationKindDto::Sftp)
         );
+        assert_eq!(destination_kind("ftp").ok(), Some(DestinationKindDto::Ftp));
         assert_eq!(
             destination_kind("custom").ok(),
             Some(DestinationKindDto::Custom)
