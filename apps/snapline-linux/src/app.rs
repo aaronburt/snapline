@@ -394,6 +394,17 @@ impl DesktopPort for LinuxDesktop {
         snapline_linux::shell::print_file(&path).map_err(failed)
     }
 
+    fn run_program(&self, program: &str, args: &[String]) -> Result<(), WorkflowError> {
+        let mut command = std::process::Command::new(program);
+        command.args(args);
+        let status = command.status().map_err(failed)?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(failed(format!("The program ended with {status}.")))
+        }
+    }
+
     fn open_url(&self, url: &str) -> Result<(), WorkflowError> {
         snapline_linux::shell::open_url(url).map_err(failed)
     }

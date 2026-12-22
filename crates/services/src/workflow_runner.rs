@@ -126,6 +126,10 @@ impl DesktopPort for UnavailableDesktop {
     fn open_url(&self, _url: &str) -> Result<(), WorkflowError> {
         Err(WorkflowError::NotAvailableYet)
     }
+
+    fn run_program(&self, _program: &str, _args: &[String]) -> Result<(), WorkflowError> {
+        Err(WorkflowError::NotAvailableYet)
+    }
 }
 
 struct SilentClipboard;
@@ -1220,6 +1224,11 @@ mod tests {
 
         fn open_url(&self, url: &str) -> Result<(), WorkflowError> {
             self.log(format!("open:{url}"));
+            Ok(())
+        }
+
+        fn run_program(&self, program: &str, _args: &[String]) -> Result<(), WorkflowError> {
+            self.log(format!("run:{program}"));
             Ok(())
         }
     }

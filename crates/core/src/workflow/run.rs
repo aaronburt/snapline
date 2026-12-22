@@ -634,6 +634,13 @@ fn execute_step(
                 .pin(&image)
                 .map_err(|error| port_error(index, step, error))
         }),
+        Step::RunProgram { program, args } => with_saved_file(index, step, context, |path, _| {
+            let args = program_args(args, &path.to_string_lossy());
+            ports
+                .desktop
+                .run_program(program.trim().trim_matches('"'), &args)
+                .map_err(|error| port_error(index, step, error))
+        }),
         Step::DeleteFile => {
             if context.upload_id.is_none() {
                 return Ok(StepStatus::Done);
@@ -649,6 +656,39 @@ fn execute_step(
             })
         }
     }
+}
+
+fn program_args(template: &str, input: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut quoted = false;
+    let mut started = false;
+    for character in template.chars() {
+        match character {
+            '"' => {
+                quoted = !quoted;
+                started = true;
+            }
+            space if space.is_whitespace() && !quoted => {
+                if std::mem::take(&mut started) {
+                    args.push(std::mem::take(&mut current));
+                }
+            }
+            other => {
+                current.push(other);
+                started = true;
+            }
+        }
+    }
+    if started {
+        args.push(current);
+    }
+    if !args.iter().any(|arg| arg.contains("%input")) {
+        args.push("%input".to_string());
+    }
+    args.into_iter()
+        .map(|arg| arg.replace("%input", input))
+        .collect()
 }
 
 fn with_link(
@@ -1050,6 +1090,13 @@ mod tests {
 
         fn open_url(&self, url: &str) -> Result<(), WorkflowError> {
             self.desktop_log.borrow_mut().push(format!("open {url}"));
+            Ok(())
+        }
+
+        fn run_program(&self, program: &str, args: &[String]) -> Result<(), WorkflowError> {
+            self.desktop_log
+                .borrow_mut()
+                .push(format!("run {program} {args:?}"));
             Ok(())
         }
     }
@@ -1894,6 +1941,18 @@ mod tests {
                 "pin",
                 "open https://x.com/intent/tweet?url=https%3A%2F%2Fexample.com%2Fa.png",
             ]
+        );
+    }
+
+    #[test]
+    fn program_arguments_keep_the_file_as_one_argument() {
+        assert_eq!(
+            program_args("", "C:/My Shots/a.png"),
+            vec!["C:/My Shots/a.png"]
+        );
+        assert_eq!(
+            program_args("-o \"two words\" --in=%input \"\"", "a b.png"),
+            vec!["-o", "two words", "--in=a b.png", ""]
         );
     }
 }

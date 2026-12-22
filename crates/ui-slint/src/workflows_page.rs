@@ -41,6 +41,7 @@ pub const STEP_CHOICES: &[(&str, &str)] = &[
     ("open_link", "Open link"),
     ("show_qr_code", "Show QR code"),
     ("share_link", "Share link"),
+    ("run_program", "Run program"),
 ];
 
 const CAPTURE_KINDS: &[(CaptureStepKindDto, &str)] = &[
@@ -128,6 +129,7 @@ pub fn step_label(step: &StepDto) -> &'static str {
         StepDto::OpenLink => "Open link",
         StepDto::ShowQrCode => "Show QR code",
         StepDto::ShareLink { .. } => "Share link",
+        StepDto::RunProgram { .. } => "Run program",
     }
 }
 
@@ -166,6 +168,7 @@ pub fn step_icon(step: &StepDto) -> &'static str {
         StepDto::OpenLink => "open",
         StepDto::ShowQrCode => "qr",
         StepDto::ShareLink { .. } => "link",
+        StepDto::RunProgram { .. } => "code",
     }
 }
 
@@ -200,6 +203,10 @@ fn new_step(choice: &str) -> Option<StepDto> {
         "scan_qr" => StepDto::ScanQr,
         "open_link" => StepDto::OpenLink,
         "show_qr_code" => StepDto::ShowQrCode,
+        "run_program" => StepDto::RunProgram {
+            program: String::new(),
+            args: String::new(),
+        },
         "share_link" => StepDto::ShareLink {
             service: ShareService::Email,
         },
@@ -400,6 +407,10 @@ pub fn push_editor(app: &Weak<SnaplineWindow>, backend: &Backend, editor: &Edito
                 .map(|(_, m)| m.clone())
                 .collect();
             let (choices, choice) = step_choices(step, &editor.destinations);
+            let (runs_program, program, args) = match step {
+                StepDto::RunProgram { program, args } => (true, program.clone(), args.clone()),
+                _ => (false, String::new(), String::new()),
+            };
             EditorStepData {
                 label: step_label(step).into(),
                 icon: step_icon(step).into(),
@@ -412,6 +423,9 @@ pub fn push_editor(app: &Weak<SnaplineWindow>, backend: &Backend, editor: &Edito
                         .collect::<Vec<_>>(),
                 )),
                 choice: choice.into(),
+                runs_program,
+                program: program.into(),
+                args: args.into(),
             }
         })
         .collect();
@@ -631,6 +645,18 @@ pub fn set_enabled(backend: &Backend, id: &str, enabled: bool) -> Result<()> {
 
 pub fn step_choice_apply(editor: &SharedEditor, index: usize, label: &str) {
     set_choice(&mut editor.borrow_mut(), index, label);
+}
+
+pub fn set_program(editor: &SharedEditor, index: usize, value: &str) {
+    if let Some(StepDto::RunProgram { program, .. }) = editor.borrow_mut().steps.get_mut(index) {
+        *program = value.to_string();
+    }
+}
+
+pub fn set_program_args(editor: &SharedEditor, index: usize, value: &str) {
+    if let Some(StepDto::RunProgram { args, .. }) = editor.borrow_mut().steps.get_mut(index) {
+        *args = value.to_string();
+    }
 }
 
 pub fn add_step(editor: &SharedEditor, label: &str) {

@@ -404,6 +404,18 @@ impl DesktopPort for DesktopImpl {
         snapline_win::shell::print_file(&path).map_err(failed)
     }
 
+    fn run_program(&self, program: &str, args: &[String]) -> Result<(), WorkflowError> {
+        let mut command = std::process::Command::new(program);
+        command.args(args);
+        command.creation_flags(CREATE_NO_WINDOW.0);
+        let status = command.status().map_err(failed)?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(failed(format!("The program ended with {status}.")))
+        }
+    }
+
     fn open_url(&self, url: &str) -> Result<(), WorkflowError> {
         if url.starts_with("mailto:") {
             snapline_win::shell::open_mail(url).map_err(failed)

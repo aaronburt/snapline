@@ -268,6 +268,9 @@ export struct EditorStepData {
     error: string,
     choices: [string],
     choice: string,
+    runs-program: bool,
+    program: string,
+    args: string,
 }
 
 export global WorkflowsState {
@@ -303,6 +306,8 @@ export global WorkflowsState {
     callback add-step(string);
     callback remove-step(int);
     callback move-step(int, int);
+    callback step-program(int, string);
+    callback step-program-args(int, string);
     callback step-choice(int, string);
 }
 

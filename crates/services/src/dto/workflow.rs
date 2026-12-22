@@ -143,6 +143,12 @@ pub enum StepDto {
         #[serde(default)]
         service: ShareService,
     },
+    RunProgram {
+        #[serde(default)]
+        program: String,
+        #[serde(default)]
+        args: String,
+    },
 }
 
 impl From<CaptureKind> for CaptureStepKindDto {
@@ -242,6 +248,7 @@ impl From<Step> for StepDto {
             Step::OpenLink => Self::OpenLink,
             Step::ShowQrCode => Self::ShowQrCode,
             Step::ShareLink { service } => Self::ShareLink { service },
+            Step::RunProgram { program, args } => Self::RunProgram { program, args },
         }
     }
 }
@@ -277,6 +284,7 @@ impl From<StepDto> for Step {
             StepDto::OpenLink => Self::OpenLink,
             StepDto::ShowQrCode => Self::ShowQrCode,
             StepDto::ShareLink { service } => Self::ShareLink { service },
+            StepDto::RunProgram { program, args } => Self::RunProgram { program, args },
         }
     }
 }
@@ -392,6 +400,10 @@ mod tests {
             Step::ShowQrCode,
             Step::ShareLink {
                 service: ShareService::LinkedIn,
+            },
+            Step::RunProgram {
+                program: "tool.exe".to_owned(),
+                args: "%input".to_owned(),
             },
         ];
         for step in steps {

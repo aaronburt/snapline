@@ -138,6 +138,12 @@ pub enum Step {
         #[serde(default)]
         service: ShareService,
     },
+    RunProgram {
+        #[serde(default)]
+        program: String,
+        #[serde(default)]
+        args: String,
+    },
 }
 
 impl Step {
@@ -167,6 +173,7 @@ impl Step {
             Self::OpenLink => "Open link",
             Self::ShowQrCode => "Show QR code",
             Self::ShareLink { .. } => "Share link",
+            Self::RunProgram { .. } => "Run program",
         }
     }
 
@@ -252,6 +259,13 @@ mod tests {
                     service: ShareService::Email,
                 },
                 "Share link",
+            ),
+            (
+                Step::RunProgram {
+                    program: String::new(),
+                    args: String::new(),
+                },
+                "Run program",
             ),
         ];
         for (step, label) in steps {

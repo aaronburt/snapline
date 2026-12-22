@@ -117,6 +117,16 @@ impl Workflow {
                         error: ValidationError::FileStepWithoutSave,
                     });
                 }
+                Step::RunProgram { program, .. } if program.trim().is_empty() => {
+                    violations.push(Violation {
+                        step: Some(index),
+                        error: ValidationError::ProgramMissing,
+                    });
+                }
+                Step::RunProgram { .. } if !saved && !saved_as => violations.push(Violation {
+                    step: Some(index),
+                    error: ValidationError::FileStepWithoutSave,
+                }),
                 Step::DeleteFile if !saved || !uploaded => violations.push(Violation {
                     step: Some(index),
                     error: ValidationError::DeleteWithoutSaveAndUpload,
@@ -166,6 +176,8 @@ pub enum ValidationError {
     FileStepWithoutSave,
     #[error("This step requires an earlier Upload step.")]
     LinkStepWithoutUpload,
+    #[error("Enter the program to run.")]
+    ProgramMissing,
     #[error("Delete file requires earlier Save and Upload steps.")]
     DeleteWithoutSaveAndUpload,
 }
@@ -271,6 +283,7 @@ pub trait DesktopPort {
     fn pin(&self, image: &Image) -> Result<(), WorkflowError>;
     fn print(&self, image: &Image, file: Option<&Path>) -> Result<(), WorkflowError>;
     fn open_url(&self, url: &str) -> Result<(), WorkflowError>;
+    fn run_program(&self, program: &str, args: &[String]) -> Result<(), WorkflowError>;
 }
 
 pub struct WorkflowPorts<'a> {
