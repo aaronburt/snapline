@@ -1,6 +1,6 @@
 import { Tokens } from "tokens.slint";
 import { Icons } from "icons.slint";
-import { Icon, PageHeader, Button, Field, Card, Segmented, Range } from "widgets.slint";
+import { Icon, PageHeader, Toggle, Button, Field, Card, Segmented, Range } from "widgets.slint";
 import { ToolsState, ToolCardData } from "state.slint";
 
 global ToolIcon {
@@ -13,6 +13,7 @@ global ToolIcon {
             : key == "pin" ? Icons.pin
             : key == "combine" ? Icons.combine
             : key == "upload" ? Icons.upload
+            : key == "auto" ? Icons.screen
             : Icons.gif;
     }
 }
@@ -1004,6 +1005,82 @@ component ConvertPanel inherits VerticalLayout {
     }
 }
 
+component AutoCapturePanel inherits VerticalLayout {
+    spacing: 16px;
+    vertical-stretch: 0;
+
+    PanelHeader {
+        title: "Auto capture";
+        subtitle: "Take a screenshot at a set interval. Each one is saved to History. Minimise this window if it is in the area.";
+        back => { ToolsState.close-panel(); }
+    }
+    if ToolsState.auto-error != "": Banner { kind: "error"; text: ToolsState.auto-error; }
+    Card {
+        VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+            Segmented {
+                options: ["Full screen", "Last region"];
+                value <=> ToolsState.auto-target;
+                disabled: ToolsState.auto-running;
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 10px;
+                Button {
+                    label: "Choose region…";
+                    icon: Icons.region;
+                    disabled: ToolsState.auto-running;
+                    clicked => { ToolsState.auto-choose-region(); }
+                }
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 10px;
+                Text { text: "Seconds between captures"; color: Tokens.text; font-size: 13px; vertical-alignment: center; }
+                Field {
+                    width: 80px;
+                    text <=> ToolsState.auto-interval;
+                    disabled: ToolsState.auto-running;
+                }
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 10px;
+                Text { text: "Skip when nothing has changed"; color: Tokens.text; font-size: 13px; vertical-alignment: center; }
+                Toggle {
+                    label: "Skip when nothing has changed";
+                    checked: ToolsState.auto-skip-unchanged;
+                    disabled: ToolsState.auto-running;
+                    toggled(value) => { ToolsState.auto-skip-unchanged = value; }
+                }
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                if !ToolsState.auto-running: Button {
+                    kind: "accent";
+                    icon: Icons.play;
+                    label: "Start";
+                    clicked => { ToolsState.auto-start(); }
+                }
+                if ToolsState.auto-running: Button {
+                    kind: "danger";
+                    icon: Icons.stop;
+                    label: "Stop";
+                    clicked => { ToolsState.auto-stop(); }
+                }
+            }
+            if ToolsState.auto-status != "": Text {
+                text: ToolsState.auto-status;
+                color: Tokens.text2;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
 export component ToolsPage inherits VerticalLayout {
     spacing: 20px;
     horizontal-stretch: 1;
@@ -1055,4 +1132,5 @@ export component ToolsPage inherits VerticalLayout {
     if ToolsState.active-panel == "text": TextPanel { }
     if ToolsState.active-panel == "combine": CombinePanel { }
     if ToolsState.active-panel == "convert": ConvertPanel { }
+    if ToolsState.active-panel == "auto": AutoCapturePanel { }
 }

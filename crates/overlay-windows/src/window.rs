@@ -22,9 +22,9 @@ use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
-    VIRTUAL_KEY, VK_A, VK_B, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_E, VK_ESCAPE, VK_H, VK_I,
-    VK_LEFT, VK_MENU, VK_N, VK_P, VK_R, VK_RETURN, VK_RIGHT, VK_S, VK_SHIFT, VK_SPACE, VK_T,
-    VK_TAB, VK_UP, VK_V, VK_Y, VK_Z,
+    VIRTUAL_KEY, VK_A, VK_B, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_E, VK_ESCAPE, VK_F, VK_H,
+    VK_I, VK_L, VK_LEFT, VK_MENU, VK_N, VK_P, VK_R, VK_RETURN, VK_RIGHT, VK_S, VK_SHIFT, VK_SPACE,
+    VK_T, VK_TAB, VK_UP, VK_V, VK_X, VK_Y, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetForegroundWindow,
@@ -1354,6 +1354,10 @@ impl Context {
             VK_B => self.set_tool(Tool::Blur),
             VK_C => self.set_tool(Tool::Crop),
             VK_I => self.set_tool(Tool::Colour),
+            VK_L => self.set_tool(Tool::Line),
+            VK_F => self.set_tool(Tool::FreehandArrow),
+            VK_X => self.set_tool(Tool::Redact),
+            VK_S => self.set_tool(Tool::Spotlight),
             _ => {}
         }
     }
@@ -1794,15 +1798,20 @@ fn make_layout(
         let width = hints::hint_width(gpu, scale, &text);
         hint = Some(hints::HintPill {
             monitor: monitor_index,
-            rect: hints::hint_pill(monitor.monitor.bounds, scale, width),
+            rect: hints::hint_pill(monitor.monitor.bounds, scale, width).translated(Point::new(
+                Px(0),
+                Px(toolbar_extra(toolbar.as_ref(), scale)),
+            )),
             text,
         });
     }
     let width = hints::keyboard_width(gpu, scale, show_toolbar);
     let colour = pill.map(|pill| {
         let width = hints::hint_width(gpu, scale, pill.text());
-        let rect = hints::hint_pill(monitor.monitor.bounds, scale, width)
-            .translated(Point::new(Px(0), Px((40.0 * scale).round() as i32)));
+        let rect = hints::hint_pill(monitor.monitor.bounds, scale, width).translated(Point::new(
+            Px(0),
+            Px((40.0 * scale).round() as i32 + toolbar_extra(toolbar.as_ref(), scale)),
+        ));
         hints::HintPill {
             monitor: monitor_index,
             rect,
@@ -1819,6 +1828,12 @@ fn make_layout(
             annotating: show_toolbar,
         }),
     }
+}
+
+fn toolbar_extra(toolbar: Option<&toolbar::Toolbar>, scale: f32) -> i32 {
+    let single =
+        ((toolbar::TOOLBAR_HEIGHT + toolbar::TOOLBAR_PADDING * 2.0) * scale).round() as i32;
+    toolbar.map_or(0, |item| (item.rect.height.0 - single).max(0))
 }
 
 fn document_scale_at(monitors: impl Iterator<Item = (Rect, f32)>, point: Point) -> f32 {
@@ -1935,7 +1950,15 @@ fn draw_window(
             unsafe {
                 let _ = context.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
             }
-            canvas_d2d::draw_document(gpu, document, document_origin, scene.document_scale, stroke);
+            let preview = tools.preview();
+            canvas_d2d::draw_document(
+                gpu,
+                document,
+                document_origin,
+                scene.document_scale,
+                stroke,
+                preview.as_ref(),
+            );
             if let Some(shape) = text_preview {
                 let mut canvas = canvas_d2d::D2dCanvas::new(
                     context,
@@ -1945,16 +1968,6 @@ fn draw_window(
                     stroke,
                 );
                 canvas.draw_shape(shape, document.image());
-            }
-            if let Some(shape) = tools.preview() {
-                let mut canvas = canvas_d2d::D2dCanvas::new(
-                    context,
-                    &gpu.write,
-                    document_origin,
-                    scene.document_scale,
-                    stroke,
-                );
-                canvas.draw_shape(&shape, document.image());
             }
             if let Some(crop) = tools.crop_preview() {
                 let area = local_rect(crop.translated(scene.document_rect.origin()), origin);

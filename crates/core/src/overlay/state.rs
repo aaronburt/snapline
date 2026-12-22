@@ -18,6 +18,10 @@ pub enum Tool {
     Blur,
     Crop,
     Colour,
+    Line,
+    FreehandArrow,
+    Redact,
+    Spotlight,
 }
 
 impl Tool {
@@ -34,6 +38,10 @@ impl Tool {
             Self::Blur => "blur",
             Self::Crop => "crop",
             Self::Colour => "color",
+            Self::Line => "line",
+            Self::FreehandArrow => "freehand-arrow",
+            Self::Redact => "redact",
+            Self::Spotlight => "spotlight",
         }
     }
 }

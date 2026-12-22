@@ -280,6 +280,15 @@ pub struct Response {
 }
 
 impl Response {
+    #[cfg(test)]
+    pub(crate) fn new(status: u16, body: Vec<u8>) -> Self {
+        Self {
+            status,
+            headers: Vec::new(),
+            body,
+        }
+    }
+
     pub fn status(&self) -> u16 {
         self.status
     }
@@ -586,7 +595,7 @@ ukUzGR0pm2XGbsrPacTElz1TGXiQiLSpYdGEqpFEzv+o68QsrZzqos2uE+65P6we
     RootCerts::new_with_certs(&[certificate])
 }
 
-fn encode_form_component(value: &str) -> String {
+pub(crate) fn encode_form_component(value: &str) -> String {
     let mut encoded = String::new();
     for byte in value.bytes() {
         match byte {
