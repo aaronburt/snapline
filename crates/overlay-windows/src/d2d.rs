@@ -7,7 +7,8 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Bitmap1, ID2D1DeviceContext5, ID2D1Factory1, ID2D1RenderTarget,
     ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_ALIASED, D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
     D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1, D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
-    D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_INTERPOLATION_MODE_LINEAR,
+    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_DRAW_TEXT_OPTIONS_NONE,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_INTERPOLATION_MODE_LINEAR,
     D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_ROUNDED_RECT,
     D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1_UNIT_MODE_PIXELS,
 };
@@ -529,6 +530,33 @@ pub(crate) fn draw_text(
             &area,
             &brush,
             D2D1_DRAW_TEXT_OPTIONS_NONE,
+            DWRITE_MEASURING_MODE_NATURAL,
+        );
+    }
+}
+
+pub(crate) fn draw_colour_text(
+    context: &ID2D1DeviceContext5,
+    format: &IDWriteTextFormat,
+    text: &str,
+    area: D2D_RECT_F,
+) {
+    let buffer: Vec<u16> = text.encode_utf16().collect();
+    if buffer.is_empty() {
+        return;
+    }
+    let Some(brush) = brush(context, [0.0, 0.0, 0.0, 1.0]) else {
+        return;
+    };
+    // SAFETY: the UTF-16 buffer, text format, layout rectangle and brush are live values.
+    unsafe {
+        let _ = ID2D1RenderTarget::DrawText(
+            context,
+            &buffer,
+            format,
+            &area,
+            &brush,
+            D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
             DWRITE_MEASURING_MODE_NATURAL,
         );
     }

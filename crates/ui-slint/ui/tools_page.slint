@@ -14,6 +14,7 @@ global ToolIcon {
             : key == "combine" ? Icons.combine
             : key == "auto" ? Icons.screen
             : key == "trim" ? Icons.film
+            : key == "hash" ? Icons.hash
             : Icons.gif;
     }
 }
@@ -916,6 +917,82 @@ component ConvertPanel inherits VerticalLayout {
     }
 }
 
+component HashPanel inherits VerticalLayout {
+    spacing: 16px;
+    vertical-stretch: 0;
+
+    PanelHeader {
+        title: "Hash checker";
+        subtitle: "Get a file's checksums and compare one with a published value";
+        back => { ToolsState.close-panel(); }
+    }
+    if ToolsState.hash-error != "": Banner { kind: "error"; text: ToolsState.hash-error; }
+    if ToolsState.hash-notice != "": Banner { kind: "notice"; text: ToolsState.hash-notice; }
+    Card {
+        VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 10px;
+                Button {
+                    kind: "accent";
+                    icon: Icons.folder;
+                    label: ToolsState.hash-busy ? "Hashing…" : "Choose file…";
+                    disabled: ToolsState.hash-busy;
+                    clicked => { ToolsState.hash-pick-file(); }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: ToolsState.hash-file-label;
+                    color: Tokens.text2;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            if ToolsState.hash-busy: ToolsProgress { }
+            Field {
+                mono: true;
+                placeholder: "Paste the expected hash to compare";
+                text <=> ToolsState.hash-expected;
+                edited(value) => { ToolsState.hash-expected-edited(value); }
+            }
+            if ToolsState.hash-verdict != "": Text {
+                text: ToolsState.hash-verdict;
+                color: ToolsState.hash-verdict-ok ? Tokens.ok : Tokens.err;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+        }
+    }
+    if ToolsState.hash-rows.length > 0: Card {
+        VerticalLayout {
+            padding: 18px;
+            spacing: 8px;
+            for row in ToolsState.hash-rows: HorizontalLayout {
+                spacing: 10px;
+                Text {
+                    width: 64px;
+                    text: row.name;
+                    color: row.matched ? Tokens.ok : Tokens.text3;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+                Field {
+                    horizontal-stretch: 1;
+                    mono: true;
+                    read-only: true;
+                    text: row.value;
+                }
+                Button {
+                    label: "Copy";
+                    clicked => { ToolsState.hash-copy(row.value); }
+                }
+            }
+        }
+    }
+}
+
 component AutoCapturePanel inherits VerticalLayout {
     spacing: 16px;
     vertical-stretch: 0;
@@ -1241,4 +1318,5 @@ export component ToolsPage inherits VerticalLayout {
     if ToolsState.active-panel == "convert": ConvertPanel { }
     if ToolsState.active-panel == "auto": AutoCapturePanel { }
     if ToolsState.active-panel == "trim": TrimPanel { }
+    if ToolsState.active-panel == "hash": HashPanel { }
 }

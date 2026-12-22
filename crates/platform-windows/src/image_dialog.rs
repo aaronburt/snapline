@@ -2,15 +2,15 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 use windows::core::{HSTRING, PCWSTR};
-use windows::Win32::Foundation::ERROR_CANCELLED;
+use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
     COINIT_APARTMENTTHREADED,
 };
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    FileOpenDialog, IFileOpenDialog, IShellItemArray, FOS_ALLOWMULTISELECT, FOS_FILEMUSTEXIST,
-    FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, SIGDN_FILESYSPATH,
+    FileOpenDialog, IFileOpenDialog, IShellItemArray, FILEOPENDIALOGOPTIONS, FOS_ALLOWMULTISELECT,
+    FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, SIGDN_FILESYSPATH,
 };
 
 #[derive(Debug, Error)]
@@ -47,6 +47,19 @@ impl Drop for Apartment {
 }
 
 pub fn pick_images() -> Result<Vec<PathBuf>, ImageDialogError> {
+    pick(None, FOS_ALLOWMULTISELECT)
+}
+
+pub fn pick_image(owner: HWND) -> Result<Option<PathBuf>, ImageDialogError> {
+    Ok(pick(Some(owner), FILEOPENDIALOGOPTIONS(0))?
+        .into_iter()
+        .next())
+}
+
+fn pick(
+    owner: Option<HWND>,
+    extra: FILEOPENDIALOGOPTIONS,
+) -> Result<Vec<PathBuf>, ImageDialogError> {
     let _apartment = Apartment::start()?;
     let dialog: IFileOpenDialog =
         // SAFETY: FileOpenDialog is a registered COM class and the returned interface owns a reference.
@@ -54,11 +67,7 @@ pub fn pick_images() -> Result<Vec<PathBuf>, ImageDialogError> {
             .map_err(|_| ImageDialogError::Open)?;
     // SAFETY: the interface is live for the duration of the call.
     let options = unsafe { dialog.GetOptions() }.map_err(|_| ImageDialogError::Open)?;
-    let options = options
-        | FOS_ALLOWMULTISELECT
-        | FOS_FORCEFILESYSTEM
-        | FOS_FILEMUSTEXIST
-        | FOS_PATHMUSTEXIST;
+    let options = options | extra | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST;
     // SAFETY: the interface is live and options is a valid FILEOPENDIALOGOPTIONS value.
     unsafe { dialog.SetOptions(options) }.map_err(|_| ImageDialogError::Open)?;
     let filter_name = HSTRING::from("Images");
@@ -69,8 +78,8 @@ pub fn pick_images() -> Result<Vec<PathBuf>, ImageDialogError> {
     }];
     // SAFETY: the filter array and strings outlive the call and the interface is live.
     unsafe { dialog.SetFileTypes(&filters) }.map_err(|_| ImageDialogError::Open)?;
-    // SAFETY: the dialog is shown with no owner window, so no parent handle is borrowed.
-    match unsafe { dialog.Show(None) } {
+    // SAFETY: the owner, when present, is a live window of the calling thread.
+    match unsafe { dialog.Show(owner) } {
         Ok(()) => {}
         Err(error) if error.code() == windows::core::HRESULT::from_win32(ERROR_CANCELLED.0) => {
             return Ok(Vec::new());

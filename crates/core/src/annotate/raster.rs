@@ -3,6 +3,7 @@ use crate::image::{Image, ImageError};
 
 use super::balloon::draw_balloon;
 use super::canvas::{Canvas, Rgba};
+use super::cursor::draw_cursor;
 use super::layers::{arrow_wings, heading_origin, spotlight_dim};
 use super::shape::{
     half, label_rect, label_text_origin, magnify_source, points_bounds, round, smooth, step_rect,
@@ -116,6 +117,9 @@ impl Raster {
                     self.stroke_rect(*rect, Px::ZERO, style.width(), style.rgba());
                 }
             }
+            Shape::Picture { rect, image } => self.image(image, *rect),
+            Shape::Sticker { rect, sticker } => self.symbol(*rect, sticker.symbol()),
+            Shape::Cursor { origin } => draw_cursor(self, *origin),
             Shape::Redact { rect } => {
                 self.fill_rect(*rect, Px::ZERO, Rgba::BLACK);
             }
@@ -418,6 +422,10 @@ impl Canvas for Raster {
 
     fn image(&mut self, image: &Image, rect: Rect) {
         self.draw_image(image, rect);
+    }
+
+    fn symbol(&mut self, rect: Rect, symbol: &str) {
+        self.draw_text(rect.origin(), symbol, TEXT_SIZE, true, Rgba::BLACK);
     }
 }
 

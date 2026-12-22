@@ -12,6 +12,9 @@ rand.workspace = true
 qrcode.workspace = true
 rqrr.workspace = true
 thiserror.workspace = true
+md-5.workspace = true
+sha1.workspace = true
+sha2.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
