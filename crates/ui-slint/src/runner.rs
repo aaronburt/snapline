@@ -308,6 +308,9 @@ fn open_here(services: Services, host: Arc<dyn Host>, route: &str) -> bool {
                     });
                 });
             }
+            if let WinitWindowEvent::DroppedFile(path) = event {
+                snapline_services::gather::offer(vec![path.clone()]);
+            }
             if let WinitWindowEvent::ThemeChanged(theme) = event {
                 let light = matches!(theme, WinitTheme::Light);
                 WINDOW.with(|slot| {

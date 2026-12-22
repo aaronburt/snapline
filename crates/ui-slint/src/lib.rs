@@ -1,6 +1,7 @@
 mod auto_capture;
 pub mod backend;
 mod destination_form;
+mod hash;
 mod history;
 pub mod host;
 mod labels;
@@ -424,6 +425,10 @@ fn apply_settings(s: &SettingsState, v: &Value, mics: Vec<String>, monitors: &[M
     s.set_microphone_options(model(mic_options));
     s.set_microphone_device(mic_device.into());
     s.set_recording_border(bool_of(&capture["recordingBorder"]));
+    s.set_record_cursor(bool_of(&capture["recordCursor"]));
+    s.set_record_delay(choice_label(labels::CAPTURE_DELAY, &capture["recordDelay"], "Off").into());
+    s.set_record_limit_options(model(labels::labels(labels::RECORD_LIMIT)));
+    s.set_record_limit(choice_label(labels::RECORD_LIMIT, &capture["recordLimit"], "Off").into());
     s.set_ffmpeg_path(capture["ffmpegPath"].as_str().unwrap_or_default().into());
     s.set_gif_frame_rate_options(model(labels::labels(labels::GIF_FRAME_RATE)));
     s.set_gif_frame_rate(
@@ -664,7 +669,7 @@ fn apply_uploads(u: &UploadsState, settings: &Value, destinations: &[Destination
     for (target, key, _) in targets {
         let stored = string_of(&up[camel(key)]);
         let options = uploads::options(target, destinations);
-        let shown = uploads::label_for(&stored, destinations);
+        let shown = uploads::shown(target, &stored, destinations);
         let labels_only: Vec<String> = options.iter().map(|(_, label)| label.clone()).collect();
         match target {
             "images" => {
@@ -814,6 +819,8 @@ fn choice_pairs(path: &str) -> Result<Vec<(&'static str, String)>> {
         "general.copied_link_format" => fixed(labels::LINK_FORMAT),
         "capture.capture_delay" => fixed(labels::CAPTURE_DELAY),
         "capture.magnifier_zoom" => fixed(labels::MAGNIFIER_ZOOM),
+        "capture.record_delay" => fixed(labels::CAPTURE_DELAY),
+        "capture.record_limit" => fixed(labels::RECORD_LIMIT),
         "capture.fullscreen_capture_uses" => fixed(labels::MONITOR),
         "capture.video_format" => fixed(labels::VIDEO_FORMAT),
         "capture.frame_rate" => fixed(labels::FRAME_RATE),
@@ -1114,6 +1121,7 @@ pub(crate) fn create_window_with_cache(
     history_handle.start_initial(&backend, initial_select);
     tools::wire(&app, backend.clone(), history_handle.clone());
     auto_capture::wire(&app, backend.clone());
+    hash::wire(&app, backend.clone());
 
     let w = app.global::<WorkflowState>();
     let (b, wk) = (backend.clone(), weak.clone());
@@ -1435,6 +1443,20 @@ fn wire_workflows(app: &SnaplineWindow, backend: Rc<Backend>) {
             }
         }
         report_push(&w, &b, &e.borrow());
+    });
+
+    let e = editor.clone();
+    ws.on_step_program(move |index, value| {
+        if index >= 0 {
+            workflows_page::set_program(&e, index as usize, &value);
+        }
+    });
+
+    let e = editor.clone();
+    ws.on_step_program_args(move |index, value| {
+        if index >= 0 {
+            workflows_page::set_program_args(&e, index as usize, &value);
+        }
     });
 
     let (b, w, e) = (backend.clone(), weak.clone(), editor.clone());

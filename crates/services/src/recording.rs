@@ -24,6 +24,7 @@ use snapline_store::settings::capture::{
 use snapline_store::settings::Settings;
 use thiserror::Error;
 
+use crate::capture::{delay_seconds, Countdown};
 use crate::dto::record::{RecordKindDto, RecordReq, RecordResp, RecordStateDto, RecordStatusDto};
 use crate::{AppEvent, ServiceError, Services};
 
@@ -417,6 +418,7 @@ pub struct RecordingPorts {
     pub audio: Arc<dyn AudioPort>,
     pub media: Arc<dyn MediaPort>,
     pub store: Arc<dyn RecordingStore>,
+    pub countdown: Arc<dyn Countdown>,
     pub events: Arc<dyn EventSink>,
     pub publisher: Arc<dyn RecordingPublisher>,
 }
@@ -730,6 +732,9 @@ fn session_settings(settings: &Settings, paths: &Paths) -> SessionSettings {
         format: video_format(settings.capture.video_format),
         gif: gif_settings(settings),
         border: settings.capture.recording_border,
+        cursor: settings.capture.record_cursor,
+        delay_seconds: delay_seconds(settings.capture.record_delay),
+        limit_ms: settings.capture.record_limit.millis(),
         audio: AudioOptions {
             system: settings.capture.record_system_audio,
             microphone: settings.capture.record_microphone,

@@ -55,6 +55,9 @@ pub(crate) const fn tool_name(tool: Tool) -> &'static str {
         Tool::Spotlight => "Spotlight",
         Tool::Balloon => "Speech balloon",
         Tool::Magnify => "Magnify",
+        Tool::Image => "Insert image",
+        Tool::Sticker => "Sticker",
+        Tool::Cursor => "Mouse cursor",
         Tool::Colour => "Pick colour from screen",
     }
 }
@@ -140,7 +143,7 @@ pub(crate) struct ToolbarState {
     pub focus: Option<usize>,
 }
 
-pub(crate) const TOOLS: [(Tool, Icon); 17] = [
+pub(crate) const TOOLS: [(Tool, Icon); 20] = [
     (Tool::Move, Icon::Move),
     (Tool::Rect, Icon::Rect),
     (Tool::Ellipse, Icon::Ellipse),
@@ -152,6 +155,9 @@ pub(crate) const TOOLS: [(Tool, Icon); 17] = [
     (Tool::Text, Icon::Text),
     (Tool::Balloon, Icon::Balloon),
     (Tool::Step, Icon::Step),
+    (Tool::Image, Icon::Image),
+    (Tool::Sticker, Icon::Sticker),
+    (Tool::Cursor, Icon::Cursor),
     (Tool::Blur, Icon::Blur),
     (Tool::Redact, Icon::Redact),
     (Tool::Spotlight, Icon::Spotlight),
@@ -771,7 +777,7 @@ mod tests {
             ])
             .collect();
         assert_eq!(actions, expected);
-        assert_eq!(actions.len(), 17 + 6 + 3 + 2 + 3 + 2);
+        assert_eq!(actions.len(), 20 + 6 + 3 + 2 + 3 + 2);
         assert_eq!(toolbar.separators.len(), 4);
     }
 

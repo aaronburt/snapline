@@ -1,7 +1,9 @@
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use snapline_core::annotate::{
-    label_rect, text_size, Annotation, Colour, Command, Document, Shape, ShapeId, Style, TEXT_SIZE,
+    label_rect, text_size, Annotation, Colour, Command, Document, Shape, ShapeId, Sticker, Style,
+    TEXT_SIZE,
 };
 use snapline_core::geometry::{Grip, Point, Px, Rect};
 use snapline_core::image::Image;
@@ -19,12 +21,14 @@ use crate::{AnnotationColour, StrokeSize};
 pub(crate) const PILL_DURATION_MS: u32 = 1500;
 const BALLOON_TAIL: Px = Px(28);
 const TAIL_GRAB: Px = Px(10);
+const STICKER_SIZE: Px = Px(48);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Press {
     Handled,
     Text(Point),
     Copied(Rgb),
+    PickImage(Point),
 }
 
 #[derive(Debug, Clone)]
@@ -86,9 +90,28 @@ pub(crate) struct Session {
     drag: Option<Drag>,
     crop: Option<CropDrag>,
     awaiting_text: Option<ShapeId>,
+    sticker: Sticker,
 }
 
 impl Session {
+    pub(crate) fn next_sticker(&mut self) {
+        self.sticker = self.sticker.next();
+    }
+
+    pub(crate) fn insert_picture(
+        &mut self,
+        document: &mut Document,
+        at: Point,
+        image: Image,
+    ) -> bool {
+        let area = picture_rect(document.crop(), at, image.width(), image.height());
+        let Ok(id) = document.add(Shape::picture(area, Arc::new(image))) else {
+            return false;
+        };
+        self.selected = Some(id);
+        true
+    }
+
     pub(crate) fn selected(&self) -> Option<ShapeId> {
         self.selected
     }
@@ -166,6 +189,26 @@ impl Session {
                     }
                 }
                 self.start_create(tool, point, style);
+                Press::Handled
+            }
+            Tool::Image => Press::PickImage(point),
+            Tool::Cursor => {
+                if let Ok(id) = document.add(Shape::cursor(point)) {
+                    self.selected = Some(id);
+                }
+                Press::Handled
+            }
+            Tool::Sticker => {
+                let half = STICKER_SIZE.0 / 2;
+                let area = Rect::new(
+                    Px(point.x.0 - half),
+                    Px(point.y.0 - half),
+                    STICKER_SIZE,
+                    STICKER_SIZE,
+                );
+                if let Ok(id) = document.add(Shape::sticker(area, self.sticker)) {
+                    self.selected = Some(id);
+                }
                 Press::Handled
             }
             Tool::Balloon => {
@@ -617,8 +660,28 @@ fn create_shape(tool: Tool, drag: &Drag) -> Option<Shape> {
                 Some(Shape::highlight(drag.points.clone(), drag.style))
             }
         }
-        Tool::Move | Tool::Text | Tool::Step | Tool::Crop | Tool::Colour => None,
+        Tool::Move
+        | Tool::Text
+        | Tool::Step
+        | Tool::Crop
+        | Tool::Colour
+        | Tool::Image
+        | Tool::Sticker
+        | Tool::Cursor => None,
     }
+}
+
+fn picture_rect(crop: Rect, at: Point, width: u32, height: u32) -> Rect {
+    let width = i32::try_from(width).unwrap_or(i32::MAX).max(1);
+    let height = i32::try_from(height).unwrap_or(i32::MAX).max(1);
+    let scale = (f64::from(crop.width.0) / f64::from(width))
+        .min(f64::from(crop.height.0) / f64::from(height))
+        .min(1.0);
+    let width = Px(((f64::from(width) * scale) as i32).max(1));
+    let height = Px(((f64::from(height) * scale) as i32).max(1));
+    let x = at.x.0.min(crop.right().0 - width.0).max(crop.left().0);
+    let y = at.y.0.min(crop.bottom().0 - height.0).max(crop.top().0);
+    Rect::new(Px(x), Px(y), width, height)
 }
 
 fn snap_angle(start: Point, current: Point) -> Point {
@@ -929,6 +992,47 @@ mod tests {
             panic!()
         };
         assert_eq!(*tail, point(200, 150));
+    }
+
+    #[test]
+    fn a_large_picture_is_shrunk_into_the_crop() {
+        assert_eq!(
+            picture_rect(rect(0, 0, 200, 100), point(150, 90), 800, 200),
+            rect(0, 50, 200, 50)
+        );
+        assert_eq!(
+            picture_rect(rect(0, 0, 200, 100), point(10, 10), 20, 20),
+            rect(10, 10, 20, 20)
+        );
+    }
+
+    #[test]
+    fn sticker_and_cursor_are_placed_with_one_click() {
+        let mut document = blank(300, 200);
+        let mut session = Session::default();
+        session.next_sticker();
+        drag(
+            &mut session,
+            &mut document,
+            Tool::Sticker,
+            point(100, 100),
+            point(100, 100),
+        );
+        drag(
+            &mut session,
+            &mut document,
+            Tool::Cursor,
+            point(20, 30),
+            point(20, 30),
+        );
+        assert_eq!(
+            document.annotations()[0].shape,
+            Shape::sticker(rect(76, 76, 48, 48), Sticker::Cross)
+        );
+        assert_eq!(
+            document.annotations()[1].shape,
+            Shape::cursor(point(20, 30))
+        );
     }
 
     #[test]

@@ -122,6 +122,9 @@ pub struct CaptureDto {
     pub record_microphone: bool,
     pub microphone_device: String,
     pub recording_border: bool,
+    pub record_cursor: bool,
+    pub record_delay: CaptureDelayDto,
+    pub record_limit: store::capture::RecordLimit,
     pub ffmpeg_path: Option<String>,
     pub gif_frame_rate: GifFrameRateDto,
     pub gif_max_width: GifMaxWidthDto,
@@ -415,6 +418,9 @@ impl From<&store::Capture> for CaptureDto {
             record_microphone: value.record_microphone,
             microphone_device: value.microphone_device.clone(),
             recording_border: value.recording_border,
+            record_cursor: value.record_cursor,
+            record_delay: CaptureDelayDto::from(value.record_delay),
+            record_limit: value.record_limit,
             ffmpeg_path: value
                 .ffmpeg_path
                 .as_ref()

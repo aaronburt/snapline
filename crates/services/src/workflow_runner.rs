@@ -122,6 +122,22 @@ impl DesktopPort for UnavailableDesktop {
     fn print(&self, _image: &Image, _file: Option<&Path>) -> Result<(), WorkflowError> {
         Err(WorkflowError::NotAvailableYet)
     }
+
+    fn open_url(&self, _url: &str) -> Result<(), WorkflowError> {
+        Err(WorkflowError::NotAvailableYet)
+    }
+
+    fn run_program(&self, _program: &str, _args: &[String]) -> Result<(), WorkflowError> {
+        Err(WorkflowError::NotAvailableYet)
+    }
+
+    fn save_png(&self, _image: &Image, _path: &Path) -> Result<(), WorkflowError> {
+        Err(WorkflowError::NotAvailableYet)
+    }
+
+    fn confirm_upload(&self) -> Result<bool, WorkflowError> {
+        Err(WorkflowError::NotAvailableYet)
+    }
 }
 
 pub struct UnavailableEffects;
@@ -778,7 +794,7 @@ impl WorkflowRunner {
             .unwrap_or_else(|| default_from_general(&settings.general.default_workflow))
             .steps
             .into_iter()
-            .filter(|step| matches!(step, Step::CopyLink { .. }))
+            .filter(Step::needs_link)
             .collect();
         match self.hand_off_recording(saved, copy_link) {
             Ok(()) => Ok(()),
@@ -908,7 +924,8 @@ impl WorkflowRunner {
                     skipped_upload = false;
                     true
                 }
-                Step::CopyLink { .. } | Step::DeleteFile if skipped_upload => false,
+                step if step.follows_upload() && skipped_upload => false,
+                Step::ConfirmUpload => false,
                 _ => true,
             });
         }
@@ -918,7 +935,7 @@ impl WorkflowRunner {
                 has_upload = true;
                 true
             }
-            Step::CopyLink { .. } | Step::DeleteFile => has_upload,
+            step if step.follows_upload() => has_upload,
             _ => true,
         });
         match workflow.steps.first_mut() {
@@ -1253,6 +1270,26 @@ mod tests {
         fn print(&self, _image: &Image, _file: Option<&Path>) -> Result<(), WorkflowError> {
             self.log("print");
             Ok(())
+        }
+
+        fn open_url(&self, url: &str) -> Result<(), WorkflowError> {
+            self.log(format!("open:{url}"));
+            Ok(())
+        }
+
+        fn run_program(&self, program: &str, _args: &[String]) -> Result<(), WorkflowError> {
+            self.log(format!("run:{program}"));
+            Ok(())
+        }
+
+        fn save_png(&self, _image: &Image, path: &Path) -> Result<(), WorkflowError> {
+            self.log(format!("png:{}", path.display()));
+            Ok(())
+        }
+
+        fn confirm_upload(&self) -> Result<bool, WorkflowError> {
+            self.log("confirm");
+            Ok(true)
         }
     }
 
