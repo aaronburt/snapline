@@ -1,5 +1,7 @@
 mod adjust;
+mod filter;
 mod pixels;
+mod shape;
 mod transform;
 
 use serde::{Deserialize, Serialize};
@@ -11,6 +13,10 @@ use crate::image::{Image, ImageError};
 pub use adjust::{
     Alpha, Brightness, Colorize, Contrast, Gamma, Grayscale, Hue, MatrixColor, ReplaceColor,
     Saturation, SelectiveColor, Sepia,
+};
+pub use filter::{
+    Blur, ColorDepth, GaussianBlur, Glow, MatrixConvolution, Outline, Pixelate, Reflection,
+    RgbSplit, Shadow, Slice, TornEdge, WaveEdge,
 };
 pub use transform::{
     AutoCrop, Canvas, Crop, Flip, ForceProportions, MarginMode, ProportionMethod, Resize,
@@ -99,6 +105,19 @@ impl Margins {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Offset {
+    pub x: i32,
+    pub y: i32,
+}
+
+impl Offset {
+    pub const fn new(x: i32, y: i32) -> Self {
+        Self { x, y }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Sides {
@@ -106,6 +125,17 @@ pub struct Sides {
     pub bottom: bool,
     pub left: bool,
     pub right: bool,
+}
+
+impl Sides {
+    pub const fn none() -> Self {
+        Self {
+            top: false,
+            bottom: false,
+            left: false,
+            right: false,
+        }
+    }
 }
 
 impl Default for Sides {
@@ -147,6 +177,24 @@ pub enum Effect {
     Saturation(Saturation),
     SelectiveColor(SelectiveColor),
     Sepia(Sepia),
+    Blur(Blur),
+    ColorDepth(ColorDepth),
+    EdgeDetect,
+    Emboss,
+    GaussianBlur(GaussianBlur),
+    Glow(Glow),
+    MatrixConvolution(MatrixConvolution),
+    MeanRemoval,
+    Outline(Outline),
+    Pixelate(Pixelate),
+    RgbSplit(RgbSplit),
+    Reflection(Reflection),
+    Shadow(Shadow),
+    Sharpen,
+    Slice(Slice),
+    Smooth,
+    TornEdge(TornEdge),
+    WaveEdge(WaveEdge),
 }
 
 impl Effect {
@@ -222,6 +270,42 @@ impl Effect {
                 Ok(image)
             }
             Self::Sepia(effect) => {
+                effect.apply(&mut image);
+                Ok(image)
+            }
+            Self::Blur(effect) => {
+                effect.apply(&mut image);
+                Ok(image)
+            }
+            Self::ColorDepth(effect) => {
+                effect.apply(&mut image);
+                Ok(image)
+            }
+            Self::EdgeDetect => filter::edge_detect(&image),
+            Self::Emboss => filter::emboss(&image),
+            Self::GaussianBlur(effect) => {
+                effect.apply(&mut image);
+                Ok(image)
+            }
+            Self::Glow(effect) => effect.apply(image),
+            Self::MatrixConvolution(effect) => effect.apply(image),
+            Self::MeanRemoval => filter::mean_removal(&image),
+            Self::Outline(effect) => effect.apply(image),
+            Self::Pixelate(effect) => {
+                effect.apply(&mut image)?;
+                Ok(image)
+            }
+            Self::RgbSplit(effect) => effect.apply(image),
+            Self::Reflection(effect) => effect.apply(image),
+            Self::Shadow(effect) => effect.apply(image),
+            Self::Sharpen => filter::sharpen(&image),
+            Self::Slice(effect) => effect.apply(image),
+            Self::Smooth => filter::smooth(&image),
+            Self::TornEdge(effect) => {
+                effect.apply(&mut image);
+                Ok(image)
+            }
+            Self::WaveEdge(effect) => {
                 effect.apply(&mut image);
                 Ok(image)
             }

@@ -73,3 +73,35 @@ pub(crate) fn straight(value: [f32; 4]) -> [u8; 4] {
 pub(crate) fn channel(value: f32) -> u8 {
     value.round().clamp(0.0, 255.0) as u8
 }
+
+pub(crate) fn over(target: &mut Image, source: &Image, left: i64, top: i64) {
+    for y in 0..source.height() {
+        let target_y = i64::from(y) + top;
+        if target_y < 0 || target_y >= i64::from(target.height()) {
+            continue;
+        }
+        let Some(from) = source.row(y) else { continue };
+        let Some(to) = target.row_mut(target_y as u32) else {
+            continue;
+        };
+        for (x, pixel) in from.chunks_exact(4).enumerate() {
+            let Ok(at) = usize::try_from(left + x as i64) else {
+                continue;
+            };
+            let Some(under) = to.get_mut(at * 4..at * 4 + 4) else {
+                continue;
+            };
+            match pixel[3] {
+                0 => {}
+                255 => under.copy_from_slice(pixel),
+                alpha => {
+                    let rest = 1.0 - f32::from(alpha) / 255.0;
+                    let above = premultiplied(pixel);
+                    let below = premultiplied(under);
+                    let mixed = std::array::from_fn(|index| above[index] + below[index] * rest);
+                    under.copy_from_slice(&straight(mixed));
+                }
+            }
+        }
+    }
+}
