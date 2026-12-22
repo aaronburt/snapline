@@ -93,7 +93,7 @@ impl Workflow {
         for (index, step) in self.steps.iter().enumerate() {
             match step {
                 Step::Upload { .. } => uploaded = true,
-                Step::ExtractText => extracted = true,
+                Step::ExtractText | Step::ScanQr => extracted = true,
                 Step::Record { .. } => recorded = true,
                 Step::Save => saved = true,
                 Step::SaveAs => saved_as = true,
@@ -145,7 +145,7 @@ pub enum ValidationError {
     FirstStep,
     #[error("Copy link requires an earlier Upload step.")]
     CopyLinkWithoutUpload,
-    #[error("Copy text requires an earlier Extract text step.")]
+    #[error("Copy text requires an earlier Extract text or Scan QR code step.")]
     CopyTextWithoutExtractText,
     #[error("Convert to GIF requires an earlier Record step.")]
     ConvertToGifWithoutRecord,
@@ -259,6 +259,8 @@ pub trait DesktopPort {
     fn copy_file(&self, path: &Path) -> Result<(), WorkflowError>;
     fn show_in_folder(&self, path: &Path) -> Result<(), WorkflowError>;
     fn delete_file(&self, path: &Path) -> Result<(), WorkflowError>;
+    fn pin(&self, image: &Image) -> Result<(), WorkflowError>;
+    fn print(&self, image: &Image, file: Option<&Path>) -> Result<(), WorkflowError>;
 }
 
 pub struct WorkflowPorts<'a> {

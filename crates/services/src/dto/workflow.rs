@@ -94,6 +94,7 @@ pub enum CaptureStepKindDto {
     Window,
     Screen,
     LastRegion,
+    MultiRegion,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,6 +138,9 @@ pub enum StepDto {
     CopyFolderPath,
     ShowInFolder,
     DeleteFile,
+    Pin,
+    Print,
+    ScanQr,
 }
 
 impl From<CaptureKind> for CaptureStepKindDto {
@@ -146,6 +150,7 @@ impl From<CaptureKind> for CaptureStepKindDto {
             CaptureKind::Window => Self::Window,
             CaptureKind::Screen => Self::Screen,
             CaptureKind::LastRegion => Self::LastRegion,
+            CaptureKind::MultiRegion => Self::MultiRegion,
         }
     }
 }
@@ -157,6 +162,7 @@ impl From<CaptureStepKindDto> for CaptureKind {
             CaptureStepKindDto::Window => Self::Window,
             CaptureStepKindDto::Screen => Self::Screen,
             CaptureStepKindDto::LastRegion => Self::LastRegion,
+            CaptureStepKindDto::MultiRegion => Self::MultiRegion,
         }
     }
 }
@@ -231,6 +237,9 @@ impl From<Step> for StepDto {
             Step::CopyFolderPath => Self::CopyFolderPath,
             Step::ShowInFolder => Self::ShowInFolder,
             Step::DeleteFile => Self::DeleteFile,
+            Step::Pin => Self::Pin,
+            Step::Print => Self::Print,
+            Step::ScanQr => Self::ScanQr,
         }
     }
 }
@@ -261,6 +270,9 @@ impl From<StepDto> for Step {
             StepDto::CopyFolderPath => Self::CopyFolderPath,
             StepDto::ShowInFolder => Self::ShowInFolder,
             StepDto::DeleteFile => Self::DeleteFile,
+            StepDto::Pin => Self::Pin,
+            StepDto::Print => Self::Print,
+            StepDto::ScanQr => Self::ScanQr,
         }
     }
 }
@@ -369,6 +381,9 @@ mod tests {
             Step::CopyFolderPath,
             Step::ShowInFolder,
             Step::DeleteFile,
+            Step::Pin,
+            Step::Print,
+            Step::ScanQr,
         ];
         for step in steps {
             let dto = StepDto::from(step.clone());

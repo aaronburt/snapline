@@ -1,11 +1,12 @@
 use crate::geometry::{Point, Px, Rect};
 use crate::image::{Image, ImageError};
 
+use super::balloon::draw_balloon;
 use super::canvas::{Canvas, Rgba};
 use super::layers::{arrow_wings, heading_origin, spotlight_dim};
 use super::shape::{
-    half, label_rect, label_text_origin, points_bounds, round, smooth, step_rect, text_advance,
-    text_scale, Shape, SPOTLIGHT_SHADE, STEP_RADIUS, STEP_SIZE, TEXT_SIZE,
+    half, label_rect, label_text_origin, magnify_source, points_bounds, round, smooth, step_rect,
+    text_advance, text_scale, Shape, SPOTLIGHT_SHADE, STEP_RADIUS, STEP_SIZE, TEXT_SIZE,
 };
 
 const SUBSAMPLES: u32 = 4;
@@ -102,6 +103,18 @@ impl Raster {
             }
             Shape::FreehandArrow { points, style } => {
                 self.draw_freehand_arrow(points, style.width(), style.rgba());
+            }
+            Shape::Balloon {
+                rect,
+                tail,
+                text,
+                style,
+            } => draw_balloon(self, *rect, *tail, text, *style),
+            Shape::Magnify { rect, style } => {
+                if let Ok(part) = crop_image(frozen, magnify_source(*rect)) {
+                    self.image(&part, *rect);
+                    self.stroke_rect(*rect, Px::ZERO, style.width(), style.rgba());
+                }
             }
             Shape::Redact { rect } => {
                 self.fill_rect(*rect, Px::ZERO, Rgba::BLACK);

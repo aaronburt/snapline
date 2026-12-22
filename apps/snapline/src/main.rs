@@ -329,7 +329,10 @@ impl snapline_services::tools::pin::PinMenu for PinMenuImpl {
     }
 }
 
-struct DesktopImpl;
+#[derive(Default)]
+struct DesktopImpl {
+    pins: EditorPinImpl,
+}
 
 fn failed(error: impl std::fmt::Display) -> WorkflowError {
     WorkflowError::Failed(error.to_string())
@@ -375,6 +378,30 @@ impl DesktopPort for DesktopImpl {
 
     fn delete_file(&self, path: &std::path::Path) -> Result<(), WorkflowError> {
         snapline_win::shell::recycle(path).map_err(failed)
+    }
+
+    fn pin(&self, image: &snapline_core::image::Image) -> Result<(), WorkflowError> {
+        EditorPin::pin(&self.pins, image.clone()).map_err(failed)
+    }
+
+    fn print(
+        &self,
+        image: &snapline_core::image::Image,
+        file: Option<&std::path::Path>,
+    ) -> Result<(), WorkflowError> {
+        let path = match file {
+            Some(file) => file.to_path_buf(),
+            None => {
+                let bytes = snapline_win::wic::WicCodec::new()
+                    .map_err(failed)?
+                    .encode(image, snapline_core::image::ImageFormat::Png, 100)
+                    .map_err(failed)?;
+                let path = std::env::temp_dir().join("snapline-print.png");
+                std::fs::write(&path, bytes).map_err(failed)?;
+                path
+            }
+        };
+        snapline_win::shell::print_file(&path).map_err(failed)
     }
 }
 
@@ -1005,6 +1032,25 @@ impl HostKeyConfirmer for HostKeyDialog {
     }
 }
 
+struct ClipboardContents;
+
+impl snapline_services::clipboard_upload::ClipboardFilePaths for ClipboardContents {
+    fn paths(
+        &self,
+    ) -> Result<Vec<PathBuf>, snapline_services::clipboard_upload::ClipboardUploadError> {
+        clipboard_files()
+            .map_err(|_| snapline_services::clipboard_upload::ClipboardUploadError::Clipboard)
+    }
+
+    fn text(
+        &self,
+    ) -> Result<Option<String>, snapline_services::clipboard_upload::ClipboardUploadError> {
+        Clipboard::new()
+            .get_text()
+            .map_err(|_| snapline_services::clipboard_upload::ClipboardUploadError::Clipboard)
+    }
+}
+
 struct ClipboardConfirm;
 
 impl snapline_services::clipboard_upload::ConfirmHost for ClipboardConfirm {
@@ -1120,6 +1166,11 @@ fn main() -> anyhow::Result<()> {
         registry,
     )?;
     let upload_events = uploader.events();
+    if !services.paths()?.portable {
+        if let Err(error) = settings_update::set_explorer_menu(settings.general.explorer_menu) {
+            tracing::warn!(%error, "the Explorer menu could not be updated");
+        }
+    }
     match uploader.recover() {
         Ok(summary) => tracing::info!(?summary, "the upload queue was recovered"),
         Err(error) => tracing::warn!(%error, "the upload queue could not be recovered"),
@@ -1177,9 +1228,13 @@ fn main() -> anyhow::Result<()> {
             Arc::new(
                 snapline_services::clipboard_upload::CoreClipboardSource::new(Arc::new(
                     Clipboard::new(),
-                )),
+                ))
+                .with_paths(Arc::new(ClipboardContents)),
             ),
-            codec_factory(),
+            Arc::new(snapline_services::clipboard_upload::ServiceUploads::new(
+                services.clone(),
+                Arc::new(ClipboardConfirm),
+            )),
             Arc::new(worker_handle.clone()),
             Arc::new(services.upload()),
             Arc::new(ClipboardConfirm),
@@ -1198,7 +1253,7 @@ fn main() -> anyhow::Result<()> {
             sound: Arc::new(SoundPlayer),
             ocr: None,
             annotate: None,
-            desktop: Arc::new(DesktopImpl),
+            desktop: Arc::new(DesktopImpl::default()),
         },
     );
     snapline_services::workflows::install_runner(

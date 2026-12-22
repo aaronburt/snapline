@@ -254,7 +254,7 @@ component FormSwitch inherits Rectangle {
     TouchArea { clicked => { root.checked = !root.checked; } }
 }
 
-// A checkbox with its label, as the "Include header values" option.
+// A checkbox with its label, as the "Include saved secret values" option.
 component FormCheckbox inherits Rectangle {
     in property <string> label;
     in-out property <bool> checked;
@@ -539,7 +539,7 @@ export component DestinationFormPanel inherits Rectangle {
                         FormField { label: "Name"; value <=> DestinationForm.name; }
                         FormChoice {
                             label: "Request method";
-                            model: ["POST", "PUT", "PATCH"];
+                            model: ["GET", "POST", "PUT", "PATCH", "DELETE"];
                             current: DestinationForm.method;
                             selected(entry) => { DestinationForm.method = entry; DestinationForm.error = ""; DestinationForm.notice = ""; }
                         }
@@ -549,7 +549,7 @@ export component DestinationFormPanel inherits Rectangle {
                         spacing: 16px;
                         FormChoice {
                             label: "Body";
-                            model: ["Multipart form data", "Binary", "Form URL-encoded", "JSON"];
+                            model: ["No body", "Multipart form data", "Binary", "Form URL-encoded", "JSON", "XML"];
                             current: DestinationForm.body;
                             selected(entry) => { DestinationForm.body = entry; DestinationForm.error = ""; DestinationForm.notice = ""; }
                         }
@@ -585,7 +585,7 @@ export component DestinationFormPanel inherits Rectangle {
                         }
                     }
                     AddHeaderButton { clicked => { DestinationForm.add-header(); } }
-                    FormCheckbox { label: "Include header values"; checked <=> DestinationForm.include-header-values; }
+                    FormCheckbox { label: "Include saved secret values"; checked <=> DestinationForm.include-header-values; }
                 }
             }
 
