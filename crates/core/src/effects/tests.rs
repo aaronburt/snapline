@@ -86,6 +86,7 @@ fn every_effect_keeps_its_defaults_through_serde() {
         "particles",
         "text_watermark",
         "text",
+        "beautify",
     ];
     for name in names {
         let item: Item = serde_json::from_value(serde_json::json!({ "effect": name })).expect(name);
@@ -513,4 +514,19 @@ fn text_effects_draw_on_the_image() {
         square(),
     );
     assert_eq!(hidden, square());
+}
+
+#[test]
+fn beautify_pads_rounds_and_backs_the_picture() {
+    let beautified = run(
+        Effect::Beautify(Beautify {
+            smart_padding: false,
+            gradient: None,
+            ..Beautify::default()
+        }),
+        image(10, 10, &[A; 100]),
+    );
+    assert_eq!((beautified.width(), beautified.height()), (250, 250));
+    assert_eq!(beautified.pixel(0, 0), Ok([240, 240, 240, 255]));
+    assert_eq!(beautified.pixel(125, 125), Ok(A));
 }

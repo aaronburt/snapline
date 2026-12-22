@@ -2,10 +2,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::image::Image;
 
-use super::paint::{Gradient, Paint};
+use super::paint::{Gradient, GradientDirection, Paint};
 use super::pixels::{blank, blit, for_each, over};
 use super::shape::mask;
-use super::{Color, EffectError, Margins, Offset, Resize, Resources, Rotate};
+use super::{
+    AutoCrop, Color, EffectError, Margins, Offset, Resize, Resources, Rotate, RoundedCorners,
+    Shadow,
+};
 
 const MAX_BORDER: u32 = 500;
 const MAX_PARTICLES: u32 = 1_000;
@@ -64,6 +67,7 @@ fn same_size(image: &Image) -> Result<Image, EffectError> {
 #[serde(default)]
 pub struct Background {
     pub color: Color,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub gradient: Option<Gradient>,
 }
 
@@ -192,6 +196,7 @@ pub struct Border {
     pub size: u32,
     pub dash: DashStyle,
     pub color: Color,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub gradient: Option<Gradient>,
 }
 
@@ -627,6 +632,7 @@ pub struct TextWatermark {
     pub border_size: u32,
     pub background: bool,
     pub background_color: Color,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub gradient: Option<Gradient>,
 }
 
@@ -745,14 +751,17 @@ pub struct Text {
     pub auto_hide: bool,
     pub font: Font,
     pub color: Color,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub gradient: Option<Gradient>,
     pub outline: bool,
     pub outline_size: u32,
     pub outline_color: Color,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub outline_gradient: Option<Gradient>,
     pub shadow: bool,
     pub shadow_offset: Offset,
     pub shadow_color: Color,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub shadow_gradient: Option<Gradient>,
 }
 
@@ -883,5 +892,96 @@ impl Text {
                 .position(self.offset, canvas, (layer.width(), layer.height()));
         over(&mut image, &layer, left, top);
         Ok(image)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Beautify {
+    pub margin: u32,
+    pub padding: u32,
+    pub smart_padding: bool,
+    pub corner_radius: u32,
+    pub shadow_size: u32,
+    pub shadow_opacity: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gradient: Option<Gradient>,
+    pub color: Color,
+}
+
+impl Default for Beautify {
+    fn default() -> Self {
+        Self {
+            margin: 80,
+            padding: 40,
+            smart_padding: true,
+            corner_radius: 20,
+            shadow_size: 30,
+            shadow_opacity: 0.6,
+            gradient: Some(Gradient::between(
+                GradientDirection::ForwardDiagonal,
+                Color::new(0, 144, 255, 255),
+                Color::new(142, 78, 198, 255),
+            )),
+            color: Color::new(240, 240, 240, 255),
+        }
+    }
+}
+
+impl Beautify {
+    pub(super) fn apply(&self, image: Image) -> Result<Image, EffectError> {
+        let mut content = if self.smart_padding {
+            AutoCrop::default().apply(image)?
+        } else {
+            image
+        };
+        let padding = self.padding.min(MAX_BORDER);
+        if padding > 0 {
+            let edge = content.pixel(0, 0)?;
+            let grow = i64::from(padding) * 2;
+            let mut padded = blank(
+                i64::from(content.width()) + grow,
+                i64::from(content.height()) + grow,
+            )?;
+            super::pixels::fill(&mut padded, edge);
+            blit(
+                &mut padded,
+                &content,
+                i64::from(padding),
+                i64::from(padding),
+            );
+            content = padded;
+        }
+        RoundedCorners {
+            radius: self.corner_radius,
+        }
+        .apply(&mut content);
+        let margin = i64::from(self.margin.min(MAX_BORDER));
+        let mut output = blank(
+            i64::from(content.width()) + margin * 2,
+            i64::from(content.height()) + margin * 2,
+        )?;
+        Paint::new(
+            self.color,
+            self.gradient.as_ref(),
+            output.width(),
+            output.height(),
+        )
+        .fill(&mut output);
+        if self.shadow_size > 0 {
+            let size = self.shadow_size.min(MAX_BORDER);
+            let shadow = Shadow {
+                opacity: self.shadow_opacity,
+                size,
+                offset: Offset::new(0, 0),
+                ..Shadow::default()
+            }
+            .apply(content)?;
+            let spread = margin - i64::from(size);
+            over(&mut output, &shadow, spread, spread);
+        } else {
+            over(&mut output, &content, margin, margin);
+        }
+        Ok(output)
     }
 }

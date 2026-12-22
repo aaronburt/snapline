@@ -18,8 +18,8 @@ pub use adjust::{
     Saturation, SelectiveColor, Sepia,
 };
 pub use draw::{
-    Background, BackgroundImage, Border, BorderKind, Checkerboard, DashStyle, Font, Particles,
-    Placement, SizeMode, Text, TextWatermark, Turn, Watermark,
+    Background, BackgroundImage, Beautify, Border, BorderKind, Checkerboard, DashStyle, Font,
+    Particles, Placement, SizeMode, Text, TextWatermark, Turn, Watermark,
 };
 pub use filter::{
     Blur, ColorDepth, GaussianBlur, Glow, MatrixConvolution, Outline, Pixelate, Reflection,
@@ -216,11 +216,13 @@ pub enum Effect {
     Particles(Particles),
     TextWatermark(TextWatermark),
     Text(Text),
+    Beautify(Beautify),
 }
 
 impl Effect {
     pub fn apply(&self, mut image: Image, resources: &dyn Resources) -> Result<Image, EffectError> {
         match self {
+            Self::Beautify(effect) => effect.apply(image),
             Self::Background(effect) => effect.apply(&image),
             Self::BackgroundImage(effect) => effect.apply(image, resources),
             Self::Border(effect) => effect.apply(image),
