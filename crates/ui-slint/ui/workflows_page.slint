@@ -26,6 +26,12 @@ global StepIcon {
         : key == "clip" ? Icons.clip
         : key == "folder" ? Icons.folder
         : key == "trash" ? Icons.trash
+        : key == "pin" ? Icons.pin
+        : key == "print" ? Icons.print
+        : key == "qr" ? Icons.qr
+        : key == "open" ? Icons.open
+        : key == "code" ? Icons.code
+        : key == "image" ? Icons.image
         : Icons.region;
     }
 }
@@ -113,6 +119,8 @@ component StepEditorRow inherits VerticalLayout {
     callback remove(int);
     callback move(int, int);
     callback choice(int, string);
+    callback program(int, string);
+    callback program-args(int, string);
     if !root.first: Rectangle { height: 1px; background: Tokens.stroke; }
     HorizontalLayout {
         min-height: 52px;
@@ -204,6 +212,22 @@ component StepEditorRow inherits VerticalLayout {
                 Icon { x: 7px; y: 7px; d: Icons.close; size: 14px; tint: Tokens.text3; }
                 rm := TouchArea { clicked => { root.remove(root.data.index); } }
             }
+        }
+    }
+    if root.data.runs-program: VerticalLayout {
+        padding-left: 60px;
+        padding-right: 16px;
+        padding-bottom: 10px;
+        spacing: 6px;
+        Field {
+            text: root.data.program;
+            placeholder: "Program, for example C:\\Tools\\optimise.exe";
+            edited(v) => { root.program(root.data.index, v); }
+        }
+        Field {
+            text: root.data.args;
+            placeholder: "Arguments; %input is the saved file";
+            edited(v) => { root.program-args(root.data.index, v); }
         }
     }
     if root.data.error != "": VerticalLayout {
@@ -309,6 +333,8 @@ export component WorkflowsPage inherits VerticalLayout {
                         remove(i) => { WorkflowsState.remove-step(i); }
                         move(i, d) => { WorkflowsState.move-step(i, d); }
                         choice(i, v) => { WorkflowsState.step-choice(i, v); }
+                        program(i, v) => { WorkflowsState.step-program(i, v); }
+                        program-args(i, v) => { WorkflowsState.step-program-args(i, v); }
                     }
                 }
             }

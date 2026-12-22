@@ -34,6 +34,7 @@ export global SettingsState {
     callback check-updates();
     callback open-update();
     in-out property <bool> launch-at-sign-in: true;
+    in-out property <bool> explorer-menu: true;
     in-out property <bool> start-minimised: false;
     in-out property <bool> tray-click-capture: true;
     in-out property <bool> click-to-preview: true;
@@ -268,6 +269,9 @@ export struct EditorStepData {
     error: string,
     choices: [string],
     choice: string,
+    runs-program: bool,
+    program: string,
+    args: string,
 }
 
 export global WorkflowsState {
@@ -303,6 +307,8 @@ export global WorkflowsState {
     callback add-step(string);
     callback remove-step(int);
     callback move-step(int, int);
+    callback step-program(int, string);
+    callback step-program-args(int, string);
     callback step-choice(int, string);
 }
 

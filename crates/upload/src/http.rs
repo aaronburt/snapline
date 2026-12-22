@@ -16,6 +16,7 @@ pub enum Method {
     Post,
     Put,
     Patch,
+    Delete,
 }
 
 impl Method {
@@ -25,6 +26,7 @@ impl Method {
             Self::Post => "POST",
             Self::Put => "PUT",
             Self::Patch => "PATCH",
+            Self::Delete => "DELETE",
         }
     }
 
@@ -34,6 +36,7 @@ impl Method {
             Self::Post => ureq::http::Method::POST,
             Self::Put => ureq::http::Method::PUT,
             Self::Patch => ureq::http::Method::PATCH,
+            Self::Delete => ureq::http::Method::DELETE,
         }
     }
 }
@@ -147,7 +150,7 @@ impl Request {
         self.body(&content_type, bytes)
     }
 
-    fn new(method: Method, url: impl Into<String>) -> Self {
+    pub fn new(method: Method, url: impl Into<String>) -> Self {
         Self {
             method,
             url: url.into(),

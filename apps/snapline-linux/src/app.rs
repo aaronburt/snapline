@@ -373,6 +373,54 @@ impl DesktopPort for LinuxDesktop {
     fn delete_file(&self, path: &Path) -> Result<(), WorkflowError> {
         snapline_linux::trash::recycle(path).map_err(failed)
     }
+
+    fn pin(&self, _image: &Image) -> Result<(), WorkflowError> {
+        Err(WorkflowError::NotAvailableYet)
+    }
+
+    fn print(&self, image: &Image, file: Option<&Path>) -> Result<(), WorkflowError> {
+        let path = match file {
+            Some(file) => file.to_path_buf(),
+            None => {
+                use snapline_core::ports::ImageCodec as _;
+                let bytes = LinuxCodec::new()
+                    .encode(image, snapline_core::image::ImageFormat::Png, 100)
+                    .map_err(failed)?;
+                let path = std::env::temp_dir().join("snapline-print.png");
+                std::fs::write(&path, bytes).map_err(failed)?;
+                path
+            }
+        };
+        snapline_linux::shell::print_file(&path).map_err(failed)
+    }
+
+    fn run_program(&self, program: &str, args: &[String]) -> Result<(), WorkflowError> {
+        let mut command = std::process::Command::new(program);
+        command.args(args);
+        let status = command.status().map_err(failed)?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(failed(format!("The program ended with {status}.")))
+        }
+    }
+
+    fn save_png(&self, image: &Image, path: &Path) -> Result<(), WorkflowError> {
+        use snapline_core::ports::ImageCodec as _;
+        let bytes = LinuxCodec::new()
+            .encode(image, snapline_core::image::ImageFormat::Png, 100)
+            .map_err(failed)?;
+        std::fs::write(path, bytes).map_err(failed)
+    }
+
+    fn confirm_upload(&self) -> Result<bool, WorkflowError> {
+        snapline_linux::trash::confirm("Upload this capture?")
+            .ok_or_else(|| failed("Install zenity or kdialog to confirm uploads."))
+    }
+
+    fn open_url(&self, url: &str) -> Result<(), WorkflowError> {
+        snapline_linux::shell::open_url(url).map_err(failed)
+    }
 }
 
 struct ShellHost;

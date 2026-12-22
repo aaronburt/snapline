@@ -26,6 +26,8 @@ const CONFIRM_DELETE: i32 = 1;
 pub enum ShellError {
     #[error("The file could not be opened.")]
     Open(#[source] Error),
+    #[error("The file could not be printed.")]
+    Print(#[source] Error),
     #[error("The folder could not be opened.")]
     Folder(#[source] Error),
     #[error("The link is not an http or https address.")]
@@ -55,22 +57,37 @@ pub fn is_web_url(url: &str) -> bool {
 }
 
 pub fn open_file(path: &Path) -> Result<(), ShellError> {
-    launch(&HSTRING::from(path), ShellError::Open)
+    launch(w!("open"), &HSTRING::from(path), ShellError::Open)
 }
 
 pub fn open_url(url: &str) -> Result<(), ShellError> {
     if !is_web_url(url) {
         return Err(ShellError::InvalidUrl);
     }
-    launch(&HSTRING::from(url), ShellError::OpenUrl)
+    launch(w!("open"), &HSTRING::from(url), ShellError::OpenUrl)
 }
 
-fn launch(target: &HSTRING, error: fn(Error) -> ShellError) -> Result<(), ShellError> {
-    // SAFETY: the operation and target strings outlive the call and are null-terminated by HSTRING.
+pub fn open_mail(url: &str) -> Result<(), ShellError> {
+    if !url.starts_with("mailto:?") || url.chars().any(char::is_whitespace) {
+        return Err(ShellError::InvalidUrl);
+    }
+    launch(w!("open"), &HSTRING::from(url), ShellError::OpenUrl)
+}
+
+pub fn print_file(path: &Path) -> Result<(), ShellError> {
+    launch(w!("print"), &HSTRING::from(path), ShellError::Print)
+}
+
+fn launch(
+    verb: PCWSTR,
+    target: &HSTRING,
+    error: fn(Error) -> ShellError,
+) -> Result<(), ShellError> {
+    // SAFETY: the verb is a static wide string and the target outlives the call and are null-terminated by HSTRING.
     let result = unsafe {
         ShellExecuteW(
             None,
-            w!("open"),
+            verb,
             target,
             PCWSTR::null(),
             PCWSTR::null(),

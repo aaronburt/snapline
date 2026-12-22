@@ -17,7 +17,7 @@ pub use run::{
     resume_after_upload, run, Recorded, RecordingDetails, RunContext, RunError, RunErrorKind,
     RunReport, SaveRequest, StepOutcome, StepStatus, UploadRequest, Uploaded,
 };
-pub use step::{CaptureKind, RecordKind, Step};
+pub use step::{CaptureKind, RecordKind, ShareService, Step, DEFAULT_THUMBNAIL_WIDTH};
 
 pub const DEFAULT_WORKFLOW_ID: &str = "default";
 pub const DEFAULT_WORKFLOW_NAME: &str = "Screenshot to link";
@@ -38,6 +38,19 @@ pub struct Workflow {
 
 fn default_enabled() -> bool {
     true
+}
+
+impl Step {
+    pub const fn needs_link(&self) -> bool {
+        matches!(
+            self,
+            Self::CopyLink { .. } | Self::OpenLink | Self::ShowQrCode | Self::ShareLink { .. }
+        )
+    }
+
+    pub const fn follows_upload(&self) -> bool {
+        self.needs_link() || matches!(self, Self::DeleteFile)
+    }
 }
 
 impl Workflow {
@@ -92,13 +105,29 @@ impl Workflow {
         for (index, step) in self.steps.iter().enumerate() {
             match step {
                 Step::Upload { .. } => uploaded = true,
-                Step::ExtractText => extracted = true,
+                Step::ExtractText | Step::ScanQr => extracted = true,
                 Step::Record { .. } => recorded = true,
                 Step::Save => saved = true,
                 Step::SaveAs => saved_as = true,
                 Step::CopyFile | Step::CopyFilePath | Step::CopyFolderPath | Step::ShowInFolder
                     if !saved && !saved_as =>
                 {
+                    violations.push(Violation {
+                        step: Some(index),
+                        error: ValidationError::FileStepWithoutSave,
+                    });
+                }
+                Step::RunProgram { program, .. } if program.trim().is_empty() => {
+                    violations.push(Violation {
+                        step: Some(index),
+                        error: ValidationError::ProgramMissing,
+                    });
+                }
+                Step::RunProgram { .. } if !saved && !saved_as => violations.push(Violation {
+                    step: Some(index),
+                    error: ValidationError::FileStepWithoutSave,
+                }),
+                Step::SaveThumbnail { .. } if !saved && !saved_as => {
                     violations.push(Violation {
                         step: Some(index),
                         error: ValidationError::FileStepWithoutSave,
@@ -112,6 +141,12 @@ impl Workflow {
                     step: Some(index),
                     error: ValidationError::CopyLinkWithoutUpload,
                 }),
+                Step::OpenLink | Step::ShowQrCode | Step::ShareLink { .. } if !uploaded => {
+                    violations.push(Violation {
+                        step: Some(index),
+                        error: ValidationError::LinkStepWithoutUpload,
+                    });
+                }
                 Step::CopyText if !extracted => violations.push(Violation {
                     step: Some(index),
                     error: ValidationError::CopyTextWithoutExtractText,
@@ -139,12 +174,16 @@ pub enum ValidationError {
     FirstStep,
     #[error("Copy link requires an earlier Upload step.")]
     CopyLinkWithoutUpload,
-    #[error("Copy text requires an earlier Extract text step.")]
+    #[error("Copy text requires an earlier Extract text or Scan QR code step.")]
     CopyTextWithoutExtractText,
     #[error("Convert to GIF requires an earlier Record step.")]
     ConvertToGifWithoutRecord,
     #[error("This step requires an earlier Save or Save as step.")]
     FileStepWithoutSave,
+    #[error("This step requires an earlier Upload step.")]
+    LinkStepWithoutUpload,
+    #[error("Enter the program to run.")]
+    ProgramMissing,
     #[error("Delete file requires earlier Save and Upload steps.")]
     DeleteWithoutSaveAndUpload,
 }
@@ -247,6 +286,12 @@ pub trait DesktopPort {
     fn copy_file(&self, path: &Path) -> Result<(), WorkflowError>;
     fn show_in_folder(&self, path: &Path) -> Result<(), WorkflowError>;
     fn delete_file(&self, path: &Path) -> Result<(), WorkflowError>;
+    fn pin(&self, image: &Image) -> Result<(), WorkflowError>;
+    fn print(&self, image: &Image, file: Option<&Path>) -> Result<(), WorkflowError>;
+    fn open_url(&self, url: &str) -> Result<(), WorkflowError>;
+    fn save_png(&self, image: &Image, path: &Path) -> Result<(), WorkflowError>;
+    fn confirm_upload(&self) -> Result<bool, WorkflowError>;
+    fn run_program(&self, program: &str, args: &[String]) -> Result<(), WorkflowError>;
 }
 
 pub struct WorkflowPorts<'a> {

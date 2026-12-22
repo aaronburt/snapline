@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::custom::CustomUploader;
 use crate::error::UploadError;
 use crate::http::{encode_form_component, HttpTransport, Request};
 use crate::queue::{DeletionLink, SecretStore, UploadControl, UploadFile, Uploaded, Uploader};
@@ -49,14 +50,66 @@ impl Shortener {
 
     pub fn shorten(self, transport: &dyn HttpTransport, link: &str) -> Result<String, UploadError> {
         let reply = transport.send(self.request(link))?.text()?;
-        let short = reply.trim();
-        if is_web_link(short) && !short.contains(char::is_whitespace) {
-            Ok(short.to_owned())
-        } else {
-            Err(UploadError::permanent(
-                "The link shortener did not return a link.",
-            ))
+        short_link(&reply)
+    }
+}
+
+pub trait Shorten: Send + Sync {
+    fn shorten_link(&self, link: &str, secrets: &dyn SecretStore) -> Result<String, UploadError>;
+}
+
+pub struct Service {
+    shortener: Shortener,
+    transport: Arc<dyn HttpTransport>,
+}
+
+impl Service {
+    pub fn new(shortener: Shortener, transport: Arc<dyn HttpTransport>) -> Self {
+        Self {
+            shortener,
+            transport,
         }
+    }
+}
+
+impl Shorten for Service {
+    fn shorten_link(&self, link: &str, _secrets: &dyn SecretStore) -> Result<String, UploadError> {
+        self.shortener.shorten(self.transport.as_ref(), link)
+    }
+}
+
+impl Shorten for CustomUploader {
+    fn shorten_link(&self, link: &str, secrets: &dyn SecretStore) -> Result<String, UploadError> {
+        short_link(&self.run_input(link, secrets)?.link)
+    }
+}
+
+pub const TEST_LINK: &str = "https://github.com/aaronburt/snapline";
+
+pub struct ShortenerTest(pub CustomUploader);
+
+impl Uploader for ShortenerTest {
+    fn upload(
+        &self,
+        _file: &UploadFile,
+        secrets: &dyn SecretStore,
+    ) -> Result<Uploaded, UploadError> {
+        self.0.shorten_link(TEST_LINK, secrets).map(Uploaded::new)
+    }
+
+    fn delete(&self, link: &DeletionLink, secrets: &dyn SecretStore) -> Result<(), UploadError> {
+        self.0.delete(link, secrets)
+    }
+}
+
+fn short_link(reply: &str) -> Result<String, UploadError> {
+    let short = reply.trim();
+    if is_web_link(short) && !short.contains(char::is_whitespace) {
+        Ok(short.to_owned())
+    } else {
+        Err(UploadError::permanent(
+            "The link shortener did not return a link.",
+        ))
     }
 }
 
@@ -66,32 +119,26 @@ fn is_web_link(link: &str) -> bool {
 
 pub struct ShorteningUploader {
     inner: Arc<dyn Uploader>,
-    shortener: Shortener,
-    transport: Arc<dyn HttpTransport>,
+    shortener: Box<dyn Shorten>,
     on_failure: Box<dyn Fn(UploadError) + Send + Sync>,
 }
 
 impl ShorteningUploader {
     pub fn new(
         inner: Arc<dyn Uploader>,
-        shortener: Shortener,
-        transport: Arc<dyn HttpTransport>,
+        shortener: Box<dyn Shorten>,
         on_failure: impl Fn(UploadError) + Send + Sync + 'static,
     ) -> Self {
         Self {
             inner,
             shortener,
-            transport,
             on_failure: Box::new(on_failure),
         }
     }
 
-    fn shortened(&self, mut uploaded: Uploaded) -> Uploaded {
+    fn shortened(&self, mut uploaded: Uploaded, secrets: &dyn SecretStore) -> Uploaded {
         if is_web_link(&uploaded.link) {
-            match self
-                .shortener
-                .shorten(self.transport.as_ref(), &uploaded.link)
-            {
+            match self.shortener.shorten_link(&uploaded.link, secrets) {
                 Ok(short) => uploaded.link = short,
                 Err(error) => (self.on_failure)(error),
             }
@@ -108,7 +155,7 @@ impl Uploader for ShorteningUploader {
     ) -> Result<Uploaded, UploadError> {
         self.inner
             .upload(file, secrets)
-            .map(|uploaded| self.shortened(uploaded))
+            .map(|uploaded| self.shortened(uploaded, secrets))
     }
 
     fn supports_in_flight_cancel(&self) -> bool {
@@ -131,7 +178,7 @@ impl Uploader for ShorteningUploader {
     ) -> Result<Uploaded, UploadError> {
         self.inner
             .upload_controlled(file, secrets, control)
-            .map(|uploaded| self.shortened(uploaded))
+            .map(|uploaded| self.shortened(uploaded, secrets))
     }
 
     fn delete(&self, link: &DeletionLink, secrets: &dyn SecretStore) -> Result<(), UploadError> {
@@ -207,8 +254,7 @@ mod tests {
         let counted = Arc::clone(&failures);
         let uploader = ShorteningUploader::new(
             Arc::new(Fixed(link)),
-            Shortener::IsGd,
-            transport,
+            Box::new(Service::new(Shortener::IsGd, transport)),
             move |_| {
                 counted.fetch_add(1, Ordering::SeqCst);
             },

@@ -5,6 +5,7 @@ use snapline_core::link_format::LinkFormat;
 use snapline_core::workflow::{CaptureKind, RecordKind, Step, Violation, Workflow};
 
 use crate::dto::settings::LinkFormatDto;
+pub use snapline_core::workflow::{ShareService, DEFAULT_THUMBNAIL_WIDTH};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "data", rename_all = "camelCase")]
@@ -93,6 +94,7 @@ pub enum CaptureStepKindDto {
     Window,
     Screen,
     LastRegion,
+    MultiRegion,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,6 +103,10 @@ pub enum RecordStepKindDto {
     Video,
     Gif,
     Window,
+}
+
+fn default_thumbnail_width() -> u32 {
+    DEFAULT_THUMBNAIL_WIDTH
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,6 +139,26 @@ pub enum StepDto {
     CopyFolderPath,
     ShowInFolder,
     DeleteFile,
+    Pin,
+    Print,
+    ScanQr,
+    OpenLink,
+    ShowQrCode,
+    ShareLink {
+        #[serde(default)]
+        service: ShareService,
+    },
+    RunProgram {
+        #[serde(default)]
+        program: String,
+        #[serde(default)]
+        args: String,
+    },
+    SaveThumbnail {
+        #[serde(default = "default_thumbnail_width")]
+        width: u32,
+    },
+    ConfirmUpload,
 }
 
 impl From<CaptureKind> for CaptureStepKindDto {
@@ -142,6 +168,7 @@ impl From<CaptureKind> for CaptureStepKindDto {
             CaptureKind::Window => Self::Window,
             CaptureKind::Screen => Self::Screen,
             CaptureKind::LastRegion => Self::LastRegion,
+            CaptureKind::MultiRegion => Self::MultiRegion,
         }
     }
 }
@@ -153,6 +180,7 @@ impl From<CaptureStepKindDto> for CaptureKind {
             CaptureStepKindDto::Window => Self::Window,
             CaptureStepKindDto::Screen => Self::Screen,
             CaptureStepKindDto::LastRegion => Self::LastRegion,
+            CaptureStepKindDto::MultiRegion => Self::MultiRegion,
         }
     }
 }
@@ -226,6 +254,15 @@ impl From<Step> for StepDto {
             Step::CopyFolderPath => Self::CopyFolderPath,
             Step::ShowInFolder => Self::ShowInFolder,
             Step::DeleteFile => Self::DeleteFile,
+            Step::Pin => Self::Pin,
+            Step::Print => Self::Print,
+            Step::ScanQr => Self::ScanQr,
+            Step::OpenLink => Self::OpenLink,
+            Step::ShowQrCode => Self::ShowQrCode,
+            Step::ShareLink { service } => Self::ShareLink { service },
+            Step::RunProgram { program, args } => Self::RunProgram { program, args },
+            Step::SaveThumbnail { width } => Self::SaveThumbnail { width },
+            Step::ConfirmUpload => Self::ConfirmUpload,
         }
     }
 }
@@ -255,6 +292,15 @@ impl From<StepDto> for Step {
             StepDto::CopyFolderPath => Self::CopyFolderPath,
             StepDto::ShowInFolder => Self::ShowInFolder,
             StepDto::DeleteFile => Self::DeleteFile,
+            StepDto::Pin => Self::Pin,
+            StepDto::Print => Self::Print,
+            StepDto::ScanQr => Self::ScanQr,
+            StepDto::OpenLink => Self::OpenLink,
+            StepDto::ShowQrCode => Self::ShowQrCode,
+            StepDto::ShareLink { service } => Self::ShareLink { service },
+            StepDto::RunProgram { program, args } => Self::RunProgram { program, args },
+            StepDto::SaveThumbnail { width } => Self::SaveThumbnail { width },
+            StepDto::ConfirmUpload => Self::ConfirmUpload,
         }
     }
 }
@@ -363,6 +409,20 @@ mod tests {
             Step::CopyFolderPath,
             Step::ShowInFolder,
             Step::DeleteFile,
+            Step::Pin,
+            Step::Print,
+            Step::ScanQr,
+            Step::OpenLink,
+            Step::ShowQrCode,
+            Step::ShareLink {
+                service: ShareService::LinkedIn,
+            },
+            Step::RunProgram {
+                program: "tool.exe".to_owned(),
+                args: "%input".to_owned(),
+            },
+            Step::SaveThumbnail { width: 400 },
+            Step::ConfirmUpload,
         ];
         for step in steps {
             let dto = StepDto::from(step.clone());

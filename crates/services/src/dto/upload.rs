@@ -171,6 +171,8 @@ pub struct DestinationViewDto {
     pub error_message: Option<String>,
     pub headers: Vec<DestinationHeaderDto>,
     pub imported_from_sxcu: bool,
+    pub uploads_files: bool,
+    pub shortens_links: bool,
     pub host: Option<String>,
     pub port: Option<u16>,
     pub username: Option<String>,

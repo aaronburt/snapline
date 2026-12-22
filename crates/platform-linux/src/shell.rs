@@ -40,6 +40,22 @@ pub fn open_folder(path: &Path) -> Result<(), ShellError> {
     xdg_open(&path.to_string_lossy())
 }
 
+pub fn print_file(path: &Path) -> Result<(), ShellError> {
+    let status = Command::new("lp")
+        .arg("--")
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|error| ShellError::Launch(error.to_string()))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(ShellError::Launch(format!("lp exited with {status}")))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

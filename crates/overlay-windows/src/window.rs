@@ -1,6 +1,8 @@
 use std::time::Instant;
 
-use snapline_core::annotate::{crop_image, Document};
+use snapline_core::annotate::{
+    balloon_box, balloon_text_origin, crop_image, Document, Shape, ShapeId,
+};
 use snapline_core::geometry::{Point, Px, Rect, Size};
 use snapline_core::image::Image;
 use snapline_core::overlay::{
@@ -23,8 +25,8 @@ use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
     VIRTUAL_KEY, VK_A, VK_B, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_E, VK_ESCAPE, VK_F, VK_H,
-    VK_I, VK_L, VK_LEFT, VK_MENU, VK_N, VK_P, VK_R, VK_RETURN, VK_RIGHT, VK_S, VK_SHIFT, VK_SPACE,
-    VK_T, VK_TAB, VK_UP, VK_V, VK_X, VK_Y, VK_Z,
+    VK_I, VK_L, VK_LEFT, VK_M, VK_MENU, VK_N, VK_O, VK_P, VK_R, VK_RETURN, VK_RIGHT, VK_S,
+    VK_SHIFT, VK_SPACE, VK_T, VK_TAB, VK_UP, VK_V, VK_X, VK_Y, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetForegroundWindow,
@@ -201,6 +203,7 @@ pub(crate) struct Context {
     tracking_mouse: bool,
     tools: Session,
     text_edit: Option<TextInput>,
+    balloon_edit: Option<ShapeId>,
     pill: Option<tools::ColourPill>,
     pill_timer: Option<HWND>,
     toolbar_focus: Option<usize>,
@@ -393,6 +396,7 @@ impl Context {
             tracking_mouse: false,
             tools: Session::default(),
             text_edit: None,
+            balloon_edit: None,
             pill: None,
             pill_timer: None,
             toolbar_focus: None,
@@ -643,12 +647,35 @@ impl Context {
             TextInput::create(window.hwnd, area, origin, colour, self.scene.document_scale);
     }
 
+    fn begin_balloon_text(&mut self, id: ShapeId) {
+        let origin = self.scene.document.as_ref().and_then(|document| {
+            match &document.annotation(id)?.shape {
+                Shape::Balloon { rect, text, .. } => {
+                    Some(balloon_text_origin(balloon_box(*rect, text)))
+                }
+                _ => None,
+            }
+        });
+        let Some(origin) = origin else {
+            return;
+        };
+        self.begin_text(origin);
+        self.balloon_edit = self.text_edit.is_some().then_some(id);
+    }
+
     fn commit_text(&mut self) {
         let Some(edit) = self.text_edit.take() else {
             return;
         };
         let text = edit.text();
+        let balloon = self.balloon_edit.take();
         if let Some(document) = self.scene.document.as_mut() {
+            if let Some(id) = balloon {
+                if !text.trim().is_empty() {
+                    let _ = document.edit_text(id, text);
+                }
+                return;
+            }
             let _ = tools::add_text(
                 document,
                 edit.origin(),
@@ -660,6 +687,7 @@ impl Context {
 
     fn cancel_text(&mut self) {
         self.text_edit = None;
+        self.balloon_edit = None;
     }
 
     fn copy_colour(&mut self, rgb: snapline_core::overlay::Rgb) {
@@ -778,11 +806,14 @@ impl Context {
         let stroke = self.stroke.as_ref();
         let focus = self.toolbar_focus;
         let text_preview = self.text_edit.as_ref().map(|edit| {
-            snapline_core::annotate::Shape::text(
-                edit.origin(),
-                edit.text(),
-                core_colour(scene.colour),
-            )
+            self.balloon_edit
+                .and_then(|id| {
+                    let shape = scene.document.as_ref()?.annotation(id)?.shape.clone();
+                    shape.with_text(edit.text())
+                })
+                .unwrap_or_else(|| {
+                    Shape::text(edit.origin(), edit.text(), core_colour(scene.colour))
+                })
         });
         draw_window(
             gpu,
@@ -1358,6 +1389,8 @@ impl Context {
             VK_F => self.set_tool(Tool::FreehandArrow),
             VK_X => self.set_tool(Tool::Redact),
             VK_S => self.set_tool(Tool::Spotlight),
+            VK_O => self.set_tool(Tool::Balloon),
+            VK_M => self.set_tool(Tool::Magnify),
             _ => {}
         }
     }
@@ -1586,6 +1619,9 @@ impl Context {
                     if self.tools.is_active() {
                         if let Some(document) = self.scene.document.as_mut() {
                             self.tools.release(local, document, shift);
+                        }
+                        if let Some(id) = self.tools.take_awaiting_text() {
+                            self.begin_balloon_text(id);
                         }
                     } else if matches!(self.scene.overlay.state, State::Adjusting { .. }) {
                         self.apply(Input::Release(point));
@@ -1902,7 +1938,7 @@ fn draw_window(
     tools: &Session,
     stroke: Option<&ID2D1StrokeStyle>,
     focus: Option<usize>,
-    text_preview: Option<&snapline_core::annotate::Shape>,
+    text_preview: Option<&Shape>,
 ) {
     let palette = scene.theme.palette();
     let origin = window.source.origin;

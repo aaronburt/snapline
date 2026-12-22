@@ -334,7 +334,10 @@ impl snapline_services::tools::pin::PinMenu for PinMenuImpl {
     }
 }
 
-struct DesktopImpl;
+#[derive(Default)]
+struct DesktopImpl {
+    pins: EditorPinImpl,
+}
 
 fn failed(error: impl std::fmt::Display) -> WorkflowError {
     WorkflowError::Failed(error.to_string())
@@ -380,6 +383,69 @@ impl DesktopPort for DesktopImpl {
 
     fn delete_file(&self, path: &std::path::Path) -> Result<(), WorkflowError> {
         snapline_win::shell::recycle(path).map_err(failed)
+    }
+
+    fn pin(&self, image: &snapline_core::image::Image) -> Result<(), WorkflowError> {
+        EditorPin::pin(&self.pins, image.clone()).map_err(failed)
+    }
+
+    fn print(
+        &self,
+        image: &snapline_core::image::Image,
+        file: Option<&std::path::Path>,
+    ) -> Result<(), WorkflowError> {
+        let path = match file {
+            Some(file) => file.to_path_buf(),
+            None => {
+                let bytes = snapline_win::wic::WicCodec::new()
+                    .map_err(failed)?
+                    .encode(image, snapline_core::image::ImageFormat::Png, 100)
+                    .map_err(failed)?;
+                let path = std::env::temp_dir().join("snapline-print.png");
+                std::fs::write(&path, bytes).map_err(failed)?;
+                path
+            }
+        };
+        snapline_win::shell::print_file(&path).map_err(failed)
+    }
+
+    fn run_program(&self, program: &str, args: &[String]) -> Result<(), WorkflowError> {
+        let mut command = std::process::Command::new(program);
+        command.args(args);
+        command.creation_flags(CREATE_NO_WINDOW.0);
+        let status = command.status().map_err(failed)?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(failed(format!("The program ended with {status}.")))
+        }
+    }
+
+    fn save_png(
+        &self,
+        image: &snapline_core::image::Image,
+        path: &std::path::Path,
+    ) -> Result<(), WorkflowError> {
+        let bytes = snapline_win::wic::WicCodec::new()
+            .map_err(failed)?
+            .encode(image, snapline_core::image::ImageFormat::Png, 100)
+            .map_err(failed)?;
+        std::fs::write(path, bytes).map_err(failed)
+    }
+
+    fn confirm_upload(&self) -> Result<bool, WorkflowError> {
+        snapline_win::task_dialog::TaskDialog::new(None)
+            .confirm_upload("Upload this capture?")
+            .map(|choice| choice == snapline_win::task_dialog::TaskDialogChoice::Upload)
+            .map_err(failed)
+    }
+
+    fn open_url(&self, url: &str) -> Result<(), WorkflowError> {
+        if url.starts_with("mailto:") {
+            snapline_win::shell::open_mail(url).map_err(failed)
+        } else {
+            snapline_win::shell::open_url(url).map_err(failed)
+        }
     }
 }
 
@@ -1144,6 +1210,11 @@ fn main() -> anyhow::Result<()> {
         registry,
     )?;
     let upload_events = uploader.events();
+    if !services.paths()?.portable {
+        if let Err(error) = settings_update::set_explorer_menu(settings.general.explorer_menu) {
+            tracing::warn!(%error, "the Explorer menu could not be updated");
+        }
+    }
     match uploader.recover() {
         Ok(summary) => tracing::info!(?summary, "the upload queue was recovered"),
         Err(error) => tracing::warn!(%error, "the upload queue could not be recovered"),
@@ -1226,7 +1297,7 @@ fn main() -> anyhow::Result<()> {
             sound: Arc::new(SoundPlayer),
             ocr: None,
             annotate: None,
-            desktop: Arc::new(DesktopImpl),
+            desktop: Arc::new(DesktopImpl::default()),
         },
     );
     snapline_services::workflows::install_runner(

@@ -7,8 +7,8 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};
 use snapline_services::dto::hotkeys::{BlockedReasonDto, HotkeysResp, PreviewDto};
 use snapline_services::dto::settings::LinkFormatDto;
 use snapline_services::dto::workflow::{
-    CaptureStepKindDto, DestinationOption, RecordStepKindDto, StepDto, WorkflowInfo, WorkflowInput,
-    WorkflowReq, WorkflowResp,
+    CaptureStepKindDto, DestinationOption, RecordStepKindDto, ShareService, StepDto, WorkflowInfo,
+    WorkflowInput, WorkflowReq, WorkflowResp, DEFAULT_THUMBNAIL_WIDTH,
 };
 
 use crate::backend::Backend;
@@ -35,6 +35,15 @@ pub const STEP_CHOICES: &[(&str, &str)] = &[
     ("copy_folder_path", "Copy folder path"),
     ("show_in_folder", "Show in folder"),
     ("delete_file", "Delete file"),
+    ("pin", "Pin to screen"),
+    ("print", "Print"),
+    ("scan_qr", "Scan QR code"),
+    ("open_link", "Open link"),
+    ("show_qr_code", "Show QR code"),
+    ("share_link", "Share link"),
+    ("run_program", "Run program"),
+    ("save_thumbnail", "Save thumbnail"),
+    ("confirm_upload", "Confirm upload"),
 ];
 
 const CAPTURE_KINDS: &[(CaptureStepKindDto, &str)] = &[
@@ -42,6 +51,7 @@ const CAPTURE_KINDS: &[(CaptureStepKindDto, &str)] = &[
     (CaptureStepKindDto::Window, "Capture window"),
     (CaptureStepKindDto::Screen, "Capture screen"),
     (CaptureStepKindDto::LastRegion, "Capture last region"),
+    (CaptureStepKindDto::MultiRegion, "Capture multiple regions"),
 ];
 
 const RECORD_KINDS: &[(RecordStepKindDto, &str)] = &[
@@ -49,6 +59,8 @@ const RECORD_KINDS: &[(RecordStepKindDto, &str)] = &[
     (RecordStepKindDto::Gif, "Record GIF"),
     (RecordStepKindDto::Window, "Record window"),
 ];
+
+const THUMBNAIL_WIDTHS: [u32; 4] = [100, DEFAULT_THUMBNAIL_WIDTH, 400, 800];
 
 const LINK_FORMATS: &[(LinkFormatDto, &str)] = &[
     (LinkFormatDto::Direct, "Direct link"),
@@ -94,6 +106,7 @@ pub fn step_label(step: &StepDto) -> &'static str {
             CaptureStepKindDto::Window => "Capture window",
             CaptureStepKindDto::Screen => "Capture screen",
             CaptureStepKindDto::LastRegion => "Capture last region",
+            CaptureStepKindDto::MultiRegion => "Capture multiple regions",
         },
         StepDto::Record { kind } => match kind {
             RecordStepKindDto::Video => "Record video",
@@ -116,6 +129,15 @@ pub fn step_label(step: &StepDto) -> &'static str {
         StepDto::CopyFolderPath => "Copy folder path",
         StepDto::ShowInFolder => "Show in folder",
         StepDto::DeleteFile => "Delete file",
+        StepDto::Pin => "Pin to screen",
+        StepDto::Print => "Print",
+        StepDto::ScanQr => "Scan QR code",
+        StepDto::OpenLink => "Open link",
+        StepDto::ShowQrCode => "Show QR code",
+        StepDto::ShareLink { .. } => "Share link",
+        StepDto::RunProgram { .. } => "Run program",
+        StepDto::SaveThumbnail { .. } => "Save thumbnail",
+        StepDto::ConfirmUpload => "Confirm upload",
     }
 }
 
@@ -125,7 +147,7 @@ pub fn step_icon(step: &StepDto) -> &'static str {
             CaptureStepKindDto::LastRegion => "stop",
             CaptureStepKindDto::Window => "window",
             CaptureStepKindDto::Screen => "screen",
-            CaptureStepKindDto::Region => "region",
+            CaptureStepKindDto::Region | CaptureStepKindDto::MultiRegion => "region",
         },
         StepDto::Record { kind } => match kind {
             RecordStepKindDto::Gif => "gif-mark",
@@ -148,6 +170,15 @@ pub fn step_icon(step: &StepDto) -> &'static str {
         StepDto::CopyFolderPath => "clip",
         StepDto::ShowInFolder => "folder",
         StepDto::DeleteFile => "trash",
+        StepDto::Pin => "pin",
+        StepDto::Print => "print",
+        StepDto::ScanQr => "qr",
+        StepDto::OpenLink => "open",
+        StepDto::ShowQrCode => "qr",
+        StepDto::ShareLink { .. } => "link",
+        StepDto::RunProgram { .. } => "code",
+        StepDto::SaveThumbnail { .. } => "image",
+        StepDto::ConfirmUpload => "upload",
     }
 }
 
@@ -177,6 +208,22 @@ fn new_step(choice: &str) -> Option<StepDto> {
         "copy_folder_path" => StepDto::CopyFolderPath,
         "show_in_folder" => StepDto::ShowInFolder,
         "delete_file" => StepDto::DeleteFile,
+        "pin" => StepDto::Pin,
+        "print" => StepDto::Print,
+        "scan_qr" => StepDto::ScanQr,
+        "open_link" => StepDto::OpenLink,
+        "show_qr_code" => StepDto::ShowQrCode,
+        "save_thumbnail" => StepDto::SaveThumbnail {
+            width: DEFAULT_THUMBNAIL_WIDTH,
+        },
+        "confirm_upload" => StepDto::ConfirmUpload,
+        "run_program" => StepDto::RunProgram {
+            program: String::new(),
+            args: String::new(),
+        },
+        "share_link" => StepDto::ShareLink {
+            service: ShareService::Email,
+        },
         _ => return None,
     })
 }
@@ -374,6 +421,10 @@ pub fn push_editor(app: &Weak<SnaplineWindow>, backend: &Backend, editor: &Edito
                 .map(|(_, m)| m.clone())
                 .collect();
             let (choices, choice) = step_choices(step, &editor.destinations);
+            let (runs_program, program, args) = match step {
+                StepDto::RunProgram { program, args } => (true, program.clone(), args.clone()),
+                _ => (false, String::new(), String::new()),
+            };
             EditorStepData {
                 label: step_label(step).into(),
                 icon: step_icon(step).into(),
@@ -386,6 +437,9 @@ pub fn push_editor(app: &Weak<SnaplineWindow>, backend: &Backend, editor: &Edito
                         .collect::<Vec<_>>(),
                 )),
                 choice: choice.into(),
+                runs_program,
+                program: program.into(),
+                args: args.into(),
             }
         })
         .collect();
@@ -450,6 +504,20 @@ fn step_choices(step: &StepDto, destinations: &[DestinationOption]) -> (Vec<Stri
             LINK_FORMATS.iter().map(|(_, l)| (*l).to_string()).collect(),
             find_label(LINK_FORMATS, *format),
         ),
+        StepDto::ShareLink { service } => (
+            ShareService::ALL
+                .iter()
+                .map(|service| service.label().to_string())
+                .collect(),
+            service.label().to_string(),
+        ),
+        StepDto::SaveThumbnail { width } => (
+            THUMBNAIL_WIDTHS
+                .iter()
+                .map(|w| format!("{w} px wide"))
+                .collect(),
+            format!("{width} px wide"),
+        ),
         StepDto::Upload { dest } => {
             let mut labels = vec!["Default destination".to_string()];
             labels.extend(destinations.iter().map(|d| d.name.clone()));
@@ -485,6 +553,22 @@ fn set_choice(editor: &mut Editor, index: usize, label: &str) {
         StepDto::CopyLink { format } => {
             if let Some(next) = find_value(LINK_FORMATS, label) {
                 *format = next;
+            }
+        }
+        StepDto::ShareLink { service } => {
+            if let Some(next) = ShareService::ALL
+                .into_iter()
+                .find(|service| service.label() == label)
+            {
+                *service = next;
+            }
+        }
+        StepDto::SaveThumbnail { width } => {
+            if let Some(next) = THUMBNAIL_WIDTHS
+                .into_iter()
+                .find(|w| format!("{w} px wide") == label)
+            {
+                *width = next;
             }
         }
         StepDto::Upload { dest } => {
@@ -590,6 +674,18 @@ pub fn set_enabled(backend: &Backend, id: &str, enabled: bool) -> Result<()> {
 
 pub fn step_choice_apply(editor: &SharedEditor, index: usize, label: &str) {
     set_choice(&mut editor.borrow_mut(), index, label);
+}
+
+pub fn set_program(editor: &SharedEditor, index: usize, value: &str) {
+    if let Some(StepDto::RunProgram { program, .. }) = editor.borrow_mut().steps.get_mut(index) {
+        *program = value.to_string();
+    }
+}
+
+pub fn set_program_args(editor: &SharedEditor, index: usize, value: &str) {
+    if let Some(StepDto::RunProgram { args, .. }) = editor.borrow_mut().steps.get_mut(index) {
+        *args = value.to_string();
+    }
 }
 
 pub fn add_step(editor: &SharedEditor, label: &str) {

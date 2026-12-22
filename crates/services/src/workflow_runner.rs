@@ -114,6 +114,30 @@ impl DesktopPort for UnavailableDesktop {
     fn delete_file(&self, _path: &Path) -> Result<(), WorkflowError> {
         Err(WorkflowError::NotAvailableYet)
     }
+
+    fn pin(&self, _image: &Image) -> Result<(), WorkflowError> {
+        Err(WorkflowError::NotAvailableYet)
+    }
+
+    fn print(&self, _image: &Image, _file: Option<&Path>) -> Result<(), WorkflowError> {
+        Err(WorkflowError::NotAvailableYet)
+    }
+
+    fn open_url(&self, _url: &str) -> Result<(), WorkflowError> {
+        Err(WorkflowError::NotAvailableYet)
+    }
+
+    fn run_program(&self, _program: &str, _args: &[String]) -> Result<(), WorkflowError> {
+        Err(WorkflowError::NotAvailableYet)
+    }
+
+    fn save_png(&self, _image: &Image, _path: &Path) -> Result<(), WorkflowError> {
+        Err(WorkflowError::NotAvailableYet)
+    }
+
+    fn confirm_upload(&self) -> Result<bool, WorkflowError> {
+        Err(WorkflowError::NotAvailableYet)
+    }
 }
 
 struct SilentClipboard;
@@ -278,6 +302,7 @@ impl CapturePort for CaptureServicePort {
             CaptureKind::Window => service.window_image(),
             CaptureKind::Screen => service.screen_image(),
             CaptureKind::LastRegion => service.last_region_image(),
+            CaptureKind::MultiRegion => service.multi_region_result(),
         }
         .map_err(|error| WorkflowError::Failed(error.to_string()))?
         .map(|shot| shot.image)
@@ -297,6 +322,7 @@ impl CapturePort for CaptureServicePort {
             CaptureKind::Window => service.window_image(),
             CaptureKind::Screen => service.screen_image(),
             CaptureKind::LastRegion => service.last_region_image(),
+            CaptureKind::MultiRegion => service.multi_region_result(),
         }
         .map_err(|error| WorkflowError::Failed(error.to_string()))?
         .ok_or(WorkflowError::Cancelled)?;
@@ -731,7 +757,7 @@ impl WorkflowRunner {
             .unwrap_or_else(|| default_from_general(&settings.general.default_workflow))
             .steps
             .into_iter()
-            .filter(|step| matches!(step, Step::CopyLink { .. }))
+            .filter(Step::needs_link)
             .collect();
         match self.hand_off_recording(saved, copy_link) {
             Ok(()) => Ok(()),
@@ -861,7 +887,8 @@ impl WorkflowRunner {
                     skipped_upload = false;
                     true
                 }
-                Step::CopyLink { .. } | Step::DeleteFile if skipped_upload => false,
+                step if step.follows_upload() && skipped_upload => false,
+                Step::ConfirmUpload => false,
                 _ => true,
             });
         }
@@ -871,7 +898,7 @@ impl WorkflowRunner {
                 has_upload = true;
                 true
             }
-            Step::CopyLink { .. } | Step::DeleteFile => has_upload,
+            step if step.follows_upload() => has_upload,
             _ => true,
         });
         match workflow.steps.first_mut() {
@@ -937,6 +964,7 @@ fn capture_kind_for(id: &str) -> Option<CaptureKind> {
         "capture_window" => Some(CaptureKind::Window),
         "capture_screen" => Some(CaptureKind::Screen),
         "capture_last_region" => Some(CaptureKind::LastRegion),
+        "capture_multi_region" => Some(CaptureKind::MultiRegion),
         _ => None,
     }
 }
@@ -1194,6 +1222,36 @@ mod tests {
         fn delete_file(&self, path: &Path) -> Result<(), WorkflowError> {
             self.log(format!("delete:{}", path.display()));
             Ok(())
+        }
+
+        fn pin(&self, _image: &Image) -> Result<(), WorkflowError> {
+            self.log("pin");
+            Ok(())
+        }
+
+        fn print(&self, _image: &Image, _file: Option<&Path>) -> Result<(), WorkflowError> {
+            self.log("print");
+            Ok(())
+        }
+
+        fn open_url(&self, url: &str) -> Result<(), WorkflowError> {
+            self.log(format!("open:{url}"));
+            Ok(())
+        }
+
+        fn run_program(&self, program: &str, _args: &[String]) -> Result<(), WorkflowError> {
+            self.log(format!("run:{program}"));
+            Ok(())
+        }
+
+        fn save_png(&self, _image: &Image, path: &Path) -> Result<(), WorkflowError> {
+            self.log(format!("png:{}", path.display()));
+            Ok(())
+        }
+
+        fn confirm_upload(&self) -> Result<bool, WorkflowError> {
+            self.log("confirm");
+            Ok(true)
         }
     }
 
