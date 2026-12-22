@@ -68,6 +68,7 @@ pub struct RunContext {
     pub explicit_capture_output: bool,
     pub copied_text: Option<String>,
     pub save_as_cancelled: bool,
+    pub qr_not_found: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -501,6 +502,9 @@ fn execute_step(
             Ok(StepStatus::Done)
         }
         Step::CopyText => {
+            if context.text.is_none() && context.qr_not_found {
+                return Ok(StepStatus::Done);
+            }
             let text = context
                 .text
                 .as_deref()
@@ -578,6 +582,50 @@ fn execute_step(
                 .show_in_folder(path)
                 .map_err(|error| port_error(index, step, error))
         }),
+        Step::Pin => {
+            let image = context
+                .image
+                .as_ref()
+                .ok_or_else(|| missing(index, step, "There is no image to pin."))?;
+            ports
+                .desktop
+                .pin(image)
+                .map_err(|error| port_error(index, step, error))?;
+            Ok(StepStatus::Done)
+        }
+        Step::Print => {
+            let image = context
+                .image
+                .as_ref()
+                .ok_or_else(|| missing(index, step, "There is no image to print."))?;
+            ports
+                .desktop
+                .print(image, context.saved_file.as_deref())
+                .map_err(|error| port_error(index, step, error))?;
+            Ok(StepStatus::Done)
+        }
+        Step::ScanQr => {
+            let image = context
+                .image
+                .as_ref()
+                .ok_or_else(|| missing(index, step, "There is no image to scan."))?;
+            match crate::qr::scan(image) {
+                Ok(found) => {
+                    ports
+                        .notify
+                        .toast(Notice::new("QR code found", found.text.clone()));
+                    context.text = Some(found.text);
+                }
+                Err(crate::qr::QrError::NotFound | crate::qr::QrError::UnsupportedImage) => {
+                    ports
+                        .notify
+                        .toast(Notice::new("No QR code found", workflow.name.clone()));
+                    context.qr_not_found = true;
+                }
+                Err(error) => return Err(failure(index, step, error.to_string())),
+            }
+            Ok(StepStatus::Done)
+        }
         Step::DeleteFile => {
             if context.upload_id.is_none() {
                 return Ok(StepStatus::Done);
@@ -970,6 +1018,16 @@ mod tests {
             self.desktop_log
                 .borrow_mut()
                 .push(format!("delete {}", path.display()));
+            Ok(())
+        }
+
+        fn pin(&self, _image: &Image) -> Result<(), WorkflowError> {
+            self.desktop_log.borrow_mut().push("pin".to_string());
+            Ok(())
+        }
+
+        fn print(&self, _image: &Image, _file: Option<&Path>) -> Result<(), WorkflowError> {
+            self.desktop_log.borrow_mut().push("print".to_string());
             Ok(())
         }
     }
@@ -1773,5 +1831,33 @@ mod tests {
         let mut context = RunContext::default();
         run(&workflow, &fake.ports(), &mut context).expect("run");
         assert_eq!(fake.clipboard_images.borrow()[0].width(), 3);
+    }
+
+    #[test]
+    fn pin_and_print_act_on_the_captured_image() {
+        let fake = Fake::new();
+        let workflow = flow(
+            "Pin",
+            vec![capture(CaptureKind::Region), Step::Pin, Step::Print],
+        );
+        run(&workflow, &fake.ports(), &mut RunContext::default()).expect("run");
+        assert_eq!(*fake.desktop_log.borrow(), vec!["pin", "print"]);
+    }
+
+    #[test]
+    fn a_missed_qr_scan_does_not_stop_the_workflow() {
+        let fake = Fake::new();
+        let workflow = flow(
+            "Scan",
+            vec![
+                capture(CaptureKind::Region),
+                Step::ScanQr,
+                Step::CopyText,
+                Step::PlaySound,
+            ],
+        );
+        run(&workflow, &fake.ports(), &mut RunContext::default()).expect("run");
+        assert!(fake.clipboard_texts.borrow().is_empty());
+        assert_eq!(fake.sounds.borrow().len(), 1);
     }
 }

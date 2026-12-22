@@ -22,6 +22,7 @@ pub fn apply_update(
         .settings_snapshot()
         .map_err(UpdateError::from_service)?;
     let was_launch = before.general.launch_at_signin;
+    let was_explorer_menu = before.general.explorer_menu;
     let affects_hotkeys = touches_hotkeys(&patch);
     let response = services
         .settings()
@@ -51,6 +52,22 @@ pub fn apply_update(
             }
         }
     }
+    if let SettingsResp::Updated { settings } = &response {
+        if settings.general.explorer_menu != was_explorer_menu {
+            if let Err(error) = set_explorer_menu(settings.general.explorer_menu) {
+                tracing::error!(%error, "could not update the Explorer menu");
+                let revert = serde_json::json!({
+                    "general": { "explorer_menu": was_explorer_menu }
+                });
+                if let Err(error) = services.update_settings(&revert) {
+                    tracing::error!(%error, "could not revert the Explorer menu setting");
+                }
+                return Err(UpdateError {
+                    message: "Snapline could not update the Explorer menu.".to_string(),
+                });
+            }
+        }
+    }
     if affects_hotkeys {
         services
             .hotkeys()
@@ -58,6 +75,14 @@ pub fn apply_update(
             .map_err(UpdateError::from_service)?;
     }
     Ok(response)
+}
+
+pub fn set_explorer_menu(enabled: bool) -> Result<(), String> {
+    if !enabled {
+        return snapline_win::explorer_menu::disable().map_err(|error| error.to_string());
+    }
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    snapline_win::explorer_menu::enable(&exe).map_err(|error| error.to_string())
 }
 
 fn touches_hotkeys(patch: &serde_json::Value) -> bool {
