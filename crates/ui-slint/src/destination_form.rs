@@ -2,8 +2,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};
 use snapline_services::dto::upload::{
-    DestinationHeaderInput, DestinationInput, DestinationKindDto, DestinationReq, DestinationResp,
-    DestinationTestStatusDto, DestinationViewDto,
+    DestinationHeaderDto, DestinationHeaderInput, DestinationInput, DestinationKindDto,
+    DestinationReq, DestinationResp, DestinationTestStatusDto, DestinationViewDto,
 };
 
 use crate::backend::{destination_kind, spawn_bg, Backend};
@@ -27,7 +27,19 @@ struct FormState {
     kind: Option<DestinationKindDto>,
     imported_from_sxcu: bool,
     headers: Vec<HeaderDraft>,
+    parameters: Vec<HeaderDraft>,
+    arguments: Vec<HeaderDraft>,
     seq: u64,
+}
+
+impl FormState {
+    fn entries(&mut self, list: &str) -> &mut Vec<HeaderDraft> {
+        if list == "arguments" {
+            &mut self.arguments
+        } else {
+            &mut self.parameters
+        }
+    }
 }
 
 type Shared = Arc<Mutex<FormState>>;
@@ -476,6 +488,28 @@ pub fn wire(app: &SnaplineWindow, backend: RcBackend) {
         }
     });
 
+    let (w, f) = (weak.clone(), form.clone());
+    g.on_add_entry(move |list| {
+        let Some(app) = w.upgrade() else { return };
+        let mut state = lock_form(&f);
+        state.entries(&list).push(HeaderDraft::default());
+        set_entries(&app.global::<DestinationForm>(), &state);
+    });
+
+    let f = form.clone();
+    g.on_entry_name_edited(move |list, index, text| {
+        if let Some(entry) = lock_form(&f).entries(&list).get_mut(index as usize) {
+            entry.name = text.to_string();
+        }
+    });
+
+    let f = form.clone();
+    g.on_entry_value_edited(move |list, index, text| {
+        if let Some(entry) = lock_form(&f).entries(&list).get_mut(index as usize) {
+            entry.value = text.to_string();
+        }
+    });
+
     if crate::dev_var("SNAPLINE_SEED_DESTINATIONS").is_ok() {
         seed(&backend);
         refresh(&weak, &backend);
@@ -505,6 +539,8 @@ fn close_form(w: &Weak<SnaplineWindow>, form: &Shared) {
         state.kind = None;
         state.imported_from_sxcu = false;
         state.headers.clear();
+        state.parameters.clear();
+        state.arguments.clear();
     }
     let Some(app) = w.upgrade() else { return };
     app.global::<UploadsState>().set_active_id("".into());
@@ -528,15 +564,9 @@ fn fill(g: &DestinationForm, state: &mut FormState, view: &DestinationViewDto) {
     state.id = Some(view.id.clone());
     state.kind = Some(view.kind);
     state.imported_from_sxcu = view.imported_from_sxcu;
-    state.headers = view
-        .headers
-        .iter()
-        .map(|header| HeaderDraft {
-            name: header.name.clone(),
-            value: String::new(),
-            saved: header.saved,
-        })
-        .collect();
+    state.headers = drafts(&view.headers);
+    state.parameters = drafts(&view.parameters);
+    state.arguments = drafts(&view.arguments);
 
     let description = if view.kind == DestinationKindDto::Custom {
         CUSTOM_DESCRIPTION
@@ -606,6 +636,29 @@ fn fill(g: &DestinationForm, state: &mut FormState, view: &DestinationViewDto) {
     g.set_deletion(path_display(view.deletion.as_deref()).into());
     g.set_error_message(path_display(view.error_message.as_deref()).into());
     set_headers(g, &state.headers);
+    g.set_request_data(or_empty(&view.data));
+    set_entries(g, state);
+}
+
+fn drafts(entries: &[DestinationHeaderDto]) -> Vec<HeaderDraft> {
+    entries
+        .iter()
+        .map(|entry| HeaderDraft {
+            name: entry.name.clone(),
+            value: String::new(),
+            saved: entry.saved,
+        })
+        .collect()
+}
+
+fn inputs(entries: &[HeaderDraft]) -> Vec<DestinationHeaderInput> {
+    entries
+        .iter()
+        .map(|entry| DestinationHeaderInput {
+            name: entry.name.clone(),
+            value: (!entry.value.is_empty()).then(|| entry.value.clone()),
+        })
+        .collect()
 }
 
 fn build_input(g: &DestinationForm, state: &FormState) -> Result<DestinationInput, String> {
@@ -756,9 +809,6 @@ fn build_input(g: &DestinationForm, state: &FormState) -> Result<DestinationInpu
             if request_url.is_empty() {
                 return Err("Enter the request URL.".into());
             }
-            if body == "MultipartFormData" && file_form_field.is_empty() {
-                return Err("Enter the file form field.".into());
-            }
             if link.is_empty() {
                 return Err("Enter the link from the response.".into());
             }
@@ -771,14 +821,10 @@ fn build_input(g: &DestinationForm, state: &FormState) -> Result<DestinationInpu
             input.thumbnail = non_empty(path_value(g.get_thumbnail().as_str()));
             input.deletion = non_empty(path_value(g.get_deletion().as_str()));
             input.error_message = non_empty(path_value(g.get_error_message().as_str()));
-            input.headers = state
-                .headers
-                .iter()
-                .map(|header| DestinationHeaderInput {
-                    name: header.name.clone(),
-                    value: (!header.value.is_empty()).then(|| header.value.clone()),
-                })
-                .collect();
+            input.headers = inputs(&state.headers);
+            input.parameters = Some(inputs(&state.parameters));
+            input.arguments = Some(inputs(&state.arguments));
+            input.data = Some(g.get_request_data().to_string());
             input.imported_from_sxcu = Some(state.imported_from_sxcu);
         }
     }
@@ -808,6 +854,9 @@ fn blank(kind: DestinationKindDto, id: Option<String>) -> DestinationInput {
         deletion: None,
         error_message: None,
         headers: Vec::new(),
+        parameters: None,
+        arguments: None,
+        data: None,
         imported_from_sxcu: None,
         host: None,
         port: None,
@@ -831,7 +880,16 @@ fn or_empty(value: &Option<String>) -> SharedString {
 }
 
 fn set_headers(g: &DestinationForm, headers: &[HeaderDraft]) {
-    let rows: Vec<FormHeaderData> = headers
+    g.set_headers(rows(headers));
+}
+
+fn set_entries(g: &DestinationForm, state: &FormState) {
+    g.set_parameters(rows(&state.parameters));
+    g.set_arguments(rows(&state.arguments));
+}
+
+fn rows(entries: &[HeaderDraft]) -> ModelRc<FormHeaderData> {
+    let rows: Vec<FormHeaderData> = entries
         .iter()
         .enumerate()
         .map(|(index, header)| FormHeaderData {
@@ -841,7 +899,7 @@ fn set_headers(g: &DestinationForm, headers: &[HeaderDraft]) {
             saved: header.saved,
         })
         .collect();
-    g.set_headers(ModelRc::new(VecModel::from(rows)));
+    ModelRc::new(VecModel::from(rows))
 }
 
 fn kind_name(kind: DestinationKindDto) -> &'static str {
