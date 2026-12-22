@@ -7,6 +7,7 @@ pub mod annotate;
 pub mod chord;
 pub mod colour;
 pub mod combine;
+pub mod effects;
 pub mod ffmpeg_args;
 pub mod geometry;
 pub mod hotkey_plan;
