@@ -8,6 +8,7 @@ mod preview;
 pub mod runner;
 pub mod secrets;
 mod tools;
+mod trim;
 pub mod upload_files;
 mod uploads;
 mod workflows;

@@ -27,6 +27,9 @@ pub(crate) fn actions_for(item: &PreviewItem) -> Vec<(&'static str, &'static str
     if !item.link.is_empty() {
         actions.push(("copy-link", "Copy link", "link"));
     }
+    if matches!(item.kind, CaptureKindDto::Video | CaptureKindDto::Gif) {
+        actions.push(("trim", "Trim", "film"));
+    }
     actions.push(("copy-path", "Copy path", "tree"));
     actions.push(("show-folder", "Show in folder", "folder"));
     let open = if item.kind == CaptureKindDto::Image {
@@ -171,6 +174,14 @@ impl PreviewHandle {
             return;
         };
         if !actions_for(item).iter().any(|(id, _, _)| *id == action) {
+            return;
+        }
+        if action == "trim" {
+            self.close();
+            if let Some(app) = self.app.upgrade() {
+                app.global::<crate::ToolsState>()
+                    .invoke_trim_open(current as i32);
+            }
             return;
         }
         if action == "copy-link" {
@@ -378,7 +389,7 @@ mod tests {
         let video = item(CaptureKindDto::Video);
         assert_eq!(
             ids(&video),
-            ["copy-file", "copy-path", "show-folder", "open"]
+            ["copy-file", "trim", "copy-path", "show-folder", "open"]
         );
         let labels: Vec<_> = actions_for(&video)
             .iter()
@@ -394,7 +405,7 @@ mod tests {
         shared.owned = false;
         assert_eq!(
             ids(&shared),
-            ["copy-link", "copy-path", "show-folder", "open"]
+            ["copy-link", "trim", "copy-path", "show-folder", "open"]
         );
     }
 

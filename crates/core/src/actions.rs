@@ -178,6 +178,13 @@ pub const CATALOGUE: &[ActionDef] = &[
         available_from_milestone: 9,
     },
     ActionDef {
+        id: "tool_trim",
+        label: "Video trimmer",
+        default_chord: None,
+        group: "tools",
+        available_from_milestone: 9,
+    },
+    ActionDef {
         id: "tool_auto_capture",
         label: "Auto capture",
         default_chord: None,

@@ -110,6 +110,14 @@ pub(crate) const TOOL_CATALOGUE: &[ToolCatalogEntry] = &[
         keywords: "convert gif webm mp4 encode ffmpeg",
     },
     ToolCatalogEntry {
+        id: "tool_trim",
+        name: "Video trimmer",
+        description: "Cut the start or end off a video or GIF.",
+        icon: "trim",
+        action: "panel:trim",
+        keywords: "trim cut clip shorten video gif recording ffmpeg",
+    },
+    ToolCatalogEntry {
         id: "tool_auto_capture",
         name: "Auto capture",
         description: "Take a screenshot again and again at a set interval.",
@@ -638,6 +646,7 @@ pub fn wire(app: &SnaplineWindow, backend: Rc<Backend>, history: HistoryHandle) 
     let weak = app.as_weak();
     let handle = ToolsHandle(Arc::new(Mutex::new(ToolsController::new(weak.clone()))));
     let timer_id = NEXT_TIMER_ID.fetch_add(1, Ordering::Relaxed);
+    crate::trim::wire(app, backend.clone(), history.clone());
     let s = app.global::<ToolsState>();
 
     if let (Ok(settings), Ok(hotkeys)) = (backend.settings(), backend.hotkeys()) {
@@ -1416,6 +1425,11 @@ fn open_panel_inner(
         "convert" => {
             ts.set_active_panel("convert".into());
             ts.set_convert_error("".into());
+            refresh_history_choices(app, backend);
+        }
+        "trim" => {
+            ts.set_active_panel("trim".into());
+            ts.set_trim_error("".into());
             refresh_history_choices(app, backend);
         }
         "auto" => {
