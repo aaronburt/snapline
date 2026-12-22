@@ -44,6 +44,7 @@ use snapline_services::editor::{
     EditorAction, EditorClipboardContent, EditorClipboardSource, EditorFileDialog, EditorHost,
     EditorPin, EditorPorts, EditorResult,
 };
+use snapline_services::gather::{self, Gatherer};
 use snapline_services::hotkeys::{HotkeyInput, PrtscRegistry};
 use snapline_services::recording::{
     self, AudioOptions, AudioPort, AudioSession, BorderHandle, BorderHost, BorderRequest,
@@ -1021,7 +1022,8 @@ fn main() -> anyhow::Result<()> {
 
     crash::install();
     logging::init();
-    let instance = match single_instance::acquire(&std::env::args().collect::<Vec<_>>()) {
+    let argv = cli::absolute_arguments(std::env::args().collect());
+    let instance = match single_instance::acquire(&argv) {
         single_instance::Outcome::First(guard) => guard,
         single_instance::Outcome::HandedOff => return Ok(()),
     };
@@ -1144,13 +1146,22 @@ fn main() -> anyhow::Result<()> {
     )?;
 
     let shell = Shell::new();
+    let gatherer = Arc::new(Gatherer::start(gather::QUIET, {
+        let shell = shell.clone();
+        move |paths| upload_gathered(&shell, paths)
+    })?);
     main_loop::init({
         let shell = shell.clone();
+        let gatherer = gatherer.clone();
         move |argv| {
             tracing::info!(?argv, "second instance started");
             let forwarded = Args::parse_forwarded(&argv);
             if let Some(window) = forwarded.budget_open {
                 open_budget_window(&shell, window);
+                return;
+            }
+            if !forwarded.files.is_empty() {
+                gatherer.offer(forwarded.files.into_iter().map(PathBuf::from).collect());
                 return;
             }
             tray::handle_second_instance(&shell, &argv);
@@ -1262,6 +1273,13 @@ fn main() -> anyhow::Result<()> {
             open_budget_window(&shell, window);
         }
     }
+    gatherer.offer(
+        Args::parse_forwarded(&argv)
+            .files
+            .into_iter()
+            .map(PathBuf::from)
+            .collect(),
+    );
     if startup_args.autostart {
         let start_minimised = startup_services
             .settings_snapshot()
@@ -1278,6 +1296,16 @@ fn main() -> anyhow::Result<()> {
     let _ = worker_handle.shutdown();
     drop(instance);
     Ok(())
+}
+
+fn upload_gathered(shell: &Shell, paths: Vec<PathBuf>) {
+    let Some(services) = shell.services() else {
+        return;
+    };
+    if let Err(error) = gather::upload_paths(&services, &ClipboardConfirm, paths) {
+        tracing::warn!(%error, "the files could not be uploaded");
+        snapline_services::actions::notify_failure(&error, &services);
+    }
 }
 
 struct IntakeLink {
