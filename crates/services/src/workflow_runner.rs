@@ -9,9 +9,9 @@ use snapline_core::image::Image;
 use snapline_core::media::{classify, content_type};
 use snapline_core::ports::{Clipboard, ClipboardError, Clock, Notifier, Ocr, Sound};
 use snapline_core::workflow::{
-    self, AnnotatePort, CaptureKind, CapturePort, GifPort, RecordKind, RecordPort, Recorded,
-    RunContext, RunError, RunReport, SavePort, SaveRequest, Step, TextPort, UploadId, UploadPort,
-    UploadRequest, Uploaded, Workflow, WorkflowError,
+    self, AnnotatePort, CaptureKind, CapturePort, DesktopPort, GifPort, RecordKind, RecordPort,
+    Recorded, RunContext, RunError, RunReport, SavePort, SaveRequest, Step, TextPort, UploadId,
+    UploadPort, UploadRequest, Uploaded, Workflow, WorkflowError,
 };
 use snapline_store::settings::uploads::DestinationRef;
 use snapline_store::settings::workflows::default_workflow;
@@ -91,6 +91,31 @@ impl GifPort for UnavailableGif {
     }
 }
 
+pub struct UnavailableDesktop;
+
+impl DesktopPort for UnavailableDesktop {
+    fn save_as(
+        &self,
+        _suggested_name: &str,
+        _image: Option<&Image>,
+        _file: Option<&Path>,
+    ) -> Result<Option<PathBuf>, WorkflowError> {
+        Err(WorkflowError::NotAvailableYet)
+    }
+
+    fn copy_file(&self, _path: &Path) -> Result<(), WorkflowError> {
+        Err(WorkflowError::NotAvailableYet)
+    }
+
+    fn show_in_folder(&self, _path: &Path) -> Result<(), WorkflowError> {
+        Err(WorkflowError::NotAvailableYet)
+    }
+
+    fn delete_file(&self, _path: &Path) -> Result<(), WorkflowError> {
+        Err(WorkflowError::NotAvailableYet)
+    }
+}
+
 struct SilentClipboard;
 
 impl Clipboard for SilentClipboard {
@@ -132,6 +157,7 @@ pub struct RunnerPorts {
     pub notify: Arc<dyn Notifier + Send + Sync>,
     pub sound: Arc<dyn Sound + Send + Sync>,
     pub clock: Arc<dyn Clock + Send + Sync>,
+    pub desktop: Arc<dyn DesktopPort + Send + Sync>,
 }
 
 impl RunnerPorts {
@@ -148,6 +174,7 @@ impl RunnerPorts {
             notify: Arc::new(SilentNotifier),
             sound: Arc::new(SilentSound),
             clock: Arc::new(SystemClock),
+            desktop: Arc::new(UnavailableDesktop),
         }
     }
 
@@ -164,6 +191,7 @@ impl RunnerPorts {
             notify: self.notify.as_ref(),
             sound: self.sound.as_ref(),
             clock: self.clock.as_ref(),
+            desktop: self.desktop.as_ref(),
         }
     }
 }
@@ -177,6 +205,7 @@ pub struct ServiceWorkflowOptions {
     pub sound: Arc<dyn Sound + Send + Sync>,
     pub ocr: Option<Arc<dyn Ocr + Send + Sync>>,
     pub annotate: Option<Arc<dyn AnnotatePort + Send + Sync>>,
+    pub desktop: Arc<dyn DesktopPort + Send + Sync>,
 }
 
 impl RunnerPorts {
@@ -207,6 +236,7 @@ impl RunnerPorts {
             notify: options.notifier,
             sound: options.sound,
             clock: Arc::new(SystemClock),
+            desktop: options.desktop,
         }
     }
 }
@@ -831,7 +861,7 @@ impl WorkflowRunner {
                     skipped_upload = false;
                     true
                 }
-                Step::CopyLink { .. } if skipped_upload => false,
+                Step::CopyLink { .. } | Step::DeleteFile if skipped_upload => false,
                 _ => true,
             });
         }
@@ -841,7 +871,7 @@ impl WorkflowRunner {
                 has_upload = true;
                 true
             }
-            Step::CopyLink { .. } => has_upload,
+            Step::CopyLink { .. } | Step::DeleteFile => has_upload,
             _ => true,
         });
         match workflow.steps.first_mut() {
@@ -1046,6 +1076,7 @@ mod tests {
                 notify: self.clone(),
                 sound: self.clone(),
                 clock: self.clone(),
+                desktop: self.clone(),
             }
         }
     }
@@ -1136,6 +1167,33 @@ mod tests {
         fn convert(&self, _recording: &Path) -> Result<PathBuf, WorkflowError> {
             self.log("gif");
             Err(WorkflowError::NotAvailableYet)
+        }
+    }
+
+    impl DesktopPort for FakePorts {
+        fn save_as(
+            &self,
+            _suggested_name: &str,
+            _image: Option<&Image>,
+            _file: Option<&Path>,
+        ) -> Result<Option<PathBuf>, WorkflowError> {
+            self.log("save-as");
+            Ok(Some(PathBuf::from("C:/chosen/shot.png")))
+        }
+
+        fn copy_file(&self, path: &Path) -> Result<(), WorkflowError> {
+            self.log(format!("copy-file:{}", path.display()));
+            Ok(())
+        }
+
+        fn show_in_folder(&self, path: &Path) -> Result<(), WorkflowError> {
+            self.log(format!("show:{}", path.display()));
+            Ok(())
+        }
+
+        fn delete_file(&self, path: &Path) -> Result<(), WorkflowError> {
+            self.log(format!("delete:{}", path.display()));
+            Ok(())
         }
     }
 
