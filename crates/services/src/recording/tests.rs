@@ -81,15 +81,22 @@ struct FakeControlsHost {
     closes: Arc<AtomicUsize>,
     stops: Mutex<Vec<Arc<dyn Fn() + Send + Sync>>>,
     cancels: Mutex<Vec<Arc<dyn Fn() + Send + Sync>>>,
+    pauses: Mutex<Vec<Arc<dyn Fn() + Send + Sync>>>,
+    paused: Arc<Mutex<Vec<bool>>>,
 }
 
 struct FakeControlsHandle {
     closes: Arc<AtomicUsize>,
+    paused: Arc<Mutex<Vec<bool>>>,
 }
 
 impl ControlsHandle for FakeControlsHandle {
     fn close(&mut self) {
         self.closes.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn set_paused(&mut self, paused: bool) {
+        self.paused.lock().expect("paused").push(paused);
     }
 }
 
@@ -104,8 +111,13 @@ impl ControlsHost for FakeControlsHost {
             .lock()
             .expect("cancels")
             .push(Arc::clone(&request.cancel));
+        self.pauses
+            .lock()
+            .expect("pauses")
+            .push(Arc::clone(&request.pause));
         Ok(Box::new(FakeControlsHandle {
             closes: Arc::clone(&self.closes),
+            paused: Arc::clone(&self.paused),
         }))
     }
 }
@@ -167,6 +179,7 @@ fn pipe(index: u32, source: AudioSource) -> AudioPipe {
 struct FakeRunner {
     commands: Mutex<Vec<Vec<String>>>,
     fail: AtomicBool,
+    write_outputs: AtomicBool,
     stops: Arc<AtomicUsize>,
     kills: Arc<AtomicUsize>,
     encoder: VideoEncoder,
@@ -208,11 +221,22 @@ impl FfmpegProcess for FakeProcess {
 
 impl FfmpegRunner for FakeRunner {
     fn start(&self, command: FfmpegCommand) -> Result<Box<dyn FfmpegProcess>, RecordError> {
-        let args = command
+        let args: Vec<String> = command
             .args()
             .iter()
             .map(|argument| argument.to_string_lossy().into_owned())
             .collect();
+        if args
+            .iter()
+            .any(|argument| argument == "ddagrab" || argument.starts_with("ddagrab="))
+            || args.iter().any(|argument| argument == "concat")
+        {
+            if let Some(output) = command.args().last() {
+                if self.write_outputs.load(Ordering::SeqCst) {
+                    std::fs::write(output, b"part").expect("output");
+                }
+            }
+        }
         self.commands.lock().expect("commands").push(args);
         if self.fail.load(Ordering::SeqCst) {
             return Err(RecordError::FfmpegStart("spawn".to_owned()));
@@ -345,6 +369,8 @@ impl Fixture {
                 closes: Arc::new(AtomicUsize::new(0)),
                 stops: Mutex::new(Vec::new()),
                 cancels: Mutex::new(Vec::new()),
+                pauses: Mutex::new(Vec::new()),
+                paused: Arc::new(Mutex::new(Vec::new())),
             }),
             audio: Arc::new(FakeAudio {
                 starts: Mutex::new(Vec::new()),
@@ -353,6 +379,7 @@ impl Fixture {
             runner: Arc::new(FakeRunner {
                 commands: Mutex::new(Vec::new()),
                 fail: AtomicBool::new(fail_ffmpeg),
+                write_outputs: AtomicBool::new(false),
                 stops: Arc::new(AtomicUsize::new(0)),
                 kills: Arc::new(AtomicUsize::new(0)),
                 encoder: VideoEncoder::H264Nvenc,
@@ -1246,4 +1273,73 @@ fn a_cancelled_error_maps_to_an_invalid_service_error() {
         ServiceError::NotYet
     ));
     assert_eq!(ServiceError::from(RecordError::Busy).code(), "busy");
+}
+
+#[test]
+fn pausing_records_in_parts_and_joins_them() {
+    let fixture = Fixture::new(Ok(target()), false, false);
+    fixture.runner.write_outputs.store(true, Ordering::SeqCst);
+    let plan = fixture.plan(RecordedKind::Video, SessionMode::Temporary, true, true);
+    let output = plan.output.clone();
+    let session = Session::start(plan, fixture.ports()).expect("session");
+    let control = session.control();
+    wait_for_state(&fixture.events, RecordStateDto::Recording);
+    let pause = Arc::clone(&fixture.controls.pauses.lock().expect("pauses")[0]);
+    pause();
+    wait_for_state(&fixture.events, RecordStateDto::Paused);
+    assert!(control.is_active());
+    pause();
+    wait_for_state(&fixture.events, RecordStateDto::Recording);
+    control.stop();
+    session.wait().expect("outcome");
+
+    let commands = commands(&fixture.runner);
+    assert_eq!(commands.len(), 3);
+    assert!(commands[1]
+        .last()
+        .expect("part")
+        .ends_with("capture.part1.mp4"));
+    assert!(commands[2].iter().any(|argument| argument == "concat"));
+    assert_eq!(fixture.audio.starts.lock().expect("starts").len(), 2);
+    assert_eq!(
+        *fixture.controls.paused.lock().expect("paused"),
+        vec![true, false]
+    );
+    assert!(output.exists());
+    assert!(!output.with_extension("part1.mp4").exists());
+    assert!(!output.with_extension("txt").exists());
+}
+
+#[test]
+fn stopping_while_paused_keeps_the_single_part() {
+    let fixture = Fixture::new(Ok(target()), false, false);
+    let plan = fixture.plan(RecordedKind::Video, SessionMode::Temporary, false, false);
+    let session = Session::start(plan, fixture.ports()).expect("session");
+    let control = session.control();
+    wait_for_state(&fixture.events, RecordStateDto::Recording);
+    control.toggle_pause();
+    wait_for_state(&fixture.events, RecordStateDto::Paused);
+    control.stop();
+    session.wait().expect("outcome");
+    assert_eq!(commands(&fixture.runner).len(), 1);
+    assert_eq!(fixture.runner.stops.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn cancelling_after_a_resume_removes_every_part() {
+    let fixture = Fixture::new(Ok(target()), false, false);
+    fixture.runner.write_outputs.store(true, Ordering::SeqCst);
+    let plan = fixture.plan(RecordedKind::Video, SessionMode::Save, false, false);
+    let output = plan.output.clone();
+    let session = Session::start(plan, fixture.ports()).expect("session");
+    let control = session.control();
+    wait_for_state(&fixture.events, RecordStateDto::Recording);
+    control.toggle_pause();
+    wait_for_state(&fixture.events, RecordStateDto::Paused);
+    control.toggle_pause();
+    wait_for_state(&fixture.events, RecordStateDto::Recording);
+    control.cancel();
+    assert_eq!(session.wait(), Err(RecordError::Cancelled));
+    assert!(!output.exists());
+    assert!(!output.with_extension("part1.mp4").exists());
 }
