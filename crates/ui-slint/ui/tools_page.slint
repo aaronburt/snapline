@@ -14,6 +14,7 @@ global ToolIcon {
             : key == "combine" ? Icons.combine
             : key == "upload" ? Icons.upload
             : key == "auto" ? Icons.screen
+            : key == "trim" ? Icons.film
             : key == "hash" ? Icons.hash
             : key == "split" ? Icons.split
             : key == "thumbnail" ? Icons.thumbnail
@@ -1303,6 +1304,204 @@ component AutoCapturePanel inherits VerticalLayout {
     }
 }
 
+component TrimPoint inherits VerticalLayout {
+    in property <string> heading;
+    in property <image> frame;
+    in property <int> duration;
+    in property <bool> disabled;
+    in-out property <int> value;
+    in-out property <string> text;
+    callback slid();
+    callback typed(string);
+    spacing: 8px;
+    horizontal-stretch: 1;
+    Text { text: root.heading; color: Tokens.text; font-size: 13px; font-weight: 600; }
+    Rectangle {
+        height: 150px;
+        background: Tokens.layer;
+        border-radius: 6px;
+        clip: true;
+        Image { width: parent.width; height: parent.height; source: root.frame; image-fit: contain; }
+    }
+    Range {
+        lo: 0;
+        hi: max(1, root.duration);
+        value <=> root.value;
+        disabled: root.disabled;
+        show-value: false;
+        changed(v) => { root.slid(); }
+    }
+    Field {
+        mono: true;
+        disabled: root.disabled;
+        text <=> root.text;
+        edited(v) => { root.typed(v); }
+    }
+}
+
+component TrimPanel inherits VerticalLayout {
+    spacing: 16px;
+    vertical-stretch: 0;
+
+    PanelHeader {
+        title: "Video trimmer";
+        subtitle: "Keep part of a video or GIF and save it as a new file";
+        back => { ToolsState.close-panel(); }
+    }
+
+    if ToolsState.trim-error != "": Banner { kind: "error"; text: ToolsState.trim-error; }
+
+    Card {
+        VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+            Text { text: ToolsState.trim-source-label; color: Tokens.text; font-size: 13px; overflow: elide; }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                Button {
+                    icon: Icons.film;
+                    label: "Choose video file…";
+                    disabled: ToolsState.trim-running;
+                    clicked => { ToolsState.trim-pick-file(); }
+                }
+                Rectangle {
+                    horizontal-stretch: 0;
+                    preferred-width: hist-button.preferred-width;
+                    preferred-height: hist-button.preferred-height;
+                    hist-button := Button {
+                        icon: Icons.history;
+                        label: "From History…";
+                        disabled: ToolsState.trim-running || ToolsState.convert-history-choices.length == 0;
+                        clicked => { hist-popup.show(); }
+                    }
+                    hist-popup := PopupWindow {
+                        x: 0px;
+                        y: parent.height + 4px;
+                        width: 320px;
+                        Rectangle {
+                            width: parent.width;
+                            height: min(280px, hist-list.preferred-height);
+                            background: Tokens.menu-layer;
+                            border-radius: 6px;
+                            border-width: 1px;
+                            border-color: Tokens.stroke-hi;
+                            clip: true;
+                            Flickable {
+                                width: parent.width;
+                                height: parent.height;
+                                content-height: hist-list.preferred-height;
+                                hist-list := VerticalLayout {
+                                    width: parent.width;
+                                    padding: 4px;
+                                    spacing: 2px;
+                                    for item in ToolsState.convert-history-choices: Rectangle {
+                                        height: 44px;
+                                        border-radius: 4px;
+                                        background: touch.has-hover ? Tokens.subtle : transparent;
+                                        VerticalLayout {
+                                            padding-left: 10px;
+                                            padding-right: 10px;
+                                            alignment: center;
+                                            spacing: 2px;
+                                            Text { text: item.name; color: Tokens.text; font-size: 12px; overflow: elide; }
+                                            Text { text: item.meta; color: Tokens.text3; font-size: 11px; overflow: elide; }
+                                        }
+                                        touch := TouchArea {
+                                            clicked => {
+                                                hist-popup.close();
+                                                ToolsState.trim-choose-history(item.id, item.name);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if ToolsState.trim-duration > 0: Card {
+        VerticalLayout {
+            padding: 18px;
+            spacing: 14px;
+            HorizontalLayout {
+                spacing: 16px;
+                TrimPoint {
+                    heading: "Start";
+                    frame: ToolsState.trim-start-frame;
+                    duration: ToolsState.trim-duration;
+                    disabled: ToolsState.trim-running;
+                    value <=> ToolsState.trim-start;
+                    text <=> ToolsState.trim-start-text;
+                    slid => { ToolsState.trim-slid(true); }
+                    typed(v) => { ToolsState.trim-typed(true, v); }
+                }
+                TrimPoint {
+                    heading: "End";
+                    frame: ToolsState.trim-end-frame;
+                    duration: ToolsState.trim-duration;
+                    disabled: ToolsState.trim-running;
+                    value <=> ToolsState.trim-end;
+                    text <=> ToolsState.trim-end-text;
+                    slid => { ToolsState.trim-slid(false); }
+                    typed(v) => { ToolsState.trim-typed(false, v); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: ToolsState.trim-mode == "Exact" ? "Re-encodes to MP4 and cuts exactly where you chose." : "Fast, no quality loss. Cuts may shift to the nearest keyframe.";
+                    color: Tokens.text3;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                }
+                Segmented {
+                    options: ["Lossless", "Exact"];
+                    value <=> ToolsState.trim-mode;
+                    disabled: ToolsState.trim-running;
+                }
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                Button {
+                    kind: "accent";
+                    icon: Icons.play;
+                    label: ToolsState.trim-running ? "Trimming…" : "Save trimmed copy";
+                    disabled: ToolsState.trim-running || ToolsState.trim-end <= ToolsState.trim-start;
+                    clicked => { ToolsState.trim-start-job(); }
+                }
+                if ToolsState.trim-running: Button {
+                    kind: "danger";
+                    icon: Icons.stop;
+                    label: "Cancel";
+                    clicked => { ToolsState.trim-cancel(); }
+                }
+            }
+            if ToolsState.trim-running: ToolsProgress { value: ToolsState.trim-progress; }
+        }
+    }
+
+    if ToolsState.trim-done-capture-id > 0: Card {
+        VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+            Text { text: ToolsState.trim-done-name + " saved to History."; color: Tokens.ok; font-size: 13px; overflow: elide; }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                Button { kind: "accent"; icon: Icons.open; label: "Open file"; clicked => { ToolsState.trim-open-result(); } }
+                Button { icon: Icons.history; label: "Show in History"; clicked => { ToolsState.trim-show-in-history(); } }
+            }
+        }
+    }
+}
+
 export component ToolsPage inherits VerticalLayout {
     spacing: 20px;
     horizontal-stretch: 1;
@@ -1355,6 +1554,7 @@ export component ToolsPage inherits VerticalLayout {
     if ToolsState.active-panel == "combine": CombinePanel { }
     if ToolsState.active-panel == "convert": ConvertPanel { }
     if ToolsState.active-panel == "auto": AutoCapturePanel { }
+    if ToolsState.active-panel == "trim": TrimPanel { }
     if ToolsState.active-panel == "hash": HashPanel { }
     if ToolsState.active-panel == "split": SplitPanel { }
     if ToolsState.active-panel == "thumbnail": ThumbnailPanel { }
