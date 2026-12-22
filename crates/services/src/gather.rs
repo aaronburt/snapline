@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use crate::clipboard_upload::{ConfirmHost, Confirmation};
@@ -31,6 +32,21 @@ impl Gatherer {
         if !paths.is_empty() && self.sender.send(paths).is_err() {
             tracing::warn!("files could not be queued for upload");
         }
+    }
+}
+
+static INSTALLED: OnceLock<Gatherer> = OnceLock::new();
+
+pub fn install(gatherer: Gatherer) -> Result<(), ServiceError> {
+    INSTALLED
+        .set(gatherer)
+        .map_err(|_| ServiceError::Internal("File gathering is already installed.".to_owned()))
+}
+
+pub fn offer(paths: Vec<PathBuf>) {
+    match INSTALLED.get() {
+        Some(gatherer) => gatherer.offer(paths),
+        None => tracing::warn!("files cannot be uploaded here yet"),
     }
 }
 
