@@ -57,7 +57,7 @@ The app only touches the network when you ask it to:
 
 - **Check updates** (the button on the General page) sends one request to GitHub's releases API. It never runs on its own, not even at startup. It downloads nothing; it compares the version and links to the release page. GitHub sees your IP address and the app version, as with any web request.
 - **Uploads** go only to the destinations you set up (S3-compatible storage, SFTP, GitHub Gist, custom).
-- **Link shortener** is off by default. If you pick is.gd, v.gd or TinyURL, that service receives each uploaded file's link.
+- **Link shortener** is off by default. If you pick is.gd, v.gd, TinyURL or your own uploader, that service receives each uploaded file's link.
 - **Crash reports** are never sent automatically. After a crash, Snapline offers to open a prefilled GitHub issue in your browser, and nothing is sent until you press Submit. Your user name and personal paths are removed.
 - Links you click open in your browser.
 

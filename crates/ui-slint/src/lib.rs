@@ -663,7 +663,7 @@ fn apply_uploads(u: &UploadsState, settings: &Value, destinations: &[Destination
     for (target, key, _) in targets {
         let stored = string_of(&up[camel(key)]);
         let options = uploads::options(target, destinations);
-        let shown = uploads::label_for(&stored, destinations);
+        let shown = uploads::shown(target, &stored, destinations);
         let labels_only: Vec<String> = options.iter().map(|(_, label)| label.clone()).collect();
         match target {
             "images" => {
