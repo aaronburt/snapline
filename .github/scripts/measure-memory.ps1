@@ -33,6 +33,33 @@ function Breakdown($procId, $name) {
     } catch { Log "breakdown $name failed: $_" }
 }
 
+# CPU and thread wakeups over a quiet stretch. Diagnostic: a failure here never fails the run.
+function Activity($procId, $seconds) {
+    try {
+        $switches = {
+            $rows = Get-CimInstance Win32_PerfRawData_PerfProc_Thread -Filter "IDProcess=$procId"
+            [int64](($rows | Measure-Object -Property ContextSwitchesPersec -Sum).Sum)
+        }
+        $p = Get-Process -Id $procId
+        $cpu1 = $p.TotalProcessorTime.TotalSeconds
+        $cs1 = & $switches
+        Start-Sleep -Seconds $seconds
+        $p.Refresh()
+        $cpu2 = $p.TotalProcessorTime.TotalSeconds
+        $cs2 = & $switches
+        [ordered]@{
+            seconds                 = $seconds
+            cpu_seconds             = [Math]::Round($cpu2 - $cpu1, 4)
+            context_switches_per_s  = [Math]::Round(($cs2 - $cs1) / $seconds, 2)
+            threads                 = $p.Threads.Count
+            handles                 = $p.HandleCount
+        }
+    } catch {
+        Log "activity failed: $_"
+        $null
+    }
+}
+
 function Read-Once($procId) {
     $row = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "IDProcess=$procId"
     if (-not $row) { return $null }
@@ -159,6 +186,7 @@ function Shot($name) {
 }
 
 $stages = [ordered]@{}
+$activity = [ordered]@{}
 $notes = @()
 
 function Start-App {
@@ -181,6 +209,11 @@ try {
     $stages["idle"] = Sample $proc.Id
     Log "idle: $($stages['idle'].private_ws)"
     Breakdown $proc.Id "idle"
+    $idleActivity = Activity $proc.Id 30
+    if ($idleActivity) {
+        $activity["idle"] = $idleActivity
+        Log ("idle activity: {0} cpu s over {1} s, {2} context switches/s, {3} threads" -f $idleActivity.cpu_seconds, $idleActivity.seconds, $idleActivity.context_switches_per_s, $idleActivity.threads)
+    }
 
     Log-Windows $proc.Id "before opening anything"
     Probe-HandOff $proc.Id "at idle"
@@ -236,6 +269,7 @@ $run = [ordered]@{
     }
     method  = "median of 5 readings 1 s apart per stage; one fresh process for all stages; Win32_PerfFormattedData_PerfProc_Process of the snapline.exe process"
     stages  = $stages
+    activity = $activity
     notes   = $notes
 }
 $run | ConvertTo-Json -Depth 6 | Set-Content $Out -Encoding utf8
