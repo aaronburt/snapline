@@ -25,6 +25,9 @@ pub struct Capture {
     pub record_microphone: bool,
     pub microphone_device: String,
     pub recording_border: bool,
+    pub record_cursor: bool,
+    pub record_delay: CaptureDelay,
+    pub record_limit: RecordLimit,
     pub ffmpeg_path: Option<PathBuf>,
     pub gif_frame_rate: GifFrameRate,
     pub gif_max_width: GifMaxWidth,
@@ -54,6 +57,9 @@ impl Default for Capture {
             record_microphone: false,
             microphone_device: "Default microphone".to_owned(),
             recording_border: true,
+            record_cursor: true,
+            record_delay: CaptureDelay::Off,
+            record_limit: RecordLimit::Off,
             ffmpeg_path: None,
             gif_frame_rate: GifFrameRate::Fps15,
             gif_max_width: GifMaxWidth::Px800,
@@ -86,6 +92,36 @@ pub enum CaptureDelay {
 impl Default for CaptureDelay {
     fn default() -> Self {
         Self::Off
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RecordLimit {
+    #[default]
+    #[serde(rename = "off")]
+    Off,
+    #[serde(rename = "10s")]
+    TenSeconds,
+    #[serde(rename = "30s")]
+    ThirtySeconds,
+    #[serde(rename = "1m")]
+    OneMinute,
+    #[serde(rename = "5m")]
+    FiveMinutes,
+    #[serde(rename = "10m")]
+    TenMinutes,
+}
+
+impl RecordLimit {
+    pub const fn millis(self) -> Option<u64> {
+        match self {
+            Self::Off => None,
+            Self::TenSeconds => Some(10_000),
+            Self::ThirtySeconds => Some(30_000),
+            Self::OneMinute => Some(60_000),
+            Self::FiveMinutes => Some(300_000),
+            Self::TenMinutes => Some(600_000),
+        }
     }
 }
 

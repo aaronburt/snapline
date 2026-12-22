@@ -1024,6 +1024,7 @@ fn recording_ports(shell: Shell, worker: worker::Handle) -> RecordingPorts {
         audio: Arc::new(RecordingAudioImpl),
         media: Arc::new(RecordingMediaImpl),
         store: Arc::new(WorkerRecordingStore::new(worker)),
+        countdown: Arc::new(CountdownAdapter),
         events: Arc::new(RecordingEventsImpl { shell }),
         publisher: Arc::new(recording::RunnerPublisher),
     }
@@ -1592,6 +1593,7 @@ mod recording_desktop_tests {
             frame_rate: VideoFrameRate::Fps30,
             quality: VideoQuality::High,
             audio: Vec::new(),
+            cursor: true,
         })
         .expect("recording command");
         let mut running = RunningFfmpeg::start(command).expect("start FFmpeg");
