@@ -192,6 +192,13 @@ pub const CATALOGUE: &[ActionDef] = &[
         available_from_milestone: 9,
     },
     ActionDef {
+        id: "tool_trim",
+        label: "Video trimmer",
+        default_chord: None,
+        group: "tools",
+        available_from_milestone: 9,
+    },
+    ActionDef {
         id: "tool_auto_capture",
         label: "Auto capture",
         default_chord: None,
@@ -215,6 +222,20 @@ pub const CATALOGUE: &[ActionDef] = &[
     ActionDef {
         id: "tool_index",
         label: "Directory indexer",
+        default_chord: None,
+        group: "tools",
+        available_from_milestone: 9,
+    },
+    ActionDef {
+        id: "tool_metadata",
+        label: "Image metadata",
+        default_chord: None,
+        group: "tools",
+        available_from_milestone: 9,
+    },
+    ActionDef {
+        id: "tool_clipboard",
+        label: "Clipboard viewer",
         default_chord: None,
         group: "tools",
         available_from_milestone: 9,

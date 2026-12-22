@@ -2,12 +2,14 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
+pub mod cloud;
 pub mod custom;
 pub mod error;
 pub mod exif;
 pub mod ftp;
 pub mod gist;
 pub mod http;
+pub mod oauth;
 pub mod queue;
 pub mod s3;
 pub mod sftp;

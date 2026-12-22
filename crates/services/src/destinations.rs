@@ -6,6 +6,9 @@ use snapline_core::ports::{Notice, SecretStore as CoreSecretStore};
 use snapline_core::secret::{Secret, SecretKey};
 use snapline_store::settings::uploads::{Destination, Proxy, Timeout};
 use snapline_store::settings::Settings;
+use snapline_upload::cloud::{
+    CloudProvider, CloudUploader, TokenSaver, CLIENT_SECRET_FIELD, REFRESH_TOKEN_FIELD,
+};
 use snapline_upload::custom::syntax::Prompter;
 use snapline_upload::custom::{
     argument_secret_field, header_secret_field, parameter_secret_field, sxcu, CustomUploader,
@@ -15,6 +18,7 @@ use snapline_upload::ftp::{
 };
 use snapline_upload::gist::{GistUploader, TOKEN_FIELD as GIST_TOKEN_FIELD};
 use snapline_upload::http::{HttpClient, HttpTimeout, Method, ProxySetting};
+use snapline_upload::oauth;
 use snapline_upload::queue::{UploadFile, Uploader};
 use snapline_upload::s3::{
     S3Config, S3Uploader, ACCESS_KEY_ID_FIELD, DEFAULT_PUBLIC_URL_PATTERN, SECRET_ACCESS_KEY_FIELD,
@@ -26,8 +30,8 @@ use snapline_upload::sftp::{
 use snapline_upload::shorten::{Service, Shorten, Shortener, ShortenerTest, ShorteningUploader};
 
 use crate::dto::upload::{
-    DestinationActionDto, DestinationHeaderDto, DestinationInput, DestinationKindDto,
-    DestinationStatusDto, DestinationViewDto,
+    DestinationActionDto, DestinationHeaderDto, DestinationHeaderInput, DestinationInput,
+    DestinationKindDto, DestinationStatusDto, DestinationViewDto,
 };
 use crate::uploads::DestinationSource;
 use crate::{ServiceError, Services};
@@ -37,6 +41,7 @@ pub const GIST_NAME: &str = "GitHub Gist";
 pub const SFTP_NAME: &str = "SFTP";
 pub const FTP_NAME: &str = "FTP / FTPS";
 pub const FTP_DETAIL: &str = "Your own server over FTP or FTPS";
+pub const CLOUD_DETAIL: &str = "Sign in with your own app registration";
 pub const CUSTOM_NAME: &str = "Custom uploader";
 pub const GIST_DETAIL: &str = "Text and code snippets";
 pub const SFTP_DETAIL: &str = "Your own server over SSH";
@@ -90,6 +95,12 @@ pub enum DestinationConfig {
         remote_folder: String,
         public_url_pattern: String,
     },
+    Cloud {
+        id: String,
+        provider: String,
+        app_id: String,
+        folder: String,
+    },
     Custom {
         id: String,
         name: String,
@@ -127,6 +138,7 @@ impl DestinationConfig {
             | Self::Gist { id, .. }
             | Self::Sftp { id, .. }
             | Self::Ftp { id, .. }
+            | Self::Cloud { id, .. }
             | Self::Custom { id, .. } => id,
         }
     }
@@ -137,6 +149,7 @@ impl DestinationConfig {
             Self::Gist { .. } => DestinationKindDto::Gist,
             Self::Sftp { .. } => DestinationKindDto::Sftp,
             Self::Ftp { .. } => DestinationKindDto::Ftp,
+            Self::Cloud { provider, .. } => cloud_kind(cloud_provider(provider)),
             Self::Custom { .. } => DestinationKindDto::Custom,
         }
     }
@@ -147,6 +160,7 @@ impl DestinationConfig {
             Self::Gist { .. } => GIST_NAME.to_owned(),
             Self::Sftp { .. } => SFTP_NAME.to_owned(),
             Self::Ftp { .. } => FTP_NAME.to_owned(),
+            Self::Cloud { provider, .. } => cloud_provider(provider).name().to_owned(),
             Self::Custom { name, .. } => {
                 if name.trim().is_empty() {
                     CUSTOM_NAME.to_owned()
@@ -169,6 +183,10 @@ impl DestinationConfig {
                 SFTP_PASSPHRASE_FIELD.to_owned(),
             ],
             Self::Ftp { .. } => vec![FTP_PASSWORD_FIELD.to_owned()],
+            Self::Cloud { .. } => vec![
+                CLIENT_SECRET_FIELD.to_owned(),
+                REFRESH_TOKEN_FIELD.to_owned(),
+            ],
             Self::Custom {
                 headers,
                 parameters,
@@ -227,6 +245,20 @@ impl HostKeyConfirmer for UnavailableHostKeyConfirmer {
     }
 }
 
+fn cloud_provider(value: &str) -> CloudProvider {
+    CloudProvider::parse(value).unwrap_or(CloudProvider::Dropbox)
+}
+
+fn cloud_kind(provider: CloudProvider) -> DestinationKindDto {
+    match provider {
+        CloudProvider::Dropbox => DestinationKindDto::Dropbox,
+        CloudProvider::GoogleDrive => DestinationKindDto::GoogleDrive,
+        CloudProvider::OneDrive => DestinationKindDto::OneDrive,
+    }
+}
+
+pub type BrowserOpener = dyn Fn(&str) -> Result<(), String> + Send + Sync;
+
 pub trait SxcuDialog: Send + Sync {
     fn open(&self) -> Result<Option<Vec<u8>>, ServiceError>;
     fn save(&self, suggested_name: &str, contents: &str) -> Result<Option<String>, ServiceError>;
@@ -257,14 +289,20 @@ struct LiveFactory {
     host_keys: Arc<dyn HostKeyStore>,
     confirmer: Arc<dyn HostKeyConfirmer>,
     prompts: Option<Arc<dyn Prompter>>,
+    secrets: Arc<dyn CoreSecretStore + Send + Sync>,
 }
 
 impl LiveFactory {
-    fn new(host_keys: Arc<dyn HostKeyStore>, confirmer: Arc<dyn HostKeyConfirmer>) -> Self {
+    fn new(
+        host_keys: Arc<dyn HostKeyStore>,
+        confirmer: Arc<dyn HostKeyConfirmer>,
+        secrets: Arc<dyn CoreSecretStore + Send + Sync>,
+    ) -> Self {
         Self {
             host_keys,
             confirmer,
             prompts: None,
+            secrets,
         }
     }
 }
@@ -300,6 +338,31 @@ impl UploaderFactory for LiveFactory {
                 let ftp = ftp_config(config)?;
                 Ok(Arc::new(FtpUploader::from_settings(ftp, timeout)))
             }
+            DestinationConfig::Cloud {
+                id,
+                provider,
+                app_id,
+                folder,
+            } => {
+                let http = HttpClient::new(timeout, proxy).map_err(upload_error)?;
+                let secrets = self.secrets.clone();
+                let dest = id.clone();
+                let save_token: Arc<TokenSaver> = Arc::new(move |token: &str| {
+                    if let Ok(key) = SecretKey::new(dest.as_str(), REFRESH_TOKEN_FIELD) {
+                        if secrets.put(&key, &Secret::from(token)).is_err() {
+                            tracing::warn!("the renewed sign-in could not be saved");
+                        }
+                    }
+                });
+                Ok(Arc::new(CloudUploader::new(
+                    id.clone(),
+                    cloud_provider(provider),
+                    app_id.clone(),
+                    folder.clone(),
+                    Arc::new(http),
+                    save_token,
+                )))
+            }
             DestinationConfig::Custom { id, .. } => {
                 let (custom, _) = custom_config(config)?;
                 let http = HttpClient::new(timeout, proxy).map_err(upload_error)?;
@@ -324,6 +387,7 @@ pub trait DestinationOperations: Send + Sync {
         id: &str,
         include_header_values: bool,
     ) -> Result<Option<String>, ServiceError>;
+    fn connect(&self, id: &str) -> Result<DestinationViewDto, ServiceError>;
 }
 
 #[derive(Clone)]
@@ -336,6 +400,7 @@ pub struct Registry {
     confirmer: Arc<dyn HostKeyConfirmer>,
     custom_factory: bool,
     prompts: Option<Arc<dyn Prompter>>,
+    browser: Option<Arc<BrowserOpener>>,
 }
 
 impl fmt::Debug for Registry {
@@ -348,20 +413,31 @@ impl Registry {
     pub fn new(services: &Services, secrets: Arc<dyn CoreSecretStore + Send + Sync>) -> Self {
         let host_keys: Arc<dyn HostKeyStore> = Arc::new(UnavailableHostKeyStore);
         let confirmer: Arc<dyn HostKeyConfirmer> = Arc::new(UnavailableHostKeyConfirmer);
+        let factory = Arc::new(LiveFactory::new(
+            host_keys.clone(),
+            confirmer.clone(),
+            secrets.clone(),
+        ));
         Self {
             services: services.clone(),
             secrets,
             dialog: Arc::new(UnavailableDialog),
-            factory: Arc::new(LiveFactory::new(host_keys.clone(), confirmer.clone())),
+            factory,
             host_keys,
             confirmer,
             custom_factory: false,
             prompts: None,
+            browser: None,
         }
     }
 
     pub fn with_dialog(mut self, dialog: Arc<dyn SxcuDialog>) -> Self {
         self.dialog = dialog;
+        self
+    }
+
+    pub fn with_browser(mut self, browser: Arc<BrowserOpener>) -> Self {
+        self.browser = Some(browser);
         self
     }
 
@@ -381,7 +457,7 @@ impl Registry {
         if !self.custom_factory {
             self.factory = Arc::new(LiveFactory {
                 prompts: self.prompts.clone(),
-                ..LiveFactory::new(host_keys, confirmer)
+                ..LiveFactory::new(host_keys, confirmer, self.secrets.clone())
             });
         }
         self
@@ -392,7 +468,11 @@ impl Registry {
         if !self.custom_factory {
             self.factory = Arc::new(LiveFactory {
                 prompts: Some(prompts),
-                ..LiveFactory::new(self.host_keys.clone(), self.confirmer.clone())
+                ..LiveFactory::new(
+                    self.host_keys.clone(),
+                    self.confirmer.clone(),
+                    self.secrets.clone(),
+                )
             });
         }
         self
@@ -404,6 +484,37 @@ impl Registry {
 
     pub fn host_key_confirmer(&self) -> Arc<dyn HostKeyConfirmer> {
         self.confirmer.clone()
+    }
+
+    fn entry_views(
+        &self,
+        id: &str,
+        entries: &[HeaderConfig],
+        field: fn(&str) -> String,
+    ) -> Vec<DestinationHeaderDto> {
+        entries
+            .iter()
+            .map(|entry| DestinationHeaderDto {
+                name: entry.name.clone(),
+                saved: self.secret_saved(id, &field(&entry.name)),
+            })
+            .collect()
+    }
+
+    fn put_entries(
+        &self,
+        id: &str,
+        entries: Option<&[DestinationHeaderInput]>,
+        field: fn(&str) -> String,
+    ) -> Result<(), ServiceError> {
+        for entry in entries.unwrap_or_default() {
+            let name = entry.name.trim();
+            let value = entry.value.as_deref().filter(|value| !value.is_empty());
+            if let (false, Some(value)) = (name.is_empty(), value) {
+                self.put_secret(id, &field(name), value)?;
+            }
+        }
+        Ok(())
     }
 
     fn settings(&self) -> Result<Settings, ServiceError> {
@@ -553,6 +664,9 @@ impl Registry {
             DestinationKindDto::Gist => "gist",
             DestinationKindDto::Sftp => "sftp",
             DestinationKindDto::Ftp => "ftp",
+            DestinationKindDto::Dropbox => "dropbox",
+            DestinationKindDto::GoogleDrive => "google-drive",
+            DestinationKindDto::OneDrive => "onedrive",
             DestinationKindDto::Custom => "custom",
         };
         if !configs.iter().any(|config| config.id() == base) {
@@ -625,6 +739,9 @@ impl Registry {
                     deletion: None,
                     error_message: None,
                     headers: Vec::new(),
+                    parameters: Vec::new(),
+                    arguments: Vec::new(),
+                    data: None,
                     imported_from_sxcu: false,
                     uploads_files: true,
                     shortens_links: false,
@@ -637,6 +754,8 @@ impl Registry {
                     password_saved: false,
                     passphrase_saved: false,
                     security: None,
+                    app_id: None,
+                    connected: false,
                     warnings,
                 }
             }
@@ -672,6 +791,9 @@ impl Registry {
                     deletion: None,
                     error_message: None,
                     headers: Vec::new(),
+                    parameters: Vec::new(),
+                    arguments: Vec::new(),
+                    data: None,
                     imported_from_sxcu: false,
                     uploads_files: true,
                     shortens_links: false,
@@ -684,6 +806,8 @@ impl Registry {
                     password_saved: false,
                     passphrase_saved: false,
                     security: None,
+                    app_id: None,
+                    connected: false,
                     warnings,
                 }
             }
@@ -743,6 +867,9 @@ impl Registry {
                     deletion: None,
                     error_message: None,
                     headers: Vec::new(),
+                    parameters: Vec::new(),
+                    arguments: Vec::new(),
+                    data: None,
                     imported_from_sxcu: false,
                     uploads_files: true,
                     shortens_links: false,
@@ -755,6 +882,8 @@ impl Registry {
                     password_saved,
                     passphrase_saved,
                     security: None,
+                    app_id: None,
+                    connected: false,
                     warnings,
                 }
             }
@@ -804,6 +933,9 @@ impl Registry {
                     deletion: None,
                     error_message: None,
                     headers: Vec::new(),
+                    parameters: Vec::new(),
+                    arguments: Vec::new(),
+                    data: None,
                     imported_from_sxcu: false,
                     host: Some(host.clone()),
                     port: Some(*port),
@@ -814,6 +946,68 @@ impl Registry {
                     password_saved,
                     passphrase_saved: false,
                     security: Some(security.as_str().to_owned()),
+                    app_id: None,
+                    connected: false,
+                    uploads_files: true,
+                    shortens_links: false,
+                    warnings,
+                }
+            }
+            DestinationConfig::Cloud {
+                id,
+                provider,
+                app_id,
+                folder,
+            } => {
+                let provider = cloud_provider(provider);
+                let secret_saved = self.secret_saved(id, CLIENT_SECRET_FIELD);
+                let connected = self.secret_saved(id, REFRESH_TOKEN_FIELD);
+                let configured = !app_id.is_empty() && connected;
+                DestinationViewDto {
+                    id: id.clone(),
+                    kind: cloud_kind(provider),
+                    name: provider.name().to_owned(),
+                    detail: CLOUD_DETAIL.to_owned(),
+                    status: status(configured),
+                    action: if configured {
+                        DestinationActionDto::Configure
+                    } else {
+                        DestinationActionDto::SetUp
+                    },
+                    configured,
+                    client_id_saved: false,
+                    endpoint: None,
+                    region: None,
+                    bucket: None,
+                    path_prefix: None,
+                    public_url_pattern: None,
+                    acl_public_read: false,
+                    access_key_id_saved: false,
+                    secret_access_key_saved: false,
+                    method: None,
+                    request_url: None,
+                    body: None,
+                    file_form_field: None,
+                    link: None,
+                    thumbnail: None,
+                    deletion: None,
+                    error_message: None,
+                    headers: Vec::new(),
+                    parameters: Vec::new(),
+                    arguments: Vec::new(),
+                    data: None,
+                    imported_from_sxcu: false,
+                    host: None,
+                    port: None,
+                    username: None,
+                    auth_method: None,
+                    private_key_path: None,
+                    remote_folder: Some(folder.clone()),
+                    password_saved: secret_saved,
+                    passphrase_saved: false,
+                    security: None,
+                    app_id: Some(app_id.clone()),
+                    connected,
                     uploads_files: true,
                     shortens_links: false,
                     warnings,
@@ -832,6 +1026,9 @@ impl Registry {
                 error_message,
                 headers,
                 imported_from_sxcu,
+                parameters,
+                arguments,
+                data,
                 ..
             } => {
                 let custom = custom_config(config);
@@ -886,6 +1083,9 @@ impl Registry {
                             saved: self.secret_saved(id, &header_secret_field(&header.name)),
                         })
                         .collect(),
+                    parameters: self.entry_views(id, parameters, parameter_secret_field),
+                    arguments: self.entry_views(id, arguments, argument_secret_field),
+                    data: data.clone(),
                     imported_from_sxcu: *imported_from_sxcu,
                     uploads_files,
                     shortens_links,
@@ -898,6 +1098,8 @@ impl Registry {
                     password_saved: false,
                     passphrase_saved: false,
                     security: None,
+                    app_id: None,
+                    connected: false,
                     warnings,
                 }
             }
@@ -931,6 +1133,55 @@ impl DestinationSource for Registry {
 }
 
 impl DestinationOperations for Registry {
+    fn connect(&self, id: &str) -> Result<DestinationViewDto, ServiceError> {
+        let not_found =
+            || ServiceError::Invalid("The upload destination was not found.".to_owned());
+        let config = self
+            .configs()?
+            .into_iter()
+            .find(|config| config.id() == id)
+            .ok_or_else(not_found)?;
+        let DestinationConfig::Cloud {
+            provider, app_id, ..
+        } = &config
+        else {
+            return Err(ServiceError::Invalid(
+                "This destination does not use a sign-in.".to_owned(),
+            ));
+        };
+        let provider = cloud_provider(provider);
+        let client_secret = if provider.needs_client_secret() {
+            let key = Self::secret_key(id, CLIENT_SECRET_FIELD)?;
+            let secret = self
+                .secrets
+                .get(&key)
+                .map_err(|_| ServiceError::Internal("The secret could not be read.".to_owned()))?
+                .and_then(|secret| std::str::from_utf8(secret.expose()).ok().map(str::to_owned));
+            Some(
+                secret
+                    .ok_or_else(|| ServiceError::Invalid("Enter the client secret.".to_owned()))?,
+            )
+        } else {
+            None
+        };
+        let browser = self.browser.clone().ok_or(ServiceError::NotYet)?;
+        let (timeout, proxy) = self.http_settings()?;
+        let http = HttpClient::new(timeout, proxy).map_err(upload_error)?;
+        let app = oauth::App {
+            client_id: app_id.clone(),
+            client_secret,
+        };
+        let tokens = oauth::authorize(provider, &app, &http, &|url| {
+            browser(url).map_err(snapline_upload::error::UploadError::Permanent)
+        })
+        .map_err(upload_error)?;
+        let refresh_token = tokens.refresh_token.ok_or_else(|| {
+            ServiceError::Invalid("The sign-in did not allow later uploads. Try again.".to_owned())
+        })?;
+        self.put_secret(id, REFRESH_TOKEN_FIELD, &refresh_token)?;
+        Ok(self.view(&config))
+    }
+
     fn list(&self) -> Result<Vec<DestinationViewDto>, ServiceError> {
         Ok(self
             .configs()?
@@ -972,6 +1223,9 @@ impl DestinationOperations for Registry {
                 remote_folder: String::new(),
                 public_url_pattern: String::new(),
             },
+            DestinationKindDto::Dropbox => cloud_config(id, CloudProvider::Dropbox),
+            DestinationKindDto::GoogleDrive => cloud_config(id, CloudProvider::GoogleDrive),
+            DestinationKindDto::OneDrive => cloud_config(id, CloudProvider::OneDrive),
             DestinationKindDto::Custom => DestinationConfig::Custom {
                 id,
                 name: CUSTOM_NAME.to_owned(),
@@ -1265,14 +1519,53 @@ impl DestinationOperations for Registry {
                     public_url_pattern: pattern,
                 }
             }
+            DestinationConfig::Cloud {
+                id,
+                provider,
+                app_id: old_app_id,
+                ..
+            } => {
+                let kind = cloud_provider(&provider);
+                let app_id = input.app_id.as_deref().unwrap_or("").trim().to_owned();
+                if app_id.is_empty() {
+                    return Err(ServiceError::Invalid("Enter the app ID.".to_owned()));
+                }
+                let secret = input
+                    .password
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty());
+                if kind.needs_client_secret() {
+                    if secret.is_none() && !self.secret_saved(&id, CLIENT_SECRET_FIELD) {
+                        return Err(ServiceError::Invalid("Enter the client secret.".to_owned()));
+                    }
+                    if let Some(secret) = secret {
+                        self.put_secret(&id, CLIENT_SECRET_FIELD, secret)?;
+                    }
+                }
+                if app_id != old_app_id {
+                    self.delete_secret(&id, REFRESH_TOKEN_FIELD);
+                }
+                DestinationConfig::Cloud {
+                    id,
+                    provider,
+                    app_id,
+                    folder: input
+                        .remote_folder
+                        .as_deref()
+                        .unwrap_or("")
+                        .trim()
+                        .to_owned(),
+                }
+            }
             DestinationConfig::Custom {
                 id,
                 headers: old_headers,
                 imported_from_sxcu,
                 destination_type,
-                parameters,
-                arguments,
-                data,
+                parameters: old_parameters,
+                arguments: old_arguments,
+                data: old_data,
                 ..
             } => {
                 let name = input
@@ -1322,6 +1615,12 @@ impl DestinationOperations for Registry {
                         "A header name is required.".to_owned(),
                     ));
                 }
+                let parameters = saved_names(input.parameters.as_deref(), &old_parameters)?;
+                let arguments = saved_names(input.arguments.as_deref(), &old_arguments)?;
+                let data = match input.data.as_deref() {
+                    Some(value) => optional_text(Some(value)),
+                    None => old_data,
+                };
                 let config = DestinationConfig::Custom {
                     id: id.clone(),
                     name,
@@ -1355,13 +1654,27 @@ impl DestinationOperations for Registry {
                         self.put_secret(&id, &header_secret_field(name), value)?;
                     }
                 }
+                self.put_entries(&id, input.parameters.as_deref(), parameter_secret_field)?;
+                self.put_entries(&id, input.arguments.as_deref(), argument_secret_field)?;
                 let kept: Vec<String> = config
                     .secret_fields()
                     .into_iter()
                     .map(|field| field.to_ascii_lowercase())
                     .collect();
-                for header in old_headers {
-                    let field = header_secret_field(&header.name);
+                let old_fields = old_headers
+                    .iter()
+                    .map(|entry| header_secret_field(&entry.name))
+                    .chain(
+                        old_parameters
+                            .iter()
+                            .map(|entry| parameter_secret_field(&entry.name)),
+                    )
+                    .chain(
+                        old_arguments
+                            .iter()
+                            .map(|entry| argument_secret_field(&entry.name)),
+                    );
+                for field in old_fields {
                     if !kept.contains(&field.to_ascii_lowercase()) {
                         self.delete_secret(&id, &field);
                     }
@@ -1693,6 +2006,15 @@ fn s3_config(config: &DestinationConfig) -> Result<S3Config, ServiceError> {
     Ok(s3)
 }
 
+fn cloud_config(id: String, provider: CloudProvider) -> DestinationConfig {
+    DestinationConfig::Cloud {
+        id,
+        provider: provider.as_str().to_owned(),
+        app_id: String::new(),
+        folder: String::new(),
+    }
+}
+
 fn ftp_config(config: &DestinationConfig) -> Result<FtpConfig, ServiceError> {
     let DestinationConfig::Ftp {
         id,
@@ -1809,6 +2131,34 @@ fn secret_entries(entries: &[HeaderConfig]) -> Vec<sxcu::Header> {
         .iter()
         .map(|entry| sxcu::Header::new(entry.name.clone(), true))
         .collect()
+}
+
+fn saved_names(
+    input: Option<&[DestinationHeaderInput]>,
+    old: &[HeaderConfig],
+) -> Result<Vec<HeaderConfig>, ServiceError> {
+    let Some(input) = input else {
+        return Ok(old.to_vec());
+    };
+    if input.iter().any(|entry| {
+        entry.name.trim().is_empty()
+            && entry
+                .value
+                .as_deref()
+                .is_some_and(|value| !value.is_empty())
+    }) {
+        return Err(ServiceError::Invalid(
+            "A parameter or argument name is required.".to_owned(),
+        ));
+    }
+    Ok(input
+        .iter()
+        .map(|entry| entry.name.trim())
+        .filter(|name| !name.is_empty())
+        .map(|name| HeaderConfig {
+            name: name.to_owned(),
+        })
+        .collect())
 }
 
 fn custom_warnings(config: &DestinationConfig) -> Vec<String> {
@@ -2083,6 +2433,9 @@ mod tests {
                 name: "Authorization".to_owned(),
                 value: Some("Bearer top-secret".to_owned()),
             }],
+            parameters: None,
+            arguments: None,
+            data: None,
             imported_from_sxcu: Some(false),
             host: None,
             port: None,
@@ -2093,6 +2446,7 @@ mod tests {
             password: None,
             passphrase: None,
             security: None,
+            app_id: None,
         }
     }
 
@@ -2164,6 +2518,9 @@ mod tests {
             deletion: None,
             error_message: None,
             headers: Vec::new(),
+            parameters: None,
+            arguments: None,
+            data: None,
             imported_from_sxcu: None,
             host: None,
             port: None,
@@ -2174,6 +2531,7 @@ mod tests {
             password: None,
             passphrase: None,
             security: None,
+            app_id: None,
         };
         let saved = registry.save(input.clone()).expect("save");
         assert_eq!(saved.detail, "Bucket my-bucket · eu-west-2");
@@ -2230,6 +2588,9 @@ mod tests {
             deletion: None,
             error_message: None,
             headers: Vec::new(),
+            parameters: None,
+            arguments: None,
+            data: None,
             imported_from_sxcu: None,
             host: None,
             port: None,
@@ -2240,6 +2601,7 @@ mod tests {
             password: None,
             passphrase: None,
             security: None,
+            app_id: None,
         };
         assert_eq!(
             registry
@@ -2493,6 +2855,9 @@ mod tests {
                 deletion: None,
                 error_message: None,
                 headers: Vec::new(),
+                parameters: None,
+                arguments: None,
+                data: None,
                 imported_from_sxcu: None,
                 host: None,
                 port: None,
@@ -2503,6 +2868,7 @@ mod tests {
                 password: None,
                 passphrase: None,
                 security: None,
+                app_id: None,
             })
             .expect("save");
         assert!(registry.uploader("s3").is_some());
@@ -2558,6 +2924,9 @@ mod tests {
             deletion: None,
             error_message: None,
             headers: Vec::new(),
+            parameters: None,
+            arguments: None,
+            data: None,
             imported_from_sxcu: None,
             host: None,
             port: None,
@@ -2568,6 +2937,7 @@ mod tests {
             password: None,
             passphrase: None,
             security: None,
+            app_id: None,
         }
     }
 
@@ -2594,6 +2964,9 @@ mod tests {
             deletion: None,
             error_message: None,
             headers: Vec::new(),
+            parameters: None,
+            arguments: None,
+            data: None,
             imported_from_sxcu: None,
             host: Some("sftp.example.test".to_owned()),
             port: Some(2222),
@@ -2604,6 +2977,7 @@ mod tests {
             password: Some("correct horse".to_owned()),
             passphrase: None,
             security: None,
+            app_id: None,
         }
     }
 
@@ -2683,6 +3057,29 @@ mod tests {
         assert_eq!(registry.list().expect("list")[0], saved);
         registry.remove("ftp").expect("remove");
         assert!(!fixture.secrets.has("ftp", FTP_PASSWORD_FIELD));
+    }
+
+    #[test]
+    fn cloud_destinations_need_a_sign_in_and_forget_it_when_the_app_changes() {
+        let fixture = fixture();
+        let registry = fixture.registry();
+        let added = registry.add(DestinationKindDto::OneDrive).expect("add");
+        assert_eq!(added.id, "onedrive");
+        assert_eq!(added.name, "OneDrive");
+
+        let mut input = sftp_input("onedrive");
+        input.kind = DestinationKindDto::OneDrive;
+        input.password = None;
+        input.app_id = Some("first-app".to_owned());
+        let saved = registry.save(input.clone()).expect("save");
+        assert!(!saved.configured);
+
+        registry
+            .put_secret("onedrive", REFRESH_TOKEN_FIELD, "token")
+            .expect("token");
+        assert!(registry.save(input.clone()).expect("same app").connected);
+        input.app_id = Some("second-app".to_owned());
+        assert!(!registry.save(input).expect("new app").connected);
     }
 
     #[test]
@@ -3011,5 +3408,38 @@ mod tests {
         let settings = fixture.settings_text();
         assert!(!settings.contains("p-secret") && !settings.contains("a-secret"));
         assert!(settings.contains("FileUploader"));
+    }
+
+    #[test]
+    fn the_form_edits_parameters_arguments_and_data() {
+        let fixture = fixture();
+        let registry = fixture.registry();
+        registry.add(DestinationKindDto::Custom).expect("add");
+        let entry = |name: &str, value: Option<&str>| DestinationHeaderInput {
+            name: name.to_owned(),
+            value: value.map(str::to_owned),
+        };
+        let mut input = custom_input("custom");
+        input.parameters = Some(vec![entry("token", Some("p-secret"))]);
+        input.arguments = Some(vec![entry("key", Some("a-secret"))]);
+        input.data = Some(r#"{"u":"{input}"}"#.to_owned());
+        let view = registry.save(input).expect("save");
+        assert!(view.parameters[0].saved && view.arguments[0].saved);
+        assert_eq!(view.data.as_deref(), Some(r#"{"u":"{input}"}"#));
+        assert!(!fixture.settings_text().contains("p-secret"));
+
+        let kept = registry.save(custom_input("custom")).expect("save");
+        assert_eq!(kept.parameters.len(), 1);
+        assert!(kept.data.is_some());
+
+        let mut input = custom_input("custom");
+        input.parameters = Some(vec![entry("token", None)]);
+        input.arguments = Some(Vec::new());
+        input.data = Some(String::new());
+        let view = registry.save(input).expect("save");
+        assert!(view.parameters[0].saved);
+        assert!(view.arguments.is_empty() && view.data.is_none());
+        assert!(fixture.secrets.has("custom", "param_token"));
+        assert!(!fixture.secrets.has("custom", "arg_key"));
     }
 }

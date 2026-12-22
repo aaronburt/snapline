@@ -111,6 +111,14 @@ pub(crate) const TOOL_CATALOGUE: &[ToolCatalogEntry] = &[
         keywords: "convert gif webm mp4 encode ffmpeg",
     },
     ToolCatalogEntry {
+        id: "tool_trim",
+        name: "Video trimmer",
+        description: "Cut the start or end off a video or GIF.",
+        icon: "trim",
+        action: "panel:trim",
+        keywords: "trim cut clip shorten video gif recording ffmpeg",
+    },
+    ToolCatalogEntry {
         id: "upload_folder",
         name: "Upload folder",
         description: "Upload every file in a folder.",
@@ -165,6 +173,22 @@ pub(crate) const TOOL_CATALOGUE: &[ToolCatalogEntry] = &[
         icon: "index",
         action: "panel:index",
         keywords: "folder tree listing files",
+    },
+    ToolCatalogEntry {
+        id: "tool_metadata",
+        name: "Image metadata",
+        description: "See what an image says about itself, or save a copy without it.",
+        icon: "metadata",
+        action: "panel:metadata",
+        keywords: "exif gps strip remove privacy camera",
+    },
+    ToolCatalogEntry {
+        id: "tool_clipboard",
+        name: "Clipboard viewer",
+        description: "See what is on the clipboard now.",
+        icon: "clipboard",
+        action: "panel:clipboard",
+        keywords: "paste contents text image files",
     },
 ];
 
@@ -687,6 +711,7 @@ pub fn wire(app: &SnaplineWindow, backend: Rc<Backend>, history: HistoryHandle) 
     let weak = app.as_weak();
     let handle = ToolsHandle(Arc::new(Mutex::new(ToolsController::new(weak.clone()))));
     let timer_id = NEXT_TIMER_ID.fetch_add(1, Ordering::Relaxed);
+    crate::trim::wire(app, backend.clone(), history.clone());
     let s = app.global::<ToolsState>();
 
     if let (Ok(settings), Ok(hotkeys)) = (backend.settings(), backend.hotkeys()) {
@@ -1519,6 +1544,11 @@ fn open_panel_inner(
             ts.set_convert_error("".into());
             refresh_history_choices(app, backend);
         }
+        "trim" => {
+            ts.set_active_panel("trim".into());
+            ts.set_trim_error("".into());
+            refresh_history_choices(app, backend);
+        }
         "auto" => {
             ts.set_active_panel("auto".into());
         }
@@ -1530,6 +1560,13 @@ fn open_panel_inner(
         }
         "index" => {
             ts.set_active_panel("index".into());
+        }
+        "metadata" => {
+            ts.set_active_panel("metadata".into());
+        }
+        "clipboard" => {
+            ts.set_active_panel("clipboard".into());
+            ts.invoke_clipboard_refresh();
         }
         _ => {
             ts.set_active_panel("".into());

@@ -23,5 +23,6 @@ pub mod qr;
 pub mod record_place;
 pub mod recording;
 pub mod ruler;
+pub mod scale;
 pub mod secret;
 pub mod workflow;

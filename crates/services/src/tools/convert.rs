@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use snapline_core::ffmpeg_args::{
-    self, ConvertFormat, ConvertRequest, FfmpegArgsError, FfmpegCommand, GifSettings,
+    self, ConvertFormat, ConvertRequest, FfmpegArgsError, FfmpegCommand, GifSettings, TrimRange,
 };
 use snapline_store::history::{CaptureKind, HistoryRepo, NewCapture};
 use thiserror::Error;
@@ -34,6 +34,10 @@ pub enum ConvertError {
     RelativePath,
     #[error("Only video files can be converted.")]
     UnsupportedFile,
+    #[error("The end of the trim must be after the start.")]
+    EmptyRange,
+    #[error("The length of that video could not be read.")]
+    UnknownLength,
     #[error("Choose a supported output format.")]
     UnsupportedFormat,
     #[error("The FFmpeg path must be absolute.")]
@@ -66,6 +70,8 @@ impl From<ConvertError> for ServiceError {
             | ConvertError::RelativePath
             | ConvertError::UnsupportedFile
             | ConvertError::UnsupportedFormat
+            | ConvertError::EmptyRange
+            | ConvertError::UnknownLength
             | ConvertError::FfmpegPath
             | ConvertError::Cancelled
             | ConvertError::Args(_) => Self::Invalid(message),
@@ -259,7 +265,7 @@ impl ConvertEnvironment for ServicesEnvironment {
             .map_err(|error| ConvertError::History(error.to_string()))?;
         let capture_id = repo
             .record(NewCapture {
-                kind: capture_kind(format),
+                kind: capture_kind(format, output),
                 path: output.to_string_lossy().into_owned(),
                 bytes,
                 width: None,
@@ -310,7 +316,12 @@ fn output_path(input: &Path, format: ConvertFormat) -> Result<PathBuf, ConvertEr
         .and_then(|value| value.to_str())
         .filter(|value| !value.is_empty())
         .unwrap_or("converted");
-    let name = format!("{stem}.{}", format_extension(format));
+    let name = match format {
+        ConvertFormat::Trim(range) => {
+            format!("{stem}-trim.{}", trim_extension(input, range.exact))
+        }
+        other => format!("{stem}.{}", format_extension(other)),
+    };
     let chosen = snapline_core::naming::resolve_collision(&name, |candidate| {
         parent.join(candidate).exists()
     });
@@ -321,14 +332,33 @@ fn format_extension(format: ConvertFormat) -> &'static str {
     match format {
         ConvertFormat::Gif(_) => "gif",
         ConvertFormat::WebmVp9 => "webm",
-        ConvertFormat::Mp4Small => "mp4",
+        ConvertFormat::Mp4Small | ConvertFormat::Trim(_) => "mp4",
     }
 }
 
-fn capture_kind(format: ConvertFormat) -> CaptureKind {
+fn trim_extension(input: &Path, exact: bool) -> String {
+    let source = input
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_else(|| "mp4".to_owned());
+    if source == "gif" || !exact {
+        source
+    } else {
+        "mp4".to_owned()
+    }
+}
+
+fn capture_kind(format: ConvertFormat, output: &Path) -> CaptureKind {
+    let gif = output
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("gif"));
     match format {
         ConvertFormat::Gif(_) => CaptureKind::Gif,
-        ConvertFormat::WebmVp9 | ConvertFormat::Mp4Small => CaptureKind::Video,
+        ConvertFormat::Trim(_) if gif => CaptureKind::Gif,
+        ConvertFormat::WebmVp9 | ConvertFormat::Mp4Small | ConvertFormat::Trim(_) => {
+            CaptureKind::Video
+        }
     }
 }
 
@@ -351,6 +381,15 @@ pub fn core_format(format: ConvertFormatDto) -> ConvertFormat {
         ConvertFormatDto::Gif => ConvertFormat::Gif(GifSettings::default()),
         ConvertFormatDto::WebmVp9 => ConvertFormat::WebmVp9,
         ConvertFormatDto::Mp4Small => ConvertFormat::Mp4Small,
+        ConvertFormatDto::Trim {
+            start_ms,
+            end_ms,
+            exact,
+        } => ConvertFormat::Trim(TrimRange {
+            start_ms,
+            end_ms,
+            exact,
+        }),
     }
 }
 
@@ -359,6 +398,11 @@ pub fn format_dto(format: ConvertFormat) -> ConvertFormatDto {
         ConvertFormat::Gif(_) => ConvertFormatDto::Gif,
         ConvertFormat::WebmVp9 => ConvertFormatDto::WebmVp9,
         ConvertFormat::Mp4Small => ConvertFormatDto::Mp4Small,
+        ConvertFormat::Trim(range) => ConvertFormatDto::Trim {
+            start_ms: range.start_ms,
+            end_ms: range.end_ms,
+            exact: range.exact,
+        },
     }
 }
 
@@ -409,6 +453,49 @@ fn done_progress() -> ConvertProgressDto {
     }
 }
 
+pub fn parse_duration_ms(report: &str) -> Option<u64> {
+    let rest = report.split("Duration: ").nth(1)?;
+    let clock = rest.split(',').next()?.trim();
+    let mut parts = clock.split(':');
+    let hours: u64 = parts.next()?.parse().ok()?;
+    let minutes: u64 = parts.next()?.parse().ok()?;
+    let seconds: f64 = parts.next()?.parse().ok()?;
+    let millis = (seconds * 1_000.0).round() as u64;
+    Some(hours * 3_600_000 + minutes * 60_000 + millis).filter(|total| *total > 0)
+}
+
+pub fn probe_duration(
+    backend: &dyn FfmpegBackend,
+    environment: &dyn ConvertEnvironment,
+    source: &ConvertSource,
+) -> Result<u64, ConvertError> {
+    let input = environment.resolve(source)?;
+    let command = ffmpeg_args::probe_command(&environment.ffmpeg()?, &input.path)?;
+    let report = backend.start(command)?.wait()?;
+    parse_duration_ms(&report.message)
+        .or(input.duration_ms)
+        .ok_or(ConvertError::UnknownLength)
+}
+
+pub fn extract_frame(
+    backend: &dyn FfmpegBackend,
+    environment: &dyn ConvertEnvironment,
+    source: &ConvertSource,
+    at_ms: u64,
+    output: &Path,
+) -> Result<(), ConvertError> {
+    let input = environment.resolve(source)?;
+    let command = ffmpeg_args::frame_command(&environment.ffmpeg()?, &input.path, at_ms, output)?;
+    let outcome = backend.start(command)?.wait()?;
+    if !outcome.success {
+        return Err(ConvertError::Ffmpeg(outcome.message));
+    }
+    if !output.is_file() {
+        return Err(ConvertError::MissingOutput);
+    }
+    Ok(())
+}
+
 pub fn run_conversion(
     backend: &dyn FfmpegBackend,
     environment: &dyn ConvertEnvironment,
@@ -417,9 +504,15 @@ pub fn run_conversion(
     cancel: &AtomicBool,
     on_progress: &mut dyn FnMut(ConvertProgressDto),
 ) -> Result<ConvertedDto, ConvertError> {
-    let input = environment.resolve(source)?;
+    let mut input = environment.resolve(source)?;
     let ffmpeg = environment.ffmpeg()?;
     let output_format = core_format(format);
+    if let ConvertFormat::Trim(range) = output_format {
+        if range.length_ms() == 0 {
+            return Err(ConvertError::EmptyRange);
+        }
+        input.duration_ms = Some(range.length_ms());
+    }
     let output = environment.output_path(&input, output_format)?;
     let command = ffmpeg_args::convert_command(&ConvertRequest {
         ffmpeg,
@@ -651,6 +744,32 @@ impl ToolService {
         })
     }
 
+    pub fn trim_probe(&self, source: &ConvertSource) -> Result<ToolResp, ServiceError> {
+        let environment = ServicesEnvironment::new(&self._services);
+        let duration_ms = probe_duration(installed_backend()?.as_ref(), &environment, source)?;
+        Ok(ToolResp::TrimProbed { duration_ms })
+    }
+
+    pub fn trim_frame(&self, source: &ConvertSource, at_ms: u64) -> Result<ToolResp, ServiceError> {
+        let environment = ServicesEnvironment::new(&self._services);
+        let folder = std::env::temp_dir().join(crate::recording::TEMP_FOLDER);
+        fs::create_dir_all(&folder).map_err(|error| ConvertError::Save(error.to_string()))?;
+        let output = folder.join(format!(
+            "trim-{}.png",
+            NEXT_JOB.fetch_add(1, Ordering::SeqCst)
+        ));
+        extract_frame(
+            installed_backend()?.as_ref(),
+            &environment,
+            source,
+            at_ms,
+            &output,
+        )?;
+        Ok(ToolResp::TrimFrame {
+            path: output.to_string_lossy().into_owned(),
+        })
+    }
+
     pub fn convert_start(
         &self,
         source: ConvertSource,
@@ -876,7 +995,7 @@ mod tests {
             match format {
                 ConvertFormatDto::Gif => "gif",
                 ConvertFormatDto::WebmVp9 => "webm",
-                ConvertFormatDto::Mp4Small => "mp4",
+                ConvertFormatDto::Mp4Small | ConvertFormatDto::Trim { .. } => "mp4",
             }
         ));
         fs::write(&output, b"converted").expect("output");
@@ -1163,5 +1282,33 @@ mod tests {
                 }
             })
         );
+    }
+
+    #[test]
+    fn the_duration_is_read_from_the_ffmpeg_report() {
+        let report = "Input #0, mov, from '<path>':\n  Duration: 00:01:02.50, start: 0.000000";
+        assert_eq!(parse_duration_ms(report), Some(62_500));
+        assert_eq!(parse_duration_ms("Duration: N/A, bitrate: N/A"), None);
+    }
+
+    #[test]
+    fn a_trimmed_video_is_named_after_its_source() {
+        let folder = std::env::temp_dir();
+        let range = |exact| {
+            ConvertFormat::Trim(TrimRange {
+                start_ms: 0,
+                end_ms: 10,
+                exact,
+            })
+        };
+        let name = |input: &str, exact| {
+            output_path(&folder.join(input), range(exact))
+                .expect("path")
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        };
+        assert_eq!(name("zz-a.webm", false), Some("zz-a-trim.webm".to_owned()));
+        assert_eq!(name("zz-a.webm", true), Some("zz-a-trim.mp4".to_owned()));
+        assert_eq!(name("zz-a.gif", true), Some("zz-a-trim.gif".to_owned()));
     }
 }
