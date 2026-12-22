@@ -64,6 +64,8 @@ fn routes_through_workflow(id: &str) -> bool {
             | "capture_screen"
             | "capture_last_region"
             | "capture_multi_region"
+            | "capture_ellipse"
+            | "capture_freehand"
     )
 }
 

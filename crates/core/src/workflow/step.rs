@@ -12,6 +12,8 @@ pub enum CaptureKind {
     Screen,
     LastRegion,
     MultiRegion,
+    Ellipse,
+    Freehand,
 }
 
 impl CaptureKind {
@@ -22,6 +24,8 @@ impl CaptureKind {
             Self::Screen => "Screen",
             Self::LastRegion => "Last region",
             Self::MultiRegion => "Multiple regions",
+            Self::Ellipse => "Ellipse",
+            Self::Freehand => "Freehand",
         }
     }
 }
