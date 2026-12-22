@@ -30,7 +30,7 @@ impl Shell {
         self.0.services.get().cloned()
     }
 
-    fn ui(&self) -> Option<UiHandle> {
+    pub fn ui(&self) -> Option<UiHandle> {
         self.0
             .ui
             .get_or_init(|| {

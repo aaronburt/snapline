@@ -6,7 +6,7 @@ use serde_json::Value;
 use snapline_core::actions::ActionId;
 use snapline_core::image::Image;
 use snapline_core::ports::{Clipboard, Sound, SoundId};
-use snapline_core::workflow::{DesktopPort, WorkflowError};
+use snapline_core::workflow::{DesktopPort, TaskChoice, WorkflowError};
 use snapline_linux::capture::PortalCapture;
 use snapline_linux::clipboard::LinuxClipboard;
 use snapline_linux::codec::LinuxCodec;
@@ -167,7 +167,9 @@ fn build_services(
             sound: Arc::new(Silent),
             ocr: None,
             annotate: None,
-            desktop: Arc::new(LinuxDesktop),
+            desktop: Arc::new(LinuxDesktop {
+                shell: shell.clone(),
+            }),
             text_renderer: None,
         },
     );
@@ -343,7 +345,17 @@ impl snapline_services::FilePicker for FilePicker {
     }
 }
 
-struct LinuxDesktop;
+struct LinuxDesktop {
+    shell: Shell,
+}
+
+impl LinuxDesktop {
+    fn ui(&self) -> Result<snapline_ui::UiHandle, WorkflowError> {
+        self.shell
+            .ui()
+            .ok_or_else(|| failed("SnapLine could not open its window."))
+    }
+}
 
 fn failed(error: impl std::fmt::Display) -> WorkflowError {
     WorkflowError::Failed(error.to_string())
@@ -424,6 +436,24 @@ impl DesktopPort for LinuxDesktop {
     fn confirm_upload(&self) -> Result<bool, WorkflowError> {
         snapline_linux::trash::confirm("Upload this capture?")
             .ok_or_else(|| failed("Install zenity or kdialog to confirm uploads."))
+    }
+
+    fn choose_tasks(&self, tasks: &[TaskChoice]) -> Result<Option<Vec<usize>>, WorkflowError> {
+        let items = tasks
+            .iter()
+            .map(|task| (task.label.to_owned(), task.checked))
+            .collect();
+        self.ui()?.pick_tasks(items).map_err(failed)
+    }
+
+    fn show_link(&self, link: &str, copies: &[(&str, String)]) -> Result<(), WorkflowError> {
+        let copies = copies
+            .iter()
+            .map(|(label, text)| ((*label).to_owned(), text.clone()))
+            .collect();
+        self.ui()?
+            .show_link(link.to_owned(), copies)
+            .map_err(failed)
     }
 
     fn open_url(&self, url: &str) -> Result<(), WorkflowError> {
