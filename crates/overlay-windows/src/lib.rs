@@ -25,6 +25,7 @@ pub mod port_impl;
 pub mod readout;
 pub mod record_border;
 pub mod record_controls;
+pub mod remembered;
 pub mod ruler;
 pub mod text_input;
 pub mod thread;
