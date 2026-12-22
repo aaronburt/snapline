@@ -595,6 +595,10 @@ export global ToolsState {
     in-out property <string> thumbnail-height: "200";
     in-out property <string> thumbnail-status;
     in-out property <string> thumbnail-error;
+    in-out property <string> sheet-rows: "3";
+    in-out property <string> sheet-columns: "3";
+    in-out property <string> sheet-status;
+    in-out property <string> sheet-error;
     in-out property <bool> index-busy: false;
     in-out property <string> index-format: "Text";
     in-out property <string> index-folder: "No folder chosen";
@@ -604,6 +608,7 @@ export global ToolsState {
 
     callback split-run();
     callback thumbnail-run();
+    callback sheet-run();
     callback index-choose();
     callback index-ready();
     callback index-format-picked(string);

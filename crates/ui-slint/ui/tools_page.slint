@@ -18,6 +18,7 @@ global ToolIcon {
             : key == "hash" ? Icons.hash
             : key == "split" ? Icons.split
             : key == "thumbnail" ? Icons.thumbnail
+            : key == "video-thumbnail" ? Icons.film
             : key == "index" ? Icons.index
             : Icons.gif;
     }
@@ -1092,6 +1093,47 @@ component ThumbnailPanel inherits VerticalLayout {
     }
 }
 
+component VideoThumbnailPanel inherits VerticalLayout {
+    spacing: 16px;
+    vertical-stretch: 0;
+
+    PanelHeader {
+        title: "Video thumbnailer";
+        subtitle: "Save evenly spaced frames from a video as one image, next to the video.";
+        back => { ToolsState.close-panel(); }
+    }
+    if ToolsState.sheet-error != "": Banner { kind: "error"; text: ToolsState.sheet-error; }
+    if ToolsState.sheet-status != "": Banner { kind: "notice"; text: ToolsState.sheet-status; }
+    Card {
+        VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+            HorizontalLayout {
+                alignment: start;
+                spacing: 10px;
+                Text { text: "Rows"; width: 90px; color: Tokens.text; font-size: 13px; vertical-alignment: center; }
+                Field { width: 80px; text <=> ToolsState.sheet-rows; }
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 10px;
+                Text { text: "Columns"; width: 90px; color: Tokens.text; font-size: 13px; vertical-alignment: center; }
+                Field { width: 80px; text <=> ToolsState.sheet-columns; }
+            }
+            HorizontalLayout {
+                alignment: start;
+                Button {
+                    kind: "accent";
+                    icon: Icons.folder;
+                    label: "Choose video…";
+                    disabled: ToolsState.image-tool-busy;
+                    clicked => { ToolsState.sheet-run(); }
+                }
+            }
+        }
+    }
+}
+
 component IndexPanel inherits VerticalLayout {
     spacing: 16px;
     vertical-stretch: 0;
@@ -1558,5 +1600,6 @@ export component ToolsPage inherits VerticalLayout {
     if ToolsState.active-panel == "hash": HashPanel { }
     if ToolsState.active-panel == "split": SplitPanel { }
     if ToolsState.active-panel == "thumbnail": ThumbnailPanel { }
+    if ToolsState.active-panel == "video-thumbnail": VideoThumbnailPanel { }
     if ToolsState.active-panel == "index": IndexPanel { }
 }
