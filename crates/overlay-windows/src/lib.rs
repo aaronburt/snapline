@@ -34,8 +34,9 @@ pub mod toolbar;
 pub mod tools;
 pub mod window;
 
-use snapline_core::geometry::Rect;
+use snapline_core::geometry::{Point, Rect};
 use snapline_core::image::Image;
+use snapline_core::overlay::RegionShape;
 use snapline_core::overlay::{Rgb, SnapSet, Tool};
 use snapline_core::ports::FrozenDesktop;
 use thiserror::Error;
@@ -211,6 +212,7 @@ impl Default for StrokeSize {
 
 #[derive(Debug, Clone)]
 pub struct SelectRequest {
+    pub shape: RegionShape,
     pub desktop: FrozenDesktop,
     pub annotate: bool,
     pub upload_on_finish: bool,
@@ -223,6 +225,7 @@ pub struct SelectRequest {
 impl SelectRequest {
     pub fn new(desktop: FrozenDesktop) -> Self {
         Self {
+            shape: RegionShape::Rectangle,
             desktop,
             annotate: false,
             upload_on_finish: false,
@@ -259,6 +262,7 @@ pub struct OverlayResult {
     pub tool: Tool,
     pub colour: Rgb,
     pub image: Option<Image>,
+    pub outline: Vec<Point>,
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]

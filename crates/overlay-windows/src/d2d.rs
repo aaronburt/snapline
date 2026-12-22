@@ -7,7 +7,7 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Bitmap1, ID2D1DeviceContext5, ID2D1Factory1, ID2D1RenderTarget,
     ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_ALIASED, D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
     D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1, D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
-    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_DRAW_TEXT_OPTIONS_NONE,
+    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
     D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_INTERPOLATION_MODE_LINEAR,
     D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_ROUNDED_RECT,
     D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1_UNIT_MODE_PIXELS,
@@ -290,6 +290,48 @@ pub(crate) fn stroke_rect(
     // SAFETY: the brush, rectangle and width are valid.
     unsafe {
         let _ = context.DrawRectangle(&area, &brush, width, None);
+    }
+}
+
+pub(crate) fn stroke_ellipse(
+    context: &ID2D1DeviceContext5,
+    area: D2D_RECT_F,
+    width: f32,
+    rgba: [f32; 4],
+) {
+    let Some(brush) = brush(context, rgba) else {
+        return;
+    };
+    let radius_x = (area.right - area.left) / 2.0;
+    let radius_y = (area.bottom - area.top) / 2.0;
+    let mut ellipse = D2D1_ELLIPSE::default();
+    ellipse.point.X = area.left + radius_x;
+    ellipse.point.Y = area.top + radius_y;
+    ellipse.radiusX = radius_x;
+    ellipse.radiusY = radius_y;
+    // SAFETY: the brush, ellipse and width are valid.
+    unsafe {
+        context.DrawEllipse(&ellipse, &brush, width, None);
+    }
+}
+
+pub(crate) fn stroke_line(
+    context: &ID2D1DeviceContext5,
+    from: (f32, f32),
+    to: (f32, f32),
+    width: f32,
+    rgba: [f32; 4],
+) {
+    let Some(brush) = brush(context, rgba) else {
+        return;
+    };
+    let mut start = D2D1_ELLIPSE::default();
+    let mut end = D2D1_ELLIPSE::default();
+    (start.point.X, start.point.Y) = from;
+    (end.point.X, end.point.Y) = to;
+    // SAFETY: the brush, points and width are valid.
+    unsafe {
+        context.DrawLine(start.point, end.point, &brush, width, None);
     }
 }
 

@@ -46,6 +46,7 @@ fn execute(
     let colour = context.scene.colour.rgb();
     let image = context.flattened.take();
     let annotated = context.scene.annotate;
+    let outline = std::mem::take(&mut context.scene.trail);
     context.destroy();
     drop(context);
     match outcome {
@@ -63,6 +64,7 @@ fn execute(
             tool,
             colour,
             image,
+            outline,
         }),
         Some(Outcome::Cancel) | None => Err(OverlayError::Cancelled),
     }

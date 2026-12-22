@@ -179,6 +179,7 @@ impl Host for WindowsHost {
             .freeze_all()
             .map_err(|error| error.to_string())?;
         let request = snapline_overlay::SelectRequest {
+            shape: Default::default(),
             desktop: desktop.clone(),
             annotate: false,
             upload_on_finish: false,
