@@ -466,6 +466,7 @@ impl Fixture {
                 gif: GifSettings::default(),
                 border,
                 cursor: true,
+                camera: None,
                 delay_seconds: 0,
                 limit_ms: None,
                 audio: AudioOptions {

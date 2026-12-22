@@ -35,6 +35,11 @@ export component CapturePage inherits VerticalLayout {
     property <bool> speaker-device-visible: SettingsState.text-matches("System audio device", "", root.filter);
     property <bool> speaker-volume-visible: SettingsState.text-matches("System audio volume", "", root.filter);
     property <bool> microphone-volume-visible: SettingsState.text-matches("Microphone volume", "", root.filter);
+    property <bool> record-camera-visible: SettingsState.text-matches("Show camera", "Put your webcam in a corner of video recordings", root.filter);
+    property <bool> camera-device-row-visible: SettingsState.text-matches("Camera", "", root.filter);
+    property <bool> camera-position-visible: SettingsState.text-matches("Camera position", "", root.filter);
+    property <bool> camera-shape-visible: SettingsState.text-matches("Camera shape", "", root.filter);
+    property <bool> camera-size-visible: SettingsState.text-matches("Camera size", "", root.filter);
     property <bool> microphone-visible: SettingsState.text-matches("Record microphone", "", root.filter);
     property <bool> microphone-device-visible: SettingsState.text-matches("Microphone device", "", root.filter);
     property <bool> border-visible: SettingsState.text-matches("Show recording border", "Outline the recorded area (not included in the video)", root.filter);
@@ -44,7 +49,7 @@ export component CapturePage inherits VerticalLayout {
     property <bool> ffmpeg-visible: SettingsState.text-matches("FFmpeg location", "Choose the FFmpeg executable. Snapline finds it automatically when unset.", root.filter);
     property <bool> show-recording: SettingsState.text-matches("Screen recording", "", root.filter)
         || video-format-visible || frame-rate-visible || quality-visible || system-audio-visible
-        || speaker-device-visible || speaker-volume-visible || microphone-volume-visible || microphone-visible || microphone-device-visible || border-visible || record-cursor-visible
+        || speaker-device-visible || speaker-volume-visible || microphone-volume-visible || record-camera-visible || camera-device-row-visible || camera-position-visible || camera-shape-visible || camera-size-visible || microphone-visible || microphone-device-visible || border-visible || record-cursor-visible
         || record-delay-visible || record-limit-visible || ffmpeg-visible;
 
     property <bool> gif-frame-rate-visible: SettingsState.text-matches("Frame rate", "Lower frame rates make much smaller GIFs", root.filter);
@@ -187,6 +192,24 @@ export component CapturePage inherits VerticalLayout {
             Toggle { label: "Show recording border"; checked: SettingsState.recording-border; toggled(v) => { SettingsState.update-bool("capture.recording_border", v); } } }
         if record-cursor-visible: Row { icon: Icons.cursor; title: "Show mouse cursor"; description: "Include the pointer in recordings";
             Toggle { label: "Show mouse cursor"; checked: SettingsState.record-cursor; toggled(v) => { SettingsState.update-bool("capture.record_cursor", v); } } }
+        if record-camera-visible: Row { icon: Icons.cursor; title: "Show camera"; description: "Put your webcam in a corner of video recordings";
+            Toggle { label: "Show camera"; checked: SettingsState.record-camera; toggled(v) => { SettingsState.update-bool("capture.record_camera", v); } } }
+        if camera-device-row-visible: Row { icon: Icons.cursor; title: "Camera";
+            Select { model: SettingsState.camera-options; current-value: SettingsState.camera-device;
+                disabled: !SettingsState.record-camera;
+                selected(v) => { SettingsState.update-text("capture.camera_device", v); } } }
+        if camera-position-visible: Row { icon: Icons.cursor; title: "Camera position";
+            Select { model: SettingsState.camera-position-options; current-value: SettingsState.camera-position;
+                disabled: !SettingsState.record-camera;
+                selected(v) => { SettingsState.update-choice("capture.camera_position", v); } } }
+        if camera-shape-visible: Row { icon: Icons.cursor; title: "Camera shape";
+            Select { model: SettingsState.camera-shape-options; current-value: SettingsState.camera-shape;
+                disabled: !SettingsState.record-camera;
+                selected(v) => { SettingsState.update-choice("capture.camera_shape", v); } } }
+        if camera-size-visible: Row { icon: Icons.cursor; title: "Camera size";
+            Select { model: SettingsState.camera-size-options; current-value: SettingsState.camera-size;
+                disabled: !SettingsState.record-camera;
+                selected(v) => { SettingsState.update-choice("capture.camera_size", v); } } }
         if record-delay-visible: Row { icon: Icons.timer; title: "Start delay"; description: "Count down before recording starts";
             Segmented { options: SettingsState.capture-delay-options; value: SettingsState.record-delay;
                 picked(v) => { SettingsState.update-choice("capture.record_delay", v); } } }

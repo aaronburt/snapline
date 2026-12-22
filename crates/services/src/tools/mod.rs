@@ -15,6 +15,7 @@ pub mod auto_capture;
 pub mod colour;
 pub mod combine;
 pub mod convert;
+pub mod highlighter;
 pub mod ocr;
 pub mod pin;
 pub mod qr;
@@ -154,6 +155,7 @@ fn to_combine(request: CombineRequestDto) -> CombineRequest {
 
 pub fn run(action: &ActionId, services: &Services) -> Result<(), ServiceError> {
     match action.as_str() {
+        highlighter::ACTION => highlighter::run(services),
         TOOL_EDITOR => EditorService::new(services).open_file().map(|_| ()),
         pin::TOOL_PIN => PinService::new(services).menu().map(|_| ()),
         _ => Err(ServiceError::NotYet),

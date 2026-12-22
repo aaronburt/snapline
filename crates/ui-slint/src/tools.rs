@@ -71,6 +71,14 @@ pub(crate) const TOOL_CATALOGUE: &[ToolCatalogEntry] = &[
         keywords: "measure pixels distance dimensions size",
     },
     ToolCatalogEntry {
+        id: "tool_highlighter",
+        name: "Mouse highlighter",
+        description: "Show clicks on screen, for demos and recordings.",
+        icon: "cursor",
+        action: "tool_highlighter",
+        keywords: "mouse click cursor highlight ripple demo recording",
+    },
+    ToolCatalogEntry {
         id: "tool_qr",
         name: "QR code",
         description: "Scan a QR code on screen, or make one from a link.",

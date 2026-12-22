@@ -37,6 +37,7 @@ pub(super) struct SessionSettings {
     pub(super) gif: GifSettings,
     pub(super) border: bool,
     pub(super) cursor: bool,
+    pub(super) camera: Option<ffmpeg_args::CameraOverlay>,
     pub(super) delay_seconds: u8,
     pub(super) limit_ms: Option<u64>,
     pub(super) audio: AudioOptions,
@@ -250,6 +251,13 @@ impl Segments<'_> {
                 quality: settings.quality,
                 audio: pipes,
                 cursor: settings.cursor,
+                camera: settings.camera.as_ref().and_then(|camera| {
+                    let device = self.ports.media.camera_device(&camera.device)?;
+                    Some(ffmpeg_args::CameraOverlay {
+                        device,
+                        ..camera.clone()
+                    })
+                }),
             })
             .map_err(|error| RecordError::Invalid(error.to_string()))?,
             RecordedKind::Gif => ffmpeg_args::gif_capture_command(&GifCaptureRequest {

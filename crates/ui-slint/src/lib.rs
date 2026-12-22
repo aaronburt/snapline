@@ -99,6 +99,7 @@ const HOTKEY_ROWS: &[(&str, &str, &str, &str)] = &[
     ("tools", "tool_ocr", "Text capture (OCR)", ""),
     ("tools", "tool_colour", "Colour picker", ""),
     ("tools", "tool_ruler", "Screen ruler", ""),
+    ("tools", "tool_highlighter", "Mouse highlighter", ""),
     ("tools", "upload_clipboard", "Upload from clipboard", ""),
 ];
 
@@ -358,6 +359,7 @@ fn apply_settings(
     v: &Value,
     speakers: Vec<String>,
     mics: Vec<String>,
+    cameras: Vec<String>,
     monitors: &[MonitorInfo],
 ) {
     let general = &v["general"];
@@ -470,6 +472,29 @@ fn apply_settings(
     s.set_microphone_volume(
         choice_label(labels::AUDIO_VOLUME, &capture["microphoneVolume"], "100%").into(),
     );
+    s.set_record_camera(bool_of(&capture["recordCamera"]));
+    let camera_device = string_of(&capture["cameraDevice"]);
+    let mut camera_options = cameras;
+    if !camera_device.is_empty() && !camera_options.iter().any(|opt| opt == &camera_device) {
+        camera_options.push(camera_device.clone());
+    }
+    s.set_camera_options(model(camera_options));
+    s.set_camera_device(camera_device.into());
+    s.set_camera_position_options(model(labels::labels(labels::CAMERA_POSITION)));
+    s.set_camera_position(
+        choice_label(
+            labels::CAMERA_POSITION,
+            &capture["cameraPosition"],
+            "Bottom right",
+        )
+        .into(),
+    );
+    s.set_camera_shape_options(model(labels::labels(labels::CAMERA_SHAPE)));
+    s.set_camera_shape(
+        choice_label(labels::CAMERA_SHAPE, &capture["cameraShape"], "Rectangle").into(),
+    );
+    s.set_camera_size_options(model(labels::labels(labels::CAMERA_SIZE)));
+    s.set_camera_size(choice_label(labels::CAMERA_SIZE, &capture["cameraSize"], "Medium").into());
     s.set_record_limit_options(model(labels::labels(labels::RECORD_LIMIT)));
     s.set_record_limit(choice_label(labels::RECORD_LIMIT, &capture["recordLimit"], "Off").into());
     s.set_ffmpeg_path(capture["ffmpegPath"].as_str().unwrap_or_default().into());
@@ -602,9 +627,10 @@ pub(crate) fn reload(app: &Weak<SnaplineWindow>, backend: &Backend) -> Result<()
     let workflow_names = workflows_page::name_map(backend);
     let speakers = backend.host().speakers();
     let mics = backend.host().microphones();
+    let cameras = backend.host().cameras();
     let monitors = backend.host().monitors();
     let s = app.global::<SettingsState>();
-    apply_settings(&s, &settings, speakers, mics, &monitors);
+    apply_settings(&s, &settings, speakers, mics, cameras, &monitors);
     apply_zoom(&app);
     let capture_hotkey = match &hotkeys {
         HotkeysResp::State { bindings, .. } => bindings
@@ -865,6 +891,9 @@ fn choice_pairs(path: &str) -> Result<Vec<(&'static str, String)>> {
         "capture.magnifier_zoom" => fixed(labels::MAGNIFIER_ZOOM),
         "capture.record_delay" => fixed(labels::CAPTURE_DELAY),
         "capture.system_audio_volume" | "capture.microphone_volume" => fixed(labels::AUDIO_VOLUME),
+        "capture.camera_position" => fixed(labels::CAMERA_POSITION),
+        "capture.camera_shape" => fixed(labels::CAMERA_SHAPE),
+        "capture.camera_size" => fixed(labels::CAMERA_SIZE),
         "capture.record_limit" => fixed(labels::RECORD_LIMIT),
         "capture.fullscreen_capture_uses" => fixed(labels::MONITOR),
         "capture.video_format" => fixed(labels::VIDEO_FORMAT),

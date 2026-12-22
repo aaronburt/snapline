@@ -11,7 +11,7 @@ use snapline_core::ports::{
     FrozenDesktop, FrozenMonitor, Notice, OverlayTheme, ScreenCapture as _,
 };
 use snapline_services::dto::settings::{SettingsDto, SettingsResp};
-use snapline_services::recording::{DEFAULT_MICROPHONE, DEFAULT_SPEAKERS};
+use snapline_services::recording::{DEFAULT_CAMERA, DEFAULT_MICROPHONE, DEFAULT_SPEAKERS};
 use snapline_services::tools::ocr::{OcrRequest, OcrTool};
 use snapline_services::tools::ruler::{RulerHost, RulerHostError, RulerSelection, RulerToolError};
 use snapline_services::{ServiceError, Services};
@@ -287,6 +287,16 @@ impl Host for WindowsHost {
                 primary: monitor.primary,
             })
             .collect()
+    }
+
+    fn cameras(&self) -> Vec<String> {
+        let mut out = vec![DEFAULT_CAMERA.to_owned()];
+        for name in snapline_win::camera::cameras() {
+            if !out.contains(&name) {
+                out.push(name);
+            }
+        }
+        out
     }
 
     fn speakers(&self) -> Vec<String> {
