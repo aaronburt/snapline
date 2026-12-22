@@ -27,6 +27,7 @@ pub mod recording;
 pub mod saver;
 pub mod settings;
 pub mod shell_actions;
+pub mod text_file;
 pub mod thumbs;
 pub mod tools;
 pub mod uninstall;

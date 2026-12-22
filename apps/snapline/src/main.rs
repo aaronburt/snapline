@@ -947,6 +947,25 @@ impl HostKeyConfirmer for HostKeyDialog {
     }
 }
 
+struct ClipboardContents;
+
+impl snapline_services::clipboard_upload::ClipboardFilePaths for ClipboardContents {
+    fn paths(
+        &self,
+    ) -> Result<Vec<PathBuf>, snapline_services::clipboard_upload::ClipboardUploadError> {
+        clipboard_files()
+            .map_err(|_| snapline_services::clipboard_upload::ClipboardUploadError::Clipboard)
+    }
+
+    fn text(
+        &self,
+    ) -> Result<Option<String>, snapline_services::clipboard_upload::ClipboardUploadError> {
+        Clipboard::new()
+            .get_text()
+            .map_err(|_| snapline_services::clipboard_upload::ClipboardUploadError::Clipboard)
+    }
+}
+
 struct ClipboardConfirm;
 
 impl snapline_services::clipboard_upload::ConfirmHost for ClipboardConfirm {
@@ -1118,9 +1137,13 @@ fn main() -> anyhow::Result<()> {
             Arc::new(
                 snapline_services::clipboard_upload::CoreClipboardSource::new(Arc::new(
                     Clipboard::new(),
-                )),
+                ))
+                .with_paths(Arc::new(ClipboardContents)),
             ),
-            codec_factory(),
+            Arc::new(snapline_services::clipboard_upload::ServiceUploads::new(
+                services.clone(),
+                Arc::new(ClipboardConfirm),
+            )),
             Arc::new(worker_handle.clone()),
             Arc::new(services.upload()),
             Arc::new(ClipboardConfirm),
