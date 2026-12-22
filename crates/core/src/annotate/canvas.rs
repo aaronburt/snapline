@@ -83,13 +83,31 @@ impl Tolerance {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Glyphs {
+    pub size: Px,
+    pub bold: bool,
+    pub italic: bool,
+}
+
+impl Glyphs {
+    pub const fn bold(size: Px) -> Self {
+        Self {
+            size,
+            bold: true,
+            italic: false,
+        }
+    }
+}
+
 pub trait Canvas {
     fn fill_rect(&mut self, rect: Rect, radius: Px, colour: Rgba);
     fn stroke_rect(&mut self, rect: Rect, radius: Px, width: Px, colour: Rgba);
     fn stroke_ellipse(&mut self, rect: Rect, width: Px, colour: Rgba);
     fn line(&mut self, from: Point, to: Point, width: Px, colour: Rgba);
     fn polyline(&mut self, points: &[Point], width: Px, colour: Rgba);
-    fn text(&mut self, origin: Point, text: &str, size: Px, bold: bool, colour: Rgba);
+    fn text(&mut self, origin: Point, text: &str, font: Glyphs, colour: Rgba);
+    fn fill_ellipse(&mut self, rect: Rect, colour: Rgba);
     fn pixelate(&mut self, rect: Rect, block: Px, source: &Image);
     fn image(&mut self, image: &Image, rect: Rect);
     fn symbol(&mut self, rect: Rect, symbol: &str);
