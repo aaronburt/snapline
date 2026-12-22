@@ -166,6 +166,7 @@ fn build_services(
             ocr: None,
             annotate: None,
             desktop: Arc::new(LinuxDesktop),
+            text_renderer: None,
         },
     );
     snapline_services::workflows::install_runner(
