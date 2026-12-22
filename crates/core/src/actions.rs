@@ -101,6 +101,13 @@ pub const CATALOGUE: &[ActionDef] = &[
         available_from_milestone: 8,
     },
     ActionDef {
+        id: "record_pause",
+        label: "Pause or resume recording",
+        default_chord: None,
+        group: "recording",
+        available_from_milestone: 8,
+    },
+    ActionDef {
         id: "record_cancel",
         label: "Cancel recording",
         default_chord: None,
@@ -159,6 +166,13 @@ pub const CATALOGUE: &[ActionDef] = &[
     ActionDef {
         id: "tool_convert",
         label: "Video converter",
+        default_chord: None,
+        group: "tools",
+        available_from_milestone: 9,
+    },
+    ActionDef {
+        id: "tool_auto_capture",
+        label: "Auto capture",
         default_chord: None,
         group: "tools",
         available_from_milestone: 9,

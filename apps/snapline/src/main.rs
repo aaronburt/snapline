@@ -37,6 +37,7 @@ use snapline_core::geometry::{Point, Px};
 use snapline_core::hotkey_plan::{Blocked, Owner};
 use snapline_core::image::Image;
 use snapline_core::ports::{MagnifierZoom, Notice, Notifier, OverlayTheme, ScreenCapture};
+use snapline_core::workflow::{DesktopPort, WorkflowError};
 use snapline_services::capture::{CaptureContext, CaptureService, Countdown, LastRegion};
 use snapline_services::dto::record::RecordStateDto;
 use snapline_services::dto::upload::{UploadState, UploadStatus};
@@ -44,6 +45,7 @@ use snapline_services::editor::{
     EditorAction, EditorClipboardContent, EditorClipboardSource, EditorFileDialog, EditorHost,
     EditorPin, EditorPorts, EditorResult,
 };
+use snapline_services::gather::{self, Gatherer};
 use snapline_services::hotkeys::{HotkeyInput, PrtscRegistry};
 use snapline_services::recording::{
     self, AudioOptions, AudioPort, AudioSession, BorderHandle, BorderHost, BorderRequest,
@@ -324,6 +326,55 @@ impl snapline_services::tools::pin::PinMenu for PinMenuImpl {
                     }
                 })
             })
+    }
+}
+
+struct DesktopImpl;
+
+fn failed(error: impl std::fmt::Display) -> WorkflowError {
+    WorkflowError::Failed(error.to_string())
+}
+
+impl DesktopPort for DesktopImpl {
+    fn save_as(
+        &self,
+        suggested_name: &str,
+        image: Option<&snapline_core::image::Image>,
+        file: Option<&std::path::Path>,
+    ) -> Result<Option<PathBuf>, WorkflowError> {
+        let Some(path) = snapline_win::dialogs::choose_save_path(suggested_name).map_err(failed)?
+        else {
+            return Ok(None);
+        };
+        match (file, image) {
+            (Some(file), _) if file == path => {}
+            (Some(file), _) => {
+                std::fs::copy(file, &path).map_err(failed)?;
+            }
+            (None, Some(image)) => {
+                let bytes = snapline_win::wic::WicCodec::new()
+                    .map_err(failed)?
+                    .encode(image, snapline_core::image::ImageFormat::Png, 100)
+                    .map_err(failed)?;
+                std::fs::write(&path, bytes).map_err(failed)?;
+            }
+            (None, None) => return Err(failed("There is nothing to save.")),
+        }
+        Ok(Some(path))
+    }
+
+    fn copy_file(&self, path: &std::path::Path) -> Result<(), WorkflowError> {
+        snapline_win::clipboard::Clipboard::new()
+            .set_files(&[path])
+            .map_err(failed)
+    }
+
+    fn show_in_folder(&self, path: &std::path::Path) -> Result<(), WorkflowError> {
+        snapline_win::shell::show_in_folder(path).map_err(failed)
+    }
+
+    fn delete_file(&self, path: &std::path::Path) -> Result<(), WorkflowError> {
+        snapline_win::shell::recycle(path).map_err(failed)
     }
 }
 
@@ -655,6 +706,7 @@ impl ControlsHost for RecordingControlsImpl {
             overlay_theme(current_overlay_theme()),
             Arc::clone(&request.stop),
             Arc::clone(&request.cancel),
+            Arc::clone(&request.pause),
         )
         .map(|handle| Box::new(RecordingControlsHandle(handle)) as Box<dyn ControlsHandle>)
         .map_err(|error| recording::RecordError::Border(error.to_string()))
@@ -666,6 +718,10 @@ struct RecordingControlsHandle(snapline_overlay::record_controls::RecordControls
 impl ControlsHandle for RecordingControlsHandle {
     fn close(&mut self) {
         self.0.close();
+    }
+
+    fn set_paused(&mut self, paused: bool) {
+        self.0.set_paused(paused);
     }
 }
 
@@ -882,8 +938,11 @@ struct RecordingEventsImpl {
 impl EventSink for RecordingEventsImpl {
     fn emit(&self, event: AppEvent) {
         if let AppEvent::Record(recording::Event::State(status)) = &event {
-            let elapsed =
-                (status.state == RecordStateDto::Recording).then_some(status.elapsed_ms / 1_000);
+            let elapsed = matches!(
+                status.state,
+                RecordStateDto::Recording | RecordStateDto::Paused
+            )
+            .then_some(status.elapsed_ms / 1_000);
             crate::tray::set_recording(elapsed);
         }
         self.shell.emit(&event);
@@ -1021,7 +1080,8 @@ fn main() -> anyhow::Result<()> {
 
     crash::install();
     logging::init();
-    let instance = match single_instance::acquire(&std::env::args().collect::<Vec<_>>()) {
+    let argv = cli::absolute_arguments(std::env::args().collect());
+    let instance = match single_instance::acquire(&argv) {
         single_instance::Outcome::First(guard) => guard,
         single_instance::Outcome::HandedOff => return Ok(()),
     };
@@ -1095,6 +1155,7 @@ fn main() -> anyhow::Result<()> {
     })?;
     let worker_handle = worker.handle.clone();
     let worker_events = worker.events;
+    snapline_services::tools::auto_capture::install(Arc::new(worker_handle.clone()));
     snapline_services::tools::combine::install_host(Arc::new(CombineHostImpl {
         worker: worker_handle.clone(),
     }));
@@ -1137,6 +1198,7 @@ fn main() -> anyhow::Result<()> {
             sound: Arc::new(SoundPlayer),
             ocr: None,
             annotate: None,
+            desktop: Arc::new(DesktopImpl),
         },
     );
     snapline_services::workflows::install_runner(
@@ -1144,13 +1206,22 @@ fn main() -> anyhow::Result<()> {
     )?;
 
     let shell = Shell::new();
+    let gatherer = Arc::new(Gatherer::start(gather::QUIET, {
+        let shell = shell.clone();
+        move |paths| upload_gathered(&shell, paths)
+    })?);
     main_loop::init({
         let shell = shell.clone();
+        let gatherer = gatherer.clone();
         move |argv| {
             tracing::info!(?argv, "second instance started");
             let forwarded = Args::parse_forwarded(&argv);
             if let Some(window) = forwarded.budget_open {
                 open_budget_window(&shell, window);
+                return;
+            }
+            if !forwarded.files.is_empty() {
+                gatherer.offer(forwarded.files.into_iter().map(PathBuf::from).collect());
                 return;
             }
             tray::handle_second_instance(&shell, &argv);
@@ -1262,6 +1333,13 @@ fn main() -> anyhow::Result<()> {
             open_budget_window(&shell, window);
         }
     }
+    gatherer.offer(
+        Args::parse_forwarded(&argv)
+            .files
+            .into_iter()
+            .map(PathBuf::from)
+            .collect(),
+    );
     if startup_args.autostart {
         let start_minimised = startup_services
             .settings_snapshot()
@@ -1278,6 +1356,16 @@ fn main() -> anyhow::Result<()> {
     let _ = worker_handle.shutdown();
     drop(instance);
     Ok(())
+}
+
+fn upload_gathered(shell: &Shell, paths: Vec<PathBuf>) {
+    let Some(services) = shell.services() else {
+        return;
+    };
+    if let Err(error) = gather::upload_paths(&services, &ClipboardConfirm, paths) {
+        tracing::warn!(%error, "the files could not be uploaded");
+        snapline_services::actions::notify_failure(&error, &services);
+    }
 }
 
 struct IntakeLink {

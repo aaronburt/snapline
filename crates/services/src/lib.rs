@@ -18,6 +18,7 @@ pub mod dto;
 pub mod durable;
 pub mod editor;
 pub mod event;
+pub mod gather;
 pub mod history;
 pub mod hotkeys;
 pub mod intake;

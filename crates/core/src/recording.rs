@@ -15,6 +15,7 @@ pub enum RecordingState {
     Idle,
     Arming,
     Recording,
+    Paused,
     Stopping,
     Encoding,
     Done,
@@ -25,7 +26,7 @@ impl RecordingState {
     pub const fn is_active(self) -> bool {
         matches!(
             self,
-            Self::Arming | Self::Recording | Self::Stopping | Self::Encoding
+            Self::Arming | Self::Recording | Self::Paused | Self::Stopping | Self::Encoding
         )
     }
 
@@ -40,6 +41,7 @@ impl fmt::Display for RecordingState {
             Self::Idle => "Idle",
             Self::Arming => "Arming",
             Self::Recording => "Recording",
+            Self::Paused => "Paused",
             Self::Stopping => "Stopping",
             Self::Encoding => "Encoding",
             Self::Done => "Done",
@@ -91,6 +93,8 @@ pub enum RecordingEvent {
     Armed,
     Started,
     Tick(u64),
+    Pause,
+    Resume,
     Stop,
     Stopped,
     Encoded,
@@ -104,6 +108,8 @@ pub enum RecordingEventKind {
     Armed,
     Started,
     Tick,
+    Pause,
+    Resume,
     Stop,
     Stopped,
     Encoded,
@@ -118,6 +124,8 @@ impl RecordingEvent {
             Self::Armed => RecordingEventKind::Armed,
             Self::Started => RecordingEventKind::Started,
             Self::Tick(_) => RecordingEventKind::Tick,
+            Self::Pause => RecordingEventKind::Pause,
+            Self::Resume => RecordingEventKind::Resume,
             Self::Stop => RecordingEventKind::Stop,
             Self::Stopped => RecordingEventKind::Stopped,
             Self::Encoded => RecordingEventKind::Encoded,
@@ -134,6 +142,8 @@ impl fmt::Display for RecordingEventKind {
             Self::Armed => "Armed",
             Self::Started => "Started",
             Self::Tick => "Tick",
+            Self::Pause => "Pause",
+            Self::Resume => "Resume",
             Self::Stop => "Stop",
             Self::Stopped => "Stopped",
             Self::Encoded => "Encoded",
@@ -269,6 +279,21 @@ impl RecordingMachine {
                     self.elapsed_ms = elapsed_ms;
                     Ok(())
                 }
+                RecordingEvent::Pause => {
+                    self.state = RecordingState::Paused;
+                    Ok(())
+                }
+                RecordingEvent::Stop => {
+                    self.state = RecordingState::Stopping;
+                    Ok(())
+                }
+                _ => Err(invalid()),
+            },
+            RecordingState::Paused => match event {
+                RecordingEvent::Resume => {
+                    self.state = RecordingState::Recording;
+                    Ok(())
+                }
                 RecordingEvent::Stop => {
                     self.state = RecordingState::Stopping;
                     Ok(())
@@ -334,6 +359,10 @@ mod tests {
             }
             RecordingState::Recording => {
                 machine = started_machine();
+            }
+            RecordingState::Paused => {
+                machine = started_machine();
+                assert_eq!(machine.apply(RecordingEvent::Pause), Ok(()));
             }
             RecordingState::Stopping => {
                 machine = started_machine();
@@ -482,6 +511,7 @@ mod tests {
             RecordingState::Idle,
             RecordingState::Arming,
             RecordingState::Recording,
+            RecordingState::Paused,
             RecordingState::Stopping,
             RecordingState::Encoding,
         ] {
@@ -526,6 +556,7 @@ mod tests {
             RecordingState::Idle,
             RecordingState::Arming,
             RecordingState::Recording,
+            RecordingState::Paused,
             RecordingState::Stopping,
             RecordingState::Encoding,
             RecordingState::Done,
@@ -628,5 +659,16 @@ mod tests {
             error.err().map(|error| error.to_string()),
             Some("recording event Stop is not valid in state Idle".to_owned())
         );
+    }
+
+    #[test]
+    fn a_recording_can_pause_resume_and_stop_while_paused() {
+        let mut machine = in_state(RecordingState::Paused);
+        assert!(machine.is_active());
+        assert_eq!(machine.apply(RecordingEvent::Resume), Ok(()));
+        assert_eq!(machine.state(), RecordingState::Recording);
+        assert_eq!(machine.apply(RecordingEvent::Pause), Ok(()));
+        assert_eq!(machine.apply(RecordingEvent::Stop), Ok(()));
+        assert_eq!(machine.state(), RecordingState::Stopping);
     }
 }

@@ -1,3 +1,4 @@
+mod auto_capture;
 pub mod backend;
 mod destination_form;
 mod history;
@@ -67,6 +68,10 @@ const HOTKEY_ROWS: &[(&str, &str, &str, &str)] = &[
     ("capture", "capture_last_region", "Last region again", ""),
     ("recording", "record_video", "Record video", ""),
     ("recording", "record_gif", "Record GIF", ""),
+    ("recording", "record_window", "Record active window", ""),
+    ("recording", "record_pause", "Pause or resume recording", ""),
+    ("recording", "record_stop", "Stop recording", ""),
+    ("recording", "record_cancel", "Cancel recording", ""),
     ("tools", "tool_ocr", "Text capture (OCR)", ""),
     ("tools", "tool_colour", "Colour picker", ""),
     ("tools", "tool_ruler", "Screen ruler", ""),
@@ -1101,6 +1106,7 @@ pub(crate) fn create_window_with_cache(
         .and_then(|v| v.parse::<i64>().ok());
     history_handle.start_initial(&backend, initial_select);
     tools::wire(&app, backend.clone(), history_handle.clone());
+    auto_capture::wire(&app, backend.clone());
 
     let w = app.global::<WorkflowState>();
     let (b, wk) = (backend.clone(), weak.clone());
