@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{bounded, unbounded, Receiver, RecvTimeoutError};
+use crossbeam_channel::{bounded, select, unbounded, Receiver, Sender};
 use serde::{Deserialize, Serialize};
 use snapline_core::actions::ActionId;
 use snapline_core::media::MediaKind;
@@ -388,7 +388,15 @@ pub struct UploadRuntime {
     pub(crate) files: Arc<dyn FileSource>,
     pub(crate) destinations: Arc<dyn DestinationSource>,
     pub(crate) waiting: Arc<AtomicBool>,
+    pub(crate) nudge: Sender<()>,
     pub(crate) recovered: Arc<AtomicBool>,
+}
+
+impl UploadRuntime {
+    pub(crate) fn mark_waiting(&self) {
+        self.waiting.store(true, Ordering::SeqCst);
+        let _ = self.nudge.try_send(());
+    }
 }
 
 #[derive(Clone)]
@@ -566,7 +574,7 @@ impl UploadService {
                     std::path::Path::new(&path),
                     &dest,
                 )?;
-                runtime.waiting.store(true, Ordering::SeqCst);
+                runtime.mark_waiting();
                 Ok(UploadResp::Accepted { id })
             }
             UploadReq::Destination(req) => self.handle_destination(req),
@@ -696,32 +704,51 @@ const RELEASE_INTERVAL: Duration = if cfg!(test) {
     Duration::from_secs(2)
 };
 
+const IDLE_INTERVAL: Duration = if cfg!(test) {
+    Duration::from_millis(400)
+} else {
+    Duration::from_secs(60)
+};
+
 fn spawn_releaser(
     services: Services,
     runtime: UploadRuntime,
+    nudged: Receiver<()>,
     stopped: Receiver<()>,
 ) -> std::thread::JoinHandle<()> {
-    std::thread::spawn(move || {
-        while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(RELEASE_INTERVAL) {
-            if !runtime.recovered.load(Ordering::SeqCst)
-                || !runtime.waiting.swap(false, Ordering::SeqCst)
-            {
-                continue;
+    std::thread::spawn(move || loop {
+        let wait = if runtime.waiting.load(Ordering::SeqCst) {
+            RELEASE_INTERVAL
+        } else {
+            IDLE_INTERVAL
+        };
+        select! {
+            recv(stopped) -> _ => break,
+            recv(nudged) -> _ => {}
+            default(wait) => {}
+        }
+        if !runtime.recovered.load(Ordering::SeqCst) {
+            if runtime.waiting.load(Ordering::SeqCst) {
+                std::thread::sleep(RELEASE_INTERVAL.min(Duration::from_millis(250)));
             }
-            match crate::upload_journal::release_ready(
-                &services,
-                &runtime.queue,
-                runtime.destinations.as_ref(),
-            ) {
-                Ok(still_waiting) => {
-                    if still_waiting {
-                        runtime.waiting.store(true, Ordering::SeqCst);
-                    }
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "uploads waiting for History could not be released");
+            continue;
+        }
+        if !runtime.waiting.swap(false, Ordering::SeqCst) {
+            continue;
+        }
+        match crate::upload_journal::release_ready(
+            &services,
+            &runtime.queue,
+            runtime.destinations.as_ref(),
+        ) {
+            Ok(still_waiting) => {
+                if still_waiting {
                     runtime.waiting.store(true, Ordering::SeqCst);
                 }
+            }
+            Err(error) => {
+                tracing::warn!(%error, "uploads waiting for History could not be released");
+                runtime.waiting.store(true, Ordering::SeqCst);
             }
         }
     })
@@ -777,16 +804,18 @@ impl UploaderThread {
         let queue =
             queue::Queue::start_durable(Arc::new(CoreSecrets(secrets)), policy, journal, sink)
                 .map_err(|error| ServiceError::Internal(error.to_string()))?;
+        let (nudge, nudged) = bounded::<()>(1);
         let runtime = UploadRuntime {
             queue: queue.handle(),
             files,
             destinations,
             waiting: Arc::new(AtomicBool::new(true)),
+            nudge,
             recovered: Arc::new(AtomicBool::new(false)),
         };
         let service = UploadService::with_runtime(services, runtime.clone());
         let (stop, stopped) = bounded::<()>(0);
-        let releaser = spawn_releaser(services.clone(), runtime.clone(), stopped);
+        let releaser = spawn_releaser(services.clone(), runtime.clone(), nudged, stopped);
         Ok(Self {
             owner,
             services: services.clone(),
@@ -807,6 +836,7 @@ impl UploaderThread {
             &self.owner,
         );
         self.runtime.recovered.store(true, Ordering::SeqCst);
+        let _ = self.runtime.nudge.try_send(());
         recovery
     }
 
