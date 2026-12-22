@@ -49,6 +49,9 @@ pub(crate) fn hint_text(tool: Tool, next_step: u32) -> String {
             "Speech balloon: drag a box, type, then drag the tail tip to aim it".to_string()
         }
         Tool::Magnify => "Magnify: drag over the detail to enlarge".to_string(),
+        Tool::Image => "Image: click to insert a file · Ctrl+V pastes one".to_string(),
+        Tool::Sticker => "Sticker: click to place · press J again for another".to_string(),
+        Tool::Cursor => "Cursor: click to place a mouse pointer".to_string(),
         Tool::Crop => "Crop: drag the selection edges".to_string(),
         Tool::Colour => "Colour picker: click to copy a pixel’s hex value".to_string(),
     }

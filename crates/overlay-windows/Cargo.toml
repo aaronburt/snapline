@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 snapline-core = { path = "../core" }
+snapline-win = { path = "../platform-windows" }
 windows.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
