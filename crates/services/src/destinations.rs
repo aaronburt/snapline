@@ -485,7 +485,8 @@ impl Registry {
         }
         let http = HttpClient::new(timeout, proxy).ok()?;
         let name = config.name().to_owned();
-        let uploader = CustomUploader::new(config.id(), custom, Arc::new(http));
+        let uploader = CustomUploader::new(config.id(), custom, Arc::new(http))
+            .with_prompter(self.prompts.clone());
         Some((name, Box::new(uploader)))
     }
 
@@ -1254,7 +1255,8 @@ impl DestinationOperations for Registry {
         if let Ok((custom, _)) = custom_config(&config) {
             if custom.shortens_links() && !custom.uploads_files() {
                 let http = HttpClient::new(timeout, proxy).map_err(upload_error)?;
-                let uploader = CustomUploader::new(config.id(), custom, Arc::new(http));
+                let uploader = CustomUploader::new(config.id(), custom, Arc::new(http))
+                    .with_prompter(self.prompts.clone());
                 return Ok((Arc::new(ShortenerTest(uploader)), test_file_for(&config)));
             }
         }
