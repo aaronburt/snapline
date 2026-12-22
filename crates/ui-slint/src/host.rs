@@ -52,6 +52,10 @@ pub trait Host: Send + Sync {
         Err("Saving images is not available here.".to_owned())
     }
 
+    fn pick_file(&self, _title: &str) -> Result<Option<String>, String> {
+        Err("Choosing files is not available here.".to_owned())
+    }
+
     fn select_region_image(&self) -> Result<Option<Image>, String> {
         Err("Screen capture is not available here.".to_owned())
     }

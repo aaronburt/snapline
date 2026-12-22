@@ -11,6 +11,14 @@ pub const LINK_FORMAT: Pairs = &[
     ("page", "Page link"),
 ];
 pub const CAPTURE_DELAY: Pairs = &[("off", "Off"), ("1s", "1 s"), ("3s", "3 s"), ("5s", "5 s")];
+pub const RECORD_LIMIT: Pairs = &[
+    ("off", "Off"),
+    ("10s", "10 s"),
+    ("30s", "30 s"),
+    ("1m", "1 min"),
+    ("5m", "5 min"),
+    ("10m", "10 min"),
+];
 pub const MAGNIFIER_ZOOM: Pairs = &[("2x", "2×"), ("4x", "4×"), ("8x", "8×")];
 pub const MONITOR: Pairs = &[
     ("all_monitors", "All monitors"),

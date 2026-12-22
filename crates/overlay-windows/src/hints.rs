@@ -40,7 +40,7 @@ pub(crate) fn hint_text(tool: Tool, next_step: u32) -> String {
         Tool::Highlighter => "Highlighter: drag over text".to_string(),
         Tool::Text => "Text: click to type a label".to_string(),
         Tool::Step => format!("Step: click to place {next_step} next"),
-        Tool::Blur => "Blur: drag over anything private".to_string(),
+        Tool::Blur => "Pixelate: drag over anything private".to_string(),
         Tool::Line => "Line: drag from end to end · Shift to snap to 45°".to_string(),
         Tool::FreehandArrow => "Freehand arrow: draw, the head follows your stroke".to_string(),
         Tool::Redact => "Black out: drag over anything private".to_string(),
@@ -49,6 +49,14 @@ pub(crate) fn hint_text(tool: Tool, next_step: u32) -> String {
             "Speech balloon: drag a box, type, then drag the tail tip to aim it".to_string()
         }
         Tool::Magnify => "Magnify: drag over the detail to enlarge".to_string(),
+        Tool::Image => "Image: click to insert a file · Ctrl+V pastes one".to_string(),
+        Tool::Sticker => "Sticker: click to place · press J again for another".to_string(),
+        Tool::Cursor => "Cursor: click to place a mouse pointer".to_string(),
+        Tool::SmoothBlur => "Blur: drag to soften · use Black out for secrets".to_string(),
+        Tool::Eraser => {
+            "Smart eraser: drag from a background colour to paint over things".to_string()
+        }
+        Tool::CutOut => "Cut out: drag sideways or downwards to remove that strip".to_string(),
         Tool::Crop => "Crop: drag the selection edges".to_string(),
         Tool::Colour => "Colour picker: click to copy a pixel’s hex value".to_string(),
     }
@@ -163,7 +171,10 @@ mod tests {
         );
         assert_eq!(hint_text(Tool::Text, 1), "Text: click to type a label");
         assert_eq!(hint_text(Tool::Step, 4), "Step: click to place 4 next");
-        assert_eq!(hint_text(Tool::Blur, 1), "Blur: drag over anything private");
+        assert_eq!(
+            hint_text(Tool::Blur, 1),
+            "Pixelate: drag over anything private"
+        );
         assert_eq!(hint_text(Tool::Crop, 1), "Crop: drag the selection edges");
         assert_eq!(
             hint_text(Tool::Colour, 1),

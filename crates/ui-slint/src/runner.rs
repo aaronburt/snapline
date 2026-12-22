@@ -52,6 +52,7 @@ pub fn start(services: Services, host: Arc<dyn Host>) -> Result<UiHandle, String
             if !failed {
                 let _ = slint::set_xdg_app_id("snapline");
             }
+            crate::prompt::mark_ui_thread();
             let _ = ready.send(selected.map_err(|error| error.to_string()));
             if !failed {
                 if let Err(error) = slint::run_event_loop_until_quit() {
@@ -308,6 +309,9 @@ fn open_here(services: Services, host: Arc<dyn Host>, route: &str) -> bool {
                         }
                     });
                 });
+            }
+            if let WinitWindowEvent::DroppedFile(path) = event {
+                snapline_services::gather::offer(vec![path.clone()]);
             }
             if let WinitWindowEvent::ThemeChanged(theme) = event {
                 let light = matches!(theme, WinitTheme::Light);

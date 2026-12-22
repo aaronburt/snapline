@@ -216,6 +216,11 @@ impl snapline_services::FilePicker for UploadFileDialogImpl {
     fn pick_ffmpeg(&self) -> Result<Option<PathBuf>, ServiceError> {
         snapline_win::dialogs::pick_ffmpeg().map_err(|error| ServiceError::Io(error.to_string()))
     }
+
+    fn pick_upload_folder(&self) -> Result<Option<PathBuf>, ServiceError> {
+        snapline_win::dialogs::pick_folder(None)
+            .map_err(|error| ServiceError::Io(error.to_string()))
+    }
 }
 
 struct EditorClipboardSourceImpl;
@@ -402,6 +407,45 @@ impl DesktopPort for DesktopImpl {
             }
         };
         snapline_win::shell::print_file(&path).map_err(failed)
+    }
+
+    fn run_program(&self, program: &str, args: &[String]) -> Result<(), WorkflowError> {
+        let mut command = std::process::Command::new(program);
+        command.args(args);
+        command.creation_flags(CREATE_NO_WINDOW.0);
+        let status = command.status().map_err(failed)?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(failed(format!("The program ended with {status}.")))
+        }
+    }
+
+    fn save_png(
+        &self,
+        image: &snapline_core::image::Image,
+        path: &std::path::Path,
+    ) -> Result<(), WorkflowError> {
+        let bytes = snapline_win::wic::WicCodec::new()
+            .map_err(failed)?
+            .encode(image, snapline_core::image::ImageFormat::Png, 100)
+            .map_err(failed)?;
+        std::fs::write(path, bytes).map_err(failed)
+    }
+
+    fn confirm_upload(&self) -> Result<bool, WorkflowError> {
+        snapline_win::task_dialog::TaskDialog::new(None)
+            .confirm_upload("Upload this capture?")
+            .map(|choice| choice == snapline_win::task_dialog::TaskDialogChoice::Upload)
+            .map_err(failed)
+    }
+
+    fn open_url(&self, url: &str) -> Result<(), WorkflowError> {
+        if url.starts_with("mailto:") {
+            snapline_win::shell::open_mail(url).map_err(failed)
+        } else {
+            snapline_win::shell::open_url(url).map_err(failed)
+        }
     }
 }
 
@@ -985,6 +1029,7 @@ fn recording_ports(shell: Shell, worker: worker::Handle) -> RecordingPorts {
         audio: Arc::new(RecordingAudioImpl),
         media: Arc::new(RecordingMediaImpl),
         store: Arc::new(WorkerRecordingStore::new(worker)),
+        countdown: Arc::new(CountdownAdapter),
         events: Arc::new(RecordingEventsImpl { shell }),
         publisher: Arc::new(recording::RunnerPublisher),
     }
@@ -1152,7 +1197,10 @@ fn main() -> anyhow::Result<()> {
     let registry: Arc<dyn snapline_services::uploads::DestinationSource> = Arc::new(
         snapline_services::destinations::Registry::new(&services, secrets.clone())
             .with_dialog(Arc::new(SxcuFileDialog))
-            .with_sftp(host_keys, Arc::new(HostKeyDialog)),
+            .with_sftp(host_keys, Arc::new(HostKeyDialog))
+            .with_prompter(Arc::new(snapline_ui::prompt::UiPrompter::new(
+                snapline_win::theme::is_light,
+            ))),
     );
     let upload_destinations = registry.clone();
     let files = Arc::new(upload_files::HistoryFileSource::new(
@@ -1262,13 +1310,12 @@ fn main() -> anyhow::Result<()> {
     )?;
 
     let shell = Shell::new();
-    let gatherer = Arc::new(Gatherer::start(gather::QUIET, {
+    gather::install(Gatherer::start(gather::QUIET, {
         let shell = shell.clone();
         move |paths| upload_gathered(&shell, paths)
-    })?);
+    })?)?;
     main_loop::init({
         let shell = shell.clone();
-        let gatherer = gatherer.clone();
         move |argv| {
             tracing::info!(?argv, "second instance started");
             let forwarded = Args::parse_forwarded(&argv);
@@ -1277,7 +1324,7 @@ fn main() -> anyhow::Result<()> {
                 return;
             }
             if !forwarded.files.is_empty() {
-                gatherer.offer(forwarded.files.into_iter().map(PathBuf::from).collect());
+                gather::offer(forwarded.files.into_iter().map(PathBuf::from).collect());
                 return;
             }
             tray::handle_second_instance(&shell, &argv);
@@ -1332,6 +1379,7 @@ fn main() -> anyhow::Result<()> {
         .with_prtsc_registry(Arc::new(PrtscPort))
         .with_notifier(Arc::new(ToastNotifier));
     shell.set_services(services.clone());
+    snapline_services::watch::start(services.clone())?;
     snapline_services::recording::install_ports(recording_ports(
         shell.clone(),
         worker_handle.clone(),
@@ -1389,7 +1437,7 @@ fn main() -> anyhow::Result<()> {
             open_budget_window(&shell, window);
         }
     }
-    gatherer.offer(
+    gather::offer(
         Args::parse_forwarded(&argv)
             .files
             .into_iter()
@@ -1555,6 +1603,7 @@ mod recording_desktop_tests {
             frame_rate: VideoFrameRate::Fps30,
             quality: VideoQuality::High,
             audio: Vec::new(),
+            cursor: true,
         })
         .expect("recording command");
         let mut running = RunningFfmpeg::start(command).expect("start FFmpeg");

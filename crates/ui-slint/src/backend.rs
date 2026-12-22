@@ -403,6 +403,17 @@ impl Backend {
         Ok(self.services.upload().handle(req)?)
     }
 
+    pub fn add_watch_folder(&self, folder: &str) -> anyhow::Result<()> {
+        Ok(snapline_services::watch::add(
+            &self.services,
+            std::path::Path::new(folder),
+        )?)
+    }
+
+    pub fn remove_watch_folder(&self, folder: &str) -> anyhow::Result<()> {
+        Ok(snapline_services::watch::remove(&self.services, folder)?)
+    }
+
     pub fn run_action(&self, action: &str) -> anyhow::Result<()> {
         self.host.run_action(action).map_err(anyhow::Error::msg)
     }
@@ -670,6 +681,7 @@ mod tests {
             destination_kind("sftp").ok(),
             Some(DestinationKindDto::Sftp)
         );
+        assert_eq!(destination_kind("ftp").ok(), Some(DestinationKindDto::Ftp));
         assert_eq!(
             destination_kind("custom").ok(),
             Some(DestinationKindDto::Custom)

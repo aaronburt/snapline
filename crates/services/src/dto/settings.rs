@@ -47,6 +47,7 @@ pub struct GeneralDto {
     pub click_to_preview: bool,
     pub notifications: bool,
     pub save_folder: String,
+    pub watch_folders: Vec<String>,
     pub subfolders: SubfoldersDto,
     pub image_format: ImageFormatDto,
     pub lossy_quality: u8,
@@ -122,6 +123,9 @@ pub struct CaptureDto {
     pub record_microphone: bool,
     pub microphone_device: String,
     pub recording_border: bool,
+    pub record_cursor: bool,
+    pub record_delay: CaptureDelayDto,
+    pub record_limit: store::capture::RecordLimit,
     pub ffmpeg_path: Option<String>,
     pub gif_frame_rate: GifFrameRateDto,
     pub gif_max_width: GifMaxWidthDto,
@@ -324,6 +328,7 @@ impl From<&store::General> for GeneralDto {
             click_to_preview: value.click_to_preview,
             notifications: value.notifications,
             save_folder: value.save_folder.clone(),
+            watch_folders: value.watch_folders.clone(),
             subfolders: SubfoldersDto::from(value.subfolders),
             image_format: ImageFormatDto::from(value.image_format),
             lossy_quality: value.lossy_quality,
@@ -415,6 +420,9 @@ impl From<&store::Capture> for CaptureDto {
             record_microphone: value.record_microphone,
             microphone_device: value.microphone_device.clone(),
             recording_border: value.recording_border,
+            record_cursor: value.record_cursor,
+            record_delay: CaptureDelayDto::from(value.record_delay),
+            record_limit: value.record_limit,
             ffmpeg_path: value
                 .ffmpeg_path
                 .as_ref()

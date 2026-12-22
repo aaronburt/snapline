@@ -30,7 +30,15 @@ pub fn layers<'a>(shapes: impl Iterator<Item = &'a Shape>, area: Rect) -> Layers
     let (under, over) = shapes
         .into_iter()
         .filter(|shape| !matches!(shape, Shape::Spotlight { .. }))
-        .partition(|shape| matches!(shape, Shape::Blur { .. } | Shape::Redact { .. }));
+        .partition(|shape| {
+            matches!(
+                shape,
+                Shape::Blur { .. }
+                    | Shape::Smooth { .. }
+                    | Shape::Redact { .. }
+                    | Shape::Eraser { .. }
+            )
+        });
     Layers {
         under,
         dim: spotlight_dim(area, &holes),

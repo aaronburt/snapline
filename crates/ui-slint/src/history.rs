@@ -1033,7 +1033,7 @@ impl HistoryController {
         let configured: Vec<HistoryDestOption> = self
             .destinations
             .iter()
-            .filter(|dest| dest.configured)
+            .filter(|dest| dest.configured && dest.uploads_files)
             .map(|dest| HistoryDestOption {
                 id: dest.id.clone().into(),
                 name: dest.name.clone().into(),
@@ -2855,6 +2855,8 @@ mod tests {
             error_message: None,
             headers: Vec::new(),
             imported_from_sxcu: false,
+            uploads_files: true,
+            shortens_links: false,
             host: None,
             port: None,
             username: None,
@@ -2863,6 +2865,7 @@ mod tests {
             remote_folder: None,
             password_saved: false,
             passphrase_saved: false,
+            security: None,
             warnings: Vec::new(),
         };
         assert_eq!(host_label("s3", &[]), "Amazon S3");
