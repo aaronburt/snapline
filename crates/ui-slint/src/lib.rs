@@ -1,5 +1,6 @@
 pub mod backend;
 mod destination_form;
+mod hash;
 mod history;
 pub mod host;
 mod labels;
@@ -1101,6 +1102,7 @@ pub(crate) fn create_window_with_cache(
         .and_then(|v| v.parse::<i64>().ok());
     history_handle.start_initial(&backend, initial_select);
     tools::wire(&app, backend.clone(), history_handle.clone());
+    hash::wire(&app, backend.clone());
 
     let w = app.global::<WorkflowState>();
     let (b, wk) = (backend.clone(), weak.clone());

@@ -109,6 +109,14 @@ pub(crate) const TOOL_CATALOGUE: &[ToolCatalogEntry] = &[
         action: "panel:convert",
         keywords: "convert gif webm mp4 encode ffmpeg",
     },
+    ToolCatalogEntry {
+        id: "tool_hash",
+        name: "Hash checker",
+        description: "Get a file's checksums and compare one with a published value.",
+        icon: "hash",
+        action: "panel:hash",
+        keywords: "checksum verify md5 sha1 sha256 sha512 crc32",
+    },
 ];
 
 pub(crate) fn matches_tool_query(entry: &ToolCatalogEntry, query: &str) -> bool {
@@ -1409,6 +1417,11 @@ fn open_panel_inner(
             ts.set_active_panel("convert".into());
             ts.set_convert_error("".into());
             refresh_history_choices(app, backend);
+        }
+        "hash" => {
+            ts.set_active_panel("hash".into());
+            ts.set_hash_error("".into());
+            ts.set_hash_notice("".into());
         }
         _ => {
             ts.set_active_panel("".into());

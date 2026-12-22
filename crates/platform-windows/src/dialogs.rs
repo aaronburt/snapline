@@ -10,8 +10,9 @@ use windows::Win32::System::Com::{
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
     FileOpenDialog, FileSaveDialog, IFileOpenDialog, IFileSaveDialog, IShellItem, IShellItemArray,
-    SHCreateItemFromParsingName, FOS_ALLOWMULTISELECT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM,
-    FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+    SHCreateItemFromParsingName, FILEOPENDIALOGOPTIONS, FOS_ALLOWMULTISELECT, FOS_FILEMUSTEXIST,
+    FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS,
+    SIGDN_FILESYSPATH,
 };
 
 #[derive(Debug, Error)]
@@ -35,6 +36,14 @@ pub enum DialogError {
 }
 
 pub fn pick_files() -> Result<Vec<PathBuf>, DialogError> {
+    open_files("Choose files to upload", FOS_ALLOWMULTISELECT)
+}
+
+pub fn pick_file(title: &str) -> Result<Option<PathBuf>, DialogError> {
+    Ok(open_files(title, Default::default())?.into_iter().next())
+}
+
+fn open_files(title: &str, extra: FILEOPENDIALOGOPTIONS) -> Result<Vec<PathBuf>, DialogError> {
     let _com = Com::start().map_err(DialogError::FilesOpen)?;
     let dialog: IFileOpenDialog =
         // SAFETY: FileOpenDialog is a registered COM class and the returned interface owns a reference.
@@ -42,12 +51,11 @@ pub fn pick_files() -> Result<Vec<PathBuf>, DialogError> {
             .map_err(DialogError::FilesOpen)?;
     // SAFETY: the interface is live for the duration of the call.
     let options = unsafe { dialog.GetOptions() }.map_err(DialogError::FilesOpen)?;
-    let options = options | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST;
+    let options = options | extra | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST;
     // SAFETY: the interface is live and `options` is a valid FILEOPENDIALOGOPTIONS value.
     unsafe { dialog.SetOptions(options) }.map_err(DialogError::FilesOpen)?;
     // SAFETY: the title string outlives the call and the interface is live.
-    unsafe { dialog.SetTitle(&HSTRING::from("Choose files to upload")) }
-        .map_err(DialogError::FilesOpen)?;
+    unsafe { dialog.SetTitle(&HSTRING::from(title)) }.map_err(DialogError::FilesOpen)?;
     // SAFETY: the dialog is shown with no owner window, so no parent handle is borrowed.
     match unsafe { dialog.Show(None) } {
         Ok(()) => {}
