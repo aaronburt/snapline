@@ -34,6 +34,7 @@ export component GeneralPage inherits VerticalLayout {
     property <bool> show-startup: SettingsState.text-matches("Startup", "", root.filter)
         || launch-visible || minimise-visible || tray-click-visible || notifications-visible;
 
+    property <bool> watch-visible: SettingsState.text-matches("Watch folders", "New files that appear in these folders are uploaded", root.filter);
     property <bool> folder-visible: SettingsState.text-matches("Save captures to", "Captures are kept on this PC even after they are uploaded", root.filter);
     property <bool> subfolders-visible: SettingsState.text-matches("Subfolders", "Organise saved files automatically", root.filter);
     property <bool> format-visible: SettingsState.text-matches("Image format", "PNG is lossless; the others are smaller", root.filter);
@@ -138,6 +139,15 @@ export component GeneralPage inherits VerticalLayout {
             Range { lo: 40; hi: 100; unit: "%"; value: SettingsState.lossy-quality;
                 disabled: SettingsState.image-format == "PNG";
                 changed(v) => { SettingsState.update-number("general.lossy_quality", v); } } }
+    }
+
+    if watch-visible: Section {
+        heading: "Watch folders";
+        caption: "New files that appear in these folders are uploaded. Files already there are left alone.";
+        Row { icon: Icons.folder; title: "Folders"; description: SettingsState.watch-folders.length == 0 ? "No folders are watched" : "Subfolders are not watched";
+            Button { label: "Add folder…"; clicked => { SettingsState.add-watch-folder(); } } }
+        for folder in SettingsState.watch-folders: Row { icon: Icons.folder; title: folder; description: "";
+            Button { label: "Remove"; clicked => { SettingsState.remove-watch-folder(folder); } } }
     }
 
     if naming-visible: Section {

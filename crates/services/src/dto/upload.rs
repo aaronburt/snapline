@@ -69,6 +69,9 @@ pub enum UploadReq {
     List,
     LastLink,
     PickAndUpload,
+    UploadWatched {
+        paths: Vec<String>,
+    },
     UploadPaths {
         paths: Vec<String>,
     },

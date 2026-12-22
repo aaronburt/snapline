@@ -27,11 +27,13 @@ pub mod recording;
 pub mod saver;
 pub mod settings;
 pub mod shell_actions;
+pub(crate) mod text_file;
 pub mod thumbs;
 pub mod tools;
 pub mod uninstall;
 pub mod upload_journal;
 pub mod uploads;
+pub mod watch;
 pub mod worker;
 pub mod workflow_runner;
 pub mod workflows;
@@ -285,6 +287,10 @@ impl Services {
         if protected_capture_path
             || object.contains_key("programs")
             || object.contains_key("watch_folders")
+            || object
+                .get("general")
+                .and_then(serde_json::Value::as_object)
+                .is_some_and(|general| general.contains_key("watch_folders"))
         {
             return Err(ServiceError::Invalid(
                 "Choose protected file paths with their native picker.".to_owned(),
