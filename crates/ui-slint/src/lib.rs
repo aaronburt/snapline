@@ -330,6 +330,7 @@ fn apply_settings(s: &SettingsState, v: &Value, mics: Vec<String>, monitors: &[M
     let hotkeys = &v["hotkeys"];
 
     s.set_launch_at_sign_in(bool_of(&general["launchAtSignin"]));
+    s.set_explorer_menu(bool_of(&general["explorerMenu"]));
     s.set_start_minimised(bool_of(&general["startMinimised"]));
     s.set_tray_click_capture(bool_of(&general["trayClickCapture"]));
     s.set_click_to_preview(bool_of(&general["clickToPreview"]));
