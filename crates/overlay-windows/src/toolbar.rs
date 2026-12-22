@@ -1,8 +1,10 @@
+use snapline_core::annotate::{Font, TextSize};
 use snapline_core::geometry::{Point, Px, Rect};
 use snapline_core::overlay::Tool;
 
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::ID2D1DeviceContext5;
+use windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_SEMI_BOLD;
 
 use crate::d2d::{self, Gpu};
 use crate::icons::{self, Icon, IconCache};
@@ -21,11 +23,140 @@ pub(crate) const SWATCH_SIZE: f32 = 18.0;
 pub(crate) const SEPARATOR_HEIGHT: f32 = 22.0;
 pub(crate) const SEPARATOR_MARGIN: f32 = 6.0;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct DrawOptions {
+    pub fill: Option<AnnotationColour>,
+    pub square: bool,
+    pub font: Font,
+}
+
+impl DrawOptions {
+    pub(crate) fn apply(&mut self, action: ToolbarAction) {
+        match action {
+            ToolbarAction::Fill(fill) => self.fill = fill,
+            ToolbarAction::Square(square) => self.square = square,
+            ToolbarAction::Size(size) => self.font.size = size,
+            ToolbarAction::Bold => self.font.bold = !self.font.bold,
+            ToolbarAction::Italic => self.font.italic = !self.font.italic,
+            _ => {}
+        }
+    }
+
+    pub(crate) fn is_selected(self, action: ToolbarAction) -> bool {
+        match action {
+            ToolbarAction::Fill(fill) => self.fill == fill,
+            ToolbarAction::Square(square) => self.square == square,
+            ToolbarAction::Size(size) => self.font.size == size,
+            ToolbarAction::Bold => self.font.bold,
+            ToolbarAction::Italic => self.font.italic,
+            _ => false,
+        }
+    }
+}
+
+pub(crate) fn options_for(tool: Tool) -> Vec<ToolbarAction> {
+    let fills = std::iter::once(None)
+        .chain(AnnotationColour::ALL.map(Some))
+        .map(ToolbarAction::Fill);
+    let text = TextSize::ALL
+        .map(ToolbarAction::Size)
+        .into_iter()
+        .chain([ToolbarAction::Bold, ToolbarAction::Italic]);
+    match tool {
+        Tool::Rect => fills
+            .chain([ToolbarAction::Square(false), ToolbarAction::Square(true)])
+            .collect(),
+        Tool::Ellipse => fills.collect(),
+        Tool::Balloon => fills.chain(text).collect(),
+        Tool::Text => text.collect(),
+        _ => Vec::new(),
+    }
+}
+
+const fn option_width(action: ToolbarAction) -> f32 {
+    match action {
+        ToolbarAction::Fill(None) => 56.0,
+        ToolbarAction::Square(_) => 66.0,
+        _ => COLOUR_SIZE,
+    }
+}
+
+const fn option_group(action: ToolbarAction) -> u8 {
+    match action {
+        ToolbarAction::Fill(_) => 0,
+        ToolbarAction::Square(_) => 1,
+        ToolbarAction::Size(_) => 2,
+        _ => 3,
+    }
+}
+
+pub(crate) fn add_options(toolbar: &mut Toolbar, actions: &[ToolbarAction], scale: f32) {
+    if actions.is_empty() {
+        return;
+    }
+    let scale = signed(scale);
+    let pad = TOOLBAR_PADDING * scale;
+    let gap = TOOLBAR_GAP * scale;
+    let height = TOOLBAR_HEIGHT * scale;
+    let mut offsets = Vec::with_capacity(actions.len());
+    let mut x = 0.0_f32;
+    let mut group = None;
+    for &action in actions {
+        if let Some(previous) = group {
+            x += gap;
+            if previous != option_group(action) {
+                x += SEPARATOR_MARGIN * 2.0 * scale;
+            }
+        }
+        group = Some(option_group(action));
+        let width = option_width(action) * scale;
+        offsets.push((action, x, width));
+        x += width;
+    }
+    let old = toolbar.rect;
+    let width = (old.width.get() as f32).max(x + pad * 2.0);
+    let left = old.x.get() as f32 - (width - old.width.get() as f32) / 2.0;
+    let start = left + (width - x) / 2.0;
+    let top = old.bottom().get() as f32 - pad + gap;
+    for (action, offset, button_width) in offsets {
+        toolbar.buttons.push(Button {
+            action,
+            rect: make_rect(start + offset, top, button_width, height),
+        });
+    }
+    toolbar.rect = make_rect(
+        left,
+        old.y.get() as f32,
+        width,
+        old.height.get() as f32 + height + gap,
+    );
+}
+
+const fn option_label(action: ToolbarAction) -> &'static str {
+    match action {
+        ToolbarAction::Fill(None) => "No fill",
+        ToolbarAction::Square(false) => "Rounded",
+        ToolbarAction::Square(true) => "Square",
+        ToolbarAction::Size(TextSize::Small) => "S",
+        ToolbarAction::Size(TextSize::Medium) => "M",
+        ToolbarAction::Size(TextSize::Large) => "L",
+        ToolbarAction::Size(TextSize::Huge) => "XL",
+        ToolbarAction::Bold => "B",
+        ToolbarAction::Italic => "I",
+        _ => "",
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ToolbarAction {
     Tool(Tool),
     Colour(AnnotationColour),
     Stroke(StrokeSize),
+    Fill(Option<AnnotationColour>),
+    Square(bool),
+    Size(TextSize),
+    Bold,
+    Italic,
     Undo,
     Redo,
     Copy,
@@ -71,6 +202,21 @@ impl ToolbarAction {
             Self::Tool(tool) => tool_name(tool),
             Self::Colour(colour) => colour.name(),
             Self::Stroke(stroke) => stroke.name(),
+            Self::Fill(None) => "No fill",
+            Self::Fill(Some(AnnotationColour::Red)) => "Red fill",
+            Self::Fill(Some(AnnotationColour::Orange)) => "Orange fill",
+            Self::Fill(Some(AnnotationColour::Yellow)) => "Yellow fill",
+            Self::Fill(Some(AnnotationColour::Green)) => "Green fill",
+            Self::Fill(Some(AnnotationColour::Blue)) => "Blue fill",
+            Self::Fill(Some(AnnotationColour::White)) => "White fill",
+            Self::Square(false) => "Rounded corners",
+            Self::Square(true) => "Square corners",
+            Self::Size(TextSize::Small) => "Small text",
+            Self::Size(TextSize::Medium) => "Medium text",
+            Self::Size(TextSize::Large) => "Large text",
+            Self::Size(TextSize::Huge) => "Extra large text",
+            Self::Bold => "Bold",
+            Self::Italic => "Italic",
             Self::Undo => "Undo",
             Self::Redo => "Redo",
             Self::Copy => "Copy to clipboard",
@@ -94,6 +240,7 @@ impl ToolbarAction {
             }
             Self::Undo if !state.can_undo => String::from("Undo, unavailable"),
             Self::Redo if !state.can_redo => String::from("Redo, unavailable"),
+            _ if state.options.is_selected(self) => format!("{}, selected", self.label()),
             _ => String::from(self.label()),
         }
     }
@@ -141,6 +288,7 @@ pub(crate) struct ToolbarState {
     pub tool: Tool,
     pub colour: AnnotationColour,
     pub stroke: StrokeSize,
+    pub options: DrawOptions,
     pub can_undo: bool,
     pub can_redo: bool,
     pub focus: Option<usize>,
@@ -616,6 +764,45 @@ fn draw_button(
                 },
             );
         }
+        ToolbarAction::Fill(_)
+        | ToolbarAction::Square(_)
+        | ToolbarAction::Size(_)
+        | ToolbarAction::Bold
+        | ToolbarAction::Italic => {
+            let active = state.options.is_selected(button.action);
+            if active {
+                d2d::fill_round(
+                    context,
+                    rect_f(x, y, width, height),
+                    5.0 * scale,
+                    palette.accent_soft,
+                );
+            }
+            if let ToolbarAction::Fill(Some(colour)) = button.action {
+                let side = SWATCH_SIZE * scale;
+                d2d::fill_round(
+                    context,
+                    rect_f(centre_x - side / 2.0, centre_y - side / 2.0, side, side),
+                    3.0 * scale,
+                    colour.rgba(palette),
+                );
+            } else if let Some(format) = gpu.text.format(
+                &gpu.write,
+                12.0 * scale,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                false,
+            ) {
+                let label = option_label(button.action);
+                let text_width = d2d::measure(&gpu.write, &format, label);
+                d2d::draw_text(
+                    context,
+                    &format,
+                    label,
+                    rect_f(centre_x - text_width / 2.0, y, text_width + 1.0, height),
+                    if active { palette.accent } else { palette.text },
+                );
+            }
+        }
         ToolbarAction::Undo => {
             icons::draw(
                 icons,
@@ -918,6 +1105,34 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_with_options_gets_a_row_under_the_toolbar() {
+        let mut toolbar = layout(0, monitor(), 1.0, 47.0, true, true);
+        let before = toolbar.clone();
+        add_options(&mut toolbar, &options_for(Tool::Pen), 1.0);
+        assert_eq!(toolbar, before);
+        add_options(&mut toolbar, &options_for(Tool::Balloon), 1.0);
+        assert!(toolbar.rect.height > before.rect.height);
+        assert_eq!(toolbar.buttons.len(), before.buttons.len() + 7 + 4 + 2);
+        for (index, button) in toolbar.buttons.iter().enumerate() {
+            assert!(toolbar.rect.contains_rect(button.rect));
+            for other in toolbar.buttons.iter().skip(index + 1) {
+                assert_eq!(button.rect.intersection(other.rect), None);
+            }
+        }
+    }
+
+    #[test]
+    fn options_change_only_what_was_clicked() {
+        let mut options = DrawOptions::default();
+        options.apply(ToolbarAction::Fill(Some(AnnotationColour::Blue)));
+        options.apply(ToolbarAction::Bold);
+        assert_eq!(options.fill, Some(AnnotationColour::Blue));
+        assert!(!options.font.bold);
+        assert!(!options.square);
+        assert!(options.is_selected(ToolbarAction::Size(TextSize::Medium)));
+    }
+
+    #[test]
     fn hit_testing_separates_buttons_padding_and_outside() {
         let toolbar = layout(0, monitor(), 1.0, 47.0, true, true);
         let Some(first) = toolbar.buttons.first() else {
@@ -937,6 +1152,7 @@ mod tests {
             tool: Tool::Highlighter,
             colour: AnnotationColour::Yellow,
             stroke: StrokeSize::Medium,
+            options: DrawOptions::default(),
             can_undo: false,
             can_redo: true,
             focus: None,

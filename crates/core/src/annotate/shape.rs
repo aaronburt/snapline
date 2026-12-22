@@ -129,15 +129,85 @@ impl Weight {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TextSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+    Huge,
+}
+
+impl TextSize {
+    pub const ALL: [Self; 4] = [Self::Small, Self::Medium, Self::Large, Self::Huge];
+
+    pub const fn px(self) -> Px {
+        match self {
+            Self::Small => Px(11),
+            Self::Medium => TEXT_SIZE,
+            Self::Large => Px(24),
+            Self::Huge => Px(36),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Font {
+    pub size: TextSize,
+    pub bold: bool,
+    pub italic: bool,
+}
+
+impl Font {
+    pub const DEFAULT: Self = Self {
+        size: TextSize::Medium,
+        bold: true,
+        italic: false,
+    };
+}
+
+impl Default for Font {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Style {
     pub colour: Colour,
     pub weight: Weight,
+    pub fill: Option<Colour>,
+    pub square: bool,
+    pub font: Font,
 }
 
 impl Style {
     pub const fn new(colour: Colour, weight: Weight) -> Self {
-        Self { colour, weight }
+        Self {
+            colour,
+            weight,
+            fill: None,
+            square: false,
+            font: Font::DEFAULT,
+        }
+    }
+
+    pub const fn corner_radius(self) -> Px {
+        if self.square {
+            Px::ZERO
+        } else {
+            CORNER_RADIUS
+        }
+    }
+
+    pub fn text_on_fill(self) -> Rgba {
+        match self.fill {
+            Some(fill) if fill == self.colour => match fill {
+                Colour::White | Colour::Yellow => Rgba::BLACK,
+                _ => Rgba::WHITE,
+            },
+            _ => self.colour.rgba(),
+        }
     }
 
     pub const fn width(self) -> Px {
@@ -155,10 +225,7 @@ impl Style {
 
 impl Default for Style {
     fn default() -> Self {
-        Self {
-            colour: Colour::Red,
-            weight: Weight::Medium,
-        }
+        Self::new(Colour::Red, Weight::Medium)
     }
 }
 
@@ -297,6 +364,7 @@ pub enum Shape {
         origin: Point,
         text: String,
         colour: Colour,
+        font: Font,
     },
     Step {
         center: Point,
@@ -388,7 +456,15 @@ impl Shape {
             origin,
             text: text.into(),
             colour,
+            font: Font::DEFAULT,
         }
+    }
+
+    pub fn with_font(mut self, value: Font) -> Self {
+        if let Self::Text { font, .. } = &mut self {
+            *font = value;
+        }
+        self
     }
 
     pub const fn step(center: Point, number: u32, colour: Colour) -> Self {
@@ -442,8 +518,12 @@ impl Shape {
             | Self::Eraser { rect, .. } => *rect,
             Self::Cursor { origin } => cursor_rect(*origin),
             Self::Balloon {
-                rect, tail, text, ..
-            } => balloon_box(*rect, text).union(Rect::from_points(*tail, *tail)),
+                rect,
+                tail,
+                text,
+                style,
+            } => balloon_box(*rect, text, style.font.size.px())
+                .union(Rect::from_points(*tail, *tail)),
             Self::Line { tail, tip, style } => inflate(
                 Rect::from_points(*tail, *tip),
                 half(style.width()).max(LINE_REACH),
@@ -469,7 +549,9 @@ impl Shape {
             Self::Pen { points, style } | Self::Highlight { points, style } => {
                 points_bounds(points, half(style.width()))
             }
-            Self::Text { origin, text, .. } => label_rect(*origin, text),
+            Self::Text {
+                origin, text, font, ..
+            } => label_rect(*origin, text, font.size.px()),
             Self::Step { center, .. } => step_rect(*center),
         }
     }
@@ -556,10 +638,12 @@ impl Shape {
                 origin,
                 text,
                 colour,
+                font,
             } => Self::Text {
                 origin: point(origin),
                 text,
                 colour,
+                font,
             },
             Self::Step {
                 center,
@@ -662,10 +746,12 @@ impl Shape {
                 origin,
                 text,
                 colour,
+                font,
             } => Self::Text {
                 origin: scale_point(origin),
                 text,
                 colour,
+                font,
             },
             Self::Step {
                 center,
@@ -696,10 +782,13 @@ impl Shape {
             },
             Self::Pen { points, .. } => Self::Pen { points, style },
             Self::Highlight { points, .. } => Self::Highlight { points, style },
-            Self::Text { origin, text, .. } => Self::Text {
+            Self::Text {
+                origin, text, font, ..
+            } => Self::Text {
                 origin,
                 text,
                 colour: style.colour,
+                font,
             },
             Self::Step { center, number, .. } => Self::Step {
                 center,
@@ -730,10 +819,16 @@ impl Shape {
 
     pub fn with_text(self, value: impl Into<String>) -> Option<Self> {
         match self {
-            Self::Text { origin, colour, .. } => Some(Self::Text {
+            Self::Text {
+                origin,
+                colour,
+                font,
+                ..
+            } => Some(Self::Text {
                 origin,
                 text: value.into(),
                 colour,
+                font,
             }),
             Self::Balloon {
                 rect, tail, style, ..
@@ -779,17 +874,17 @@ pub fn points_bounds(points: &[Point], padding: Px) -> Rect {
     inflate(Rect::from_edges(left, top, right, bottom), padding)
 }
 
-pub fn balloon_box(rect: Rect, text: &str) -> Rect {
+pub fn balloon_box(rect: Rect, text: &str, size: Px) -> Rect {
     if text.is_empty() {
         return rect;
     }
-    let lines = text_size(text, TEXT_SIZE);
+    let lines = text_size(text, size);
     let longest = text
         .split('\n')
         .map(|line| line.trim_end_matches('\r').chars().count())
         .max()
         .unwrap_or(0) as i32;
-    let needed = Size::new(Px(longest * text_advance(TEXT_SIZE)), lines.height);
+    let needed = Size::new(Px(longest * text_advance(size)), lines.height);
     Rect::new(
         rect.x,
         rect.y,
@@ -827,7 +922,9 @@ pub const fn step_rect(center: Point) -> Rect {
 }
 
 pub const fn text_scale(size: Px) -> i32 {
-    if size.0 >= 12 {
+    if size.0 >= 24 {
+        size.0 / 8
+    } else if size.0 >= 12 {
         2
     } else {
         1
@@ -851,8 +948,8 @@ pub fn text_size(text: &str, size: Px) -> Size {
     )
 }
 
-pub fn label_rect(origin: Point, text: &str) -> Rect {
-    let text = text_size(text, TEXT_SIZE);
+pub fn label_rect(origin: Point, text: &str, size: Px) -> Rect {
+    let text = text_size(text, size);
     Rect::new(
         origin.x,
         origin.y,
