@@ -157,6 +157,8 @@ pub enum Step {
         width: u32,
     },
     ConfirmUpload,
+    ChooseTasks,
+    ShowLinkWindow,
 }
 
 impl Step {
@@ -189,6 +191,8 @@ impl Step {
             Self::RunProgram { .. } => "Run program",
             Self::SaveThumbnail { .. } => "Save thumbnail",
             Self::ConfirmUpload => "Confirm upload",
+            Self::ChooseTasks => "Choose tasks",
+            Self::ShowLinkWindow => "Show link window",
         }
     }
 
@@ -284,6 +288,8 @@ mod tests {
             ),
             (Step::SaveThumbnail { width: 200 }, "Save thumbnail"),
             (Step::ConfirmUpload, "Confirm upload"),
+            (Step::ChooseTasks, "Choose tasks"),
+            (Step::ShowLinkWindow, "Show link window"),
         ];
         for (step, label) in steps {
             assert_eq!(step.label(), label);

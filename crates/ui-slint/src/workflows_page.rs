@@ -44,6 +44,8 @@ pub const STEP_CHOICES: &[(&str, &str)] = &[
     ("run_program", "Run program"),
     ("save_thumbnail", "Save thumbnail"),
     ("confirm_upload", "Confirm upload"),
+    ("choose_tasks", "Choose tasks"),
+    ("show_link_window", "Show link window"),
 ];
 
 const CAPTURE_KINDS: &[(CaptureStepKindDto, &str)] = &[
@@ -138,6 +140,8 @@ pub fn step_label(step: &StepDto) -> &'static str {
         StepDto::RunProgram { .. } => "Run program",
         StepDto::SaveThumbnail { .. } => "Save thumbnail",
         StepDto::ConfirmUpload => "Confirm upload",
+        StepDto::ChooseTasks => "Choose tasks",
+        StepDto::ShowLinkWindow => "Show link window",
     }
 }
 
@@ -179,6 +183,8 @@ pub fn step_icon(step: &StepDto) -> &'static str {
         StepDto::RunProgram { .. } => "code",
         StepDto::SaveThumbnail { .. } => "image",
         StepDto::ConfirmUpload => "upload",
+        StepDto::ChooseTasks => "list",
+        StepDto::ShowLinkWindow => "window",
     }
 }
 
@@ -217,6 +223,8 @@ fn new_step(choice: &str) -> Option<StepDto> {
             width: DEFAULT_THUMBNAIL_WIDTH,
         },
         "confirm_upload" => StepDto::ConfirmUpload,
+        "choose_tasks" => StepDto::ChooseTasks,
+        "show_link_window" => StepDto::ShowLinkWindow,
         "run_program" => StepDto::RunProgram {
             program: String::new(),
             args: String::new(),

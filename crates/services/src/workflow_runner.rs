@@ -10,8 +10,8 @@ use snapline_core::media::{classify, content_type};
 use snapline_core::ports::{Clipboard, ClipboardError, Clock, Notifier, Ocr, Sound};
 use snapline_core::workflow::{
     self, AnnotatePort, CaptureKind, CapturePort, DesktopPort, GifPort, RecordKind, RecordPort,
-    Recorded, RunContext, RunError, RunReport, SavePort, SaveRequest, Step, TextPort, UploadId,
-    UploadPort, UploadRequest, Uploaded, Workflow, WorkflowError,
+    Recorded, RunContext, RunError, RunReport, SavePort, SaveRequest, Step, TaskChoice, TextPort,
+    UploadId, UploadPort, UploadRequest, Uploaded, Workflow, WorkflowError,
 };
 use snapline_store::settings::uploads::DestinationRef;
 use snapline_store::settings::workflows::default_workflow;
@@ -136,6 +136,14 @@ impl DesktopPort for UnavailableDesktop {
     }
 
     fn confirm_upload(&self) -> Result<bool, WorkflowError> {
+        Err(WorkflowError::NotAvailableYet)
+    }
+
+    fn choose_tasks(&self, _tasks: &[TaskChoice]) -> Result<Option<Vec<usize>>, WorkflowError> {
+        Err(WorkflowError::NotAvailableYet)
+    }
+
+    fn show_link(&self, _link: &str, _copies: &[(&str, String)]) -> Result<(), WorkflowError> {
         Err(WorkflowError::NotAvailableYet)
     }
 }
@@ -1252,6 +1260,16 @@ mod tests {
         fn confirm_upload(&self) -> Result<bool, WorkflowError> {
             self.log("confirm");
             Ok(true)
+        }
+
+        fn choose_tasks(&self, _tasks: &[TaskChoice]) -> Result<Option<Vec<usize>>, WorkflowError> {
+            self.log("choose");
+            Ok(None)
+        }
+
+        fn show_link(&self, link: &str, _copies: &[(&str, String)]) -> Result<(), WorkflowError> {
+            self.log(format!("window:{link}"));
+            Ok(())
         }
     }
 

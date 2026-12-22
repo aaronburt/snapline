@@ -10,6 +10,7 @@ use crate::image::Image;
 use crate::link_format::LinkFormat;
 use crate::ports::{Clipboard, Clock, Notifier, Sound};
 
+mod choose;
 mod run;
 mod step;
 
@@ -44,7 +45,11 @@ impl Step {
     pub const fn needs_link(&self) -> bool {
         matches!(
             self,
-            Self::CopyLink { .. } | Self::OpenLink | Self::ShowQrCode | Self::ShareLink { .. }
+            Self::CopyLink { .. }
+                | Self::OpenLink
+                | Self::ShowQrCode
+                | Self::ShareLink { .. }
+                | Self::ShowLinkWindow
         )
     }
 
@@ -141,7 +146,12 @@ impl Workflow {
                     step: Some(index),
                     error: ValidationError::CopyLinkWithoutUpload,
                 }),
-                Step::OpenLink | Step::ShowQrCode | Step::ShareLink { .. } if !uploaded => {
+                Step::OpenLink
+                | Step::ShowQrCode
+                | Step::ShareLink { .. }
+                | Step::ShowLinkWindow
+                    if !uploaded =>
+                {
                     violations.push(Violation {
                         step: Some(index),
                         error: ValidationError::LinkStepWithoutUpload,
@@ -276,6 +286,12 @@ pub trait GifPort {
     fn convert(&self, recording: &Path) -> Result<PathBuf, WorkflowError>;
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskChoice {
+    pub label: &'static str,
+    pub checked: bool,
+}
+
 pub trait DesktopPort {
     fn save_as(
         &self,
@@ -291,6 +307,8 @@ pub trait DesktopPort {
     fn open_url(&self, url: &str) -> Result<(), WorkflowError>;
     fn save_png(&self, image: &Image, path: &Path) -> Result<(), WorkflowError>;
     fn confirm_upload(&self) -> Result<bool, WorkflowError>;
+    fn choose_tasks(&self, tasks: &[TaskChoice]) -> Result<Option<Vec<usize>>, WorkflowError>;
+    fn show_link(&self, link: &str, copies: &[(&str, String)]) -> Result<(), WorkflowError>;
     fn run_program(&self, program: &str, args: &[String]) -> Result<(), WorkflowError>;
 }
 

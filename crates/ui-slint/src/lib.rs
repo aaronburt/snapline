@@ -1,6 +1,7 @@
 mod auto_capture;
 pub mod backend;
 mod destination_form;
+mod dialogs;
 mod hash;
 mod history;
 pub mod host;
