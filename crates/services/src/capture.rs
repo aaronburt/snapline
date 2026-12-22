@@ -12,6 +12,7 @@ use snapline_core::actions::ActionId;
 use snapline_core::geometry::{Point, Px, Rect};
 use snapline_core::ids::WindowId;
 use snapline_core::image::Image;
+use snapline_core::overlay::shape::{self, RegionShape};
 use snapline_core::overlay::SnapSet;
 use snapline_core::ports::{
     Clipboard, FrozenDesktop, FrozenMonitor, MagnifierSettings as CoreMagnifierSettings,
@@ -353,6 +354,53 @@ impl CaptureService {
         }))
     }
 
+    pub fn capture_shape(&self, shape: RegionShape) -> Result<CaptureOutcome, ServiceError> {
+        match self.shape_result(shape)? {
+            Some(shot) => self.copy(shot.image),
+            None => Ok(CaptureOutcome::Cancelled),
+        }
+    }
+
+    pub(crate) fn shape_result(&self, shape: RegionShape) -> Result<Option<Shot>, ServiceError> {
+        let settings = self.inner.context.capture_settings()?;
+        self.wait(settings.capture.capture_delay)?;
+        let desktop = self.freeze()?;
+        let request = OverlayRequest {
+            desktop: desktop.clone(),
+            annotate: false,
+            upload_on_finish: false,
+            snap: SnapSet::default(),
+            magnifier: magnifier(&settings),
+            full_screen_crosshair: settings.capture.fullscreen_crosshair,
+            theme: self.inner.context.overlay_theme(),
+        };
+        let result = match self.inner.overlay.select_shape(request, shape) {
+            Ok(result) => result,
+            Err(OverlayError::Cancelled) => return Ok(None),
+            Err(error) => return Err(ServiceError::Invalid(error.to_string())),
+        };
+        let source_app = self.app_at(result.selection.center());
+        let frozen = monitor_for(&desktop, result.monitor, result.selection.center())
+            .or_else(|| desktop.monitors.first())
+            .ok_or_else(no_monitor)?;
+        let (mut image, rect) = crop_to_monitor(frozen, result.selection)?;
+        match shape {
+            RegionShape::Rectangle => {}
+            RegionShape::Ellipse => shape::keep_ellipse(&mut image),
+            RegionShape::Freehand => {
+                shape::keep_polygon(&mut image, rect.origin(), &result.outline);
+            }
+        }
+        self.inner
+            .context
+            .capture_complete(&image, settings.capture.shutter_sound);
+        Ok(Some(Shot {
+            image,
+            source_app,
+            action: None,
+        }))
+    }
+
     pub fn capture_window(&self) -> Result<CaptureOutcome, ServiceError> {
         match self.window_image()? {
             Some(shot) => self.copy(shot.image),
@@ -614,6 +662,8 @@ pub enum CaptureRequestKind {
 
 enum Routed {
     MultiRegion,
+    Ellipse,
+    Freehand,
     Region,
     Window,
     Screen,
@@ -627,6 +677,8 @@ pub fn run(action: &ActionId, _services: &Services) -> Result<(), ServiceError> 
         "capture_screen" => Routed::Screen,
         "capture_last_region" => Routed::LastRegion,
         "capture_multi_region" => Routed::MultiRegion,
+        "capture_ellipse" => Routed::Ellipse,
+        "capture_freehand" => Routed::Freehand,
         _ => return Err(ServiceError::NotYet),
     };
     let service = installed()?;
@@ -636,6 +688,8 @@ pub fn run(action: &ActionId, _services: &Services) -> Result<(), ServiceError> 
         Routed::Screen => service.capture_screen()?,
         Routed::LastRegion => service.capture_last_region()?,
         Routed::MultiRegion => service.capture_multi_region()?,
+        Routed::Ellipse => service.capture_shape(RegionShape::Ellipse)?,
+        Routed::Freehand => service.capture_shape(RegionShape::Freehand)?,
     };
     match outcome {
         CaptureOutcome::Cancelled | CaptureOutcome::Copied { .. } => Ok(()),

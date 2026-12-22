@@ -490,9 +490,11 @@ impl Shape {
             | Self::FreehandArrow { style, .. }
             | Self::Balloon { style, .. }
             | Self::Magnify { style, .. } => Some(*style),
-            Self::Text { colour, .. } | Self::Step { colour, .. } => {
-                Some(Style::new(*colour, Weight::Medium))
-            }
+            Self::Text { colour, font, .. } => Some(Style {
+                font: *font,
+                ..Style::new(*colour, Weight::Medium)
+            }),
+            Self::Step { colour, .. } => Some(Style::new(*colour, Weight::Medium)),
             Self::Blur { .. }
             | Self::Redact { .. }
             | Self::Spotlight { .. }
@@ -782,13 +784,11 @@ impl Shape {
             },
             Self::Pen { points, .. } => Self::Pen { points, style },
             Self::Highlight { points, .. } => Self::Highlight { points, style },
-            Self::Text {
-                origin, text, font, ..
-            } => Self::Text {
+            Self::Text { origin, text, .. } => Self::Text {
                 origin,
                 text,
                 colour: style.colour,
-                font,
+                font: style.font,
             },
             Self::Step { center, number, .. } => Self::Step {
                 center,

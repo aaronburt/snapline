@@ -4,14 +4,17 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use anyhow::{bail, Context, Result};
-use image::{DynamicImage, ImageFormat, ImageReader};
+use image::{DynamicImage, ImageFormat, ImageReader, Rgba, RgbaImage};
 use slint::ComponentHandle;
+use snapline_services::dto::tool::{ConvertSource, ToolReq, ToolResp};
 
 use crate::backend::{spawn_bg, Backend};
 use crate::{SnaplineWindow, ToolsState};
 
 const MOST_PARTS: u32 = 50;
 const LONGEST_SIDE: u32 = 20_000;
+const MOST_SHEET_SIDE: u32 = 10;
+const SHEET_GAP: u32 = 8;
 
 pub(crate) fn wire(app: &SnaplineWindow, backend: Rc<Backend>) {
     let state = app.global::<ToolsState>();
@@ -51,6 +54,23 @@ pub(crate) fn wire(app: &SnaplineWindow, backend: Rc<Backend>) {
         );
     });
 
+    let (b, w) = (backend.clone(), app.as_weak());
+    state.on_sheet_run(move || {
+        let Some(app) = w.upgrade() else {
+            return;
+        };
+        let state = app.global::<ToolsState>();
+        let parsed = (
+            count(state.get_sheet_rows().as_str(), MOST_SHEET_SIDE),
+            count(state.get_sheet_columns().as_str(), MOST_SHEET_SIDE),
+        );
+        let (Some(rows), Some(columns)) = parsed else {
+            state.set_sheet_error("Rows and columns must be from 1 to 10.".into());
+            return;
+        };
+        video_sheet(&b, &app, rows, columns);
+    });
+
     let w = app.as_weak();
     state.on_thumbnail_run(move || {
         let Some(app) = w.upgrade() else {
@@ -85,6 +105,91 @@ pub(crate) fn wire(app: &SnaplineWindow, backend: Rc<Backend>) {
             },
         );
     });
+}
+
+fn video_sheet(backend: &Backend, app: &SnaplineWindow, rows: u32, columns: u32) {
+    let state = app.global::<ToolsState>();
+    if state.get_image_tool_busy() {
+        return;
+    }
+    state.set_image_tool_busy(true);
+    state.set_sheet_error("".into());
+    state.set_sheet_status("".into());
+    let weak = app.as_weak();
+    spawn_bg(
+        backend,
+        move |bg| -> Result<Option<String>> {
+            let ToolResp::ConvertFilePicked { path: Some(path) } =
+                bg.tool_request(ToolReq::ConvertPickFile)?
+            else {
+                return Ok(None);
+            };
+            let source = ConvertSource::File { path: path.clone() };
+            let ToolResp::TrimProbed { duration_ms } = bg.tool_request(ToolReq::TrimProbe {
+                source: source.clone(),
+            })?
+            else {
+                bail!("The length of that video could not be read.");
+            };
+            let frames = frame_times(duration_ms, rows * columns)
+                .into_iter()
+                .map(|at_ms| frame(&bg, source.clone(), at_ms))
+                .collect::<Result<Vec<_>>>()?;
+            let sheet = contact_sheet(&frames, columns)?;
+            let saved = save_new(Path::new(&path), "thumbnails", &sheet, ImageFormat::Png)?;
+            Ok(Some(format!("Saved {}.", file_name(&saved))))
+        },
+        move |_, result| {
+            let Some(app) = weak.upgrade() else {
+                return;
+            };
+            let state = app.global::<ToolsState>();
+            state.set_image_tool_busy(false);
+            match result {
+                Ok(Some(message)) => state.set_sheet_status(message.into()),
+                Ok(None) => {}
+                Err(error) => state.set_sheet_error(format!("{error:#}").into()),
+            }
+        },
+    );
+}
+
+fn frame(backend: &Backend, source: ConvertSource, at_ms: u64) -> Result<RgbaImage> {
+    let ToolResp::TrimFrame { path } =
+        backend.tool_request(ToolReq::TrimFrame { source, at_ms })?
+    else {
+        bail!("A frame could not be read from the video.");
+    };
+    let decoded = image::open(&path).context("A frame could not be read from the video.");
+    let _ = std::fs::remove_file(path);
+    Ok(decoded?.to_rgba8())
+}
+
+fn frame_times(duration_ms: u64, frames: u32) -> Vec<u64> {
+    let parts = u64::from(frames) + 1;
+    (1..parts)
+        .map(|index| duration_ms.saturating_mul(index) / parts)
+        .collect()
+}
+
+fn contact_sheet(frames: &[RgbaImage], columns: u32) -> Result<DynamicImage> {
+    let Some(first) = frames.first() else {
+        bail!("No frames could be read from the video.");
+    };
+    let (width, height) = first.dimensions();
+    let count = u32::try_from(frames.len()).context("There are too many frames.")?;
+    let rows = count.div_ceil(columns);
+    let mut sheet = RgbaImage::from_pixel(
+        columns * (width + SHEET_GAP) + SHEET_GAP,
+        rows * (height + SHEET_GAP) + SHEET_GAP,
+        Rgba([24, 24, 27, 255]),
+    );
+    for (index, frame) in (0..count).zip(frames) {
+        let left = SHEET_GAP + (index % columns) * (width + SHEET_GAP);
+        let top = SHEET_GAP + (index / columns) * (height + SHEET_GAP);
+        image::imageops::replace(&mut sheet, frame, i64::from(left), i64::from(top));
+    }
+    Ok(DynamicImage::ImageRgba8(sheet))
 }
 
 fn run(
@@ -252,6 +357,17 @@ mod tests {
         assert!(directory.join("shot_1_1_2.png").is_file());
         assert!(split(&path, 9, 1).is_err());
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_contact_sheet_lays_frames_out_in_reading_order() {
+        assert_eq!(frame_times(10_000, 4), [2_000, 4_000, 6_000, 8_000]);
+        let colour = |red| RgbaImage::from_pixel(10, 6, Rgba([red, 0, 0, 255]));
+        let sheet = contact_sheet(&[colour(10), colour(20), colour(30)], 2).unwrap();
+        assert_eq!(sheet.dimensions(), (44, 36));
+        assert_eq!(sheet.get_pixel(26, 8).0[0], 20);
+        assert_eq!(sheet.get_pixel(8, 22).0[0], 30);
+        assert!(contact_sheet(&[], 2).is_err());
     }
 
     #[test]

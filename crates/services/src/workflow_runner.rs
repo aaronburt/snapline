@@ -4,11 +4,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use snapline_core::actions::{ActionId, WORKFLOW_PREFIX};
-use snapline_core::effects::{self, EffectError, Font, Resources, TextRenderer};
+use snapline_core::effects::{self, EffectError, Font, Preset, Resources, TextRenderer};
 use snapline_core::ids::DestId;
 use snapline_core::image::Image;
+use snapline_core::image::ImageFormat;
 use snapline_core::media::{classify, content_type};
 use snapline_core::naming::{self, NameContext, ThreadRandom};
+use snapline_core::overlay::RegionShape;
 use snapline_core::ports::{Clipboard, ClipboardError, Clock, Notifier, Ocr, Sound};
 use snapline_core::workflow::{
     self, AnnotatePort, CaptureKind, CapturePort, DesktopPort, EffectsPort, GifPort, RecordKind,
@@ -166,6 +168,28 @@ pub struct ServiceEffects {
 impl ServiceEffects {
     pub fn new(services: Services, text: Option<Arc<dyn TextRenderer>>) -> Self {
         Self { services, text }
+    }
+}
+
+impl ServiceEffects {
+    pub fn apply_to_file(&self, preset: &Preset, path: &Path) -> Result<PathBuf, EffectError> {
+        let source = self.image(&path.to_string_lossy())?;
+        let changed = preset.apply(source, self)?;
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("image");
+        let target = path.with_file_name(naming::resolve_collision(
+            &format!("{stem}-effects.png"),
+            |candidate| path.with_file_name(candidate).exists(),
+        ));
+        let missing = || EffectError::Missing(target.display().to_string());
+        let codec = self.services.codec().map_err(|_| missing())?;
+        let bytes = codec
+            .encode(&changed, ImageFormat::Png, 100)
+            .map_err(|_| missing())?;
+        std::fs::write(&target, bytes).map_err(|_| missing())?;
+        Ok(target)
     }
 }
 
@@ -399,6 +423,8 @@ impl CapturePort for CaptureServicePort {
             CaptureKind::Screen => service.screen_image(),
             CaptureKind::LastRegion => service.last_region_image(),
             CaptureKind::MultiRegion => service.multi_region_result(),
+            CaptureKind::Ellipse => service.shape_result(RegionShape::Ellipse),
+            CaptureKind::Freehand => service.shape_result(RegionShape::Freehand),
         }
         .map_err(|error| WorkflowError::Failed(error.to_string()))?
         .map(|shot| shot.image)
@@ -419,6 +445,8 @@ impl CapturePort for CaptureServicePort {
             CaptureKind::Screen => service.screen_image(),
             CaptureKind::LastRegion => service.last_region_image(),
             CaptureKind::MultiRegion => service.multi_region_result(),
+            CaptureKind::Ellipse => service.shape_result(RegionShape::Ellipse),
+            CaptureKind::Freehand => service.shape_result(RegionShape::Freehand),
         }
         .map_err(|error| WorkflowError::Failed(error.to_string()))?
         .ok_or(WorkflowError::Cancelled)?;
@@ -1061,6 +1089,8 @@ fn capture_kind_for(id: &str) -> Option<CaptureKind> {
         "capture_screen" => Some(CaptureKind::Screen),
         "capture_last_region" => Some(CaptureKind::LastRegion),
         "capture_multi_region" => Some(CaptureKind::MultiRegion),
+        "capture_ellipse" => Some(CaptureKind::Ellipse),
+        "capture_freehand" => Some(CaptureKind::Freehand),
         _ => None,
     }
 }

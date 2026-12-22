@@ -687,6 +687,12 @@ export component DestinationFormPanel inherits Rectangle {
                         FormField { label: "Error message from response"; mono: true; placeholder: "$.error.message"; value <=> DestinationForm.error-message; }
                     }
                 }
+                if !DestinationForm.shortener-only: HorizontalLayout {
+                    spacing: 16px;
+                    alignment: start;
+                    Text { text: "Text uploader"; color: Tokens.text2; font-size: 13px; vertical-alignment: center; }
+                    FormSwitch { label: "Text uploader"; checked <=> DestinationForm.text-only; }
+                }
                 EntryRows {
                     list: "parameters";
                     title: "URL parameters";

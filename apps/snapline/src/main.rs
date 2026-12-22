@@ -1160,6 +1160,9 @@ fn forward_input(shell: &Shell, event: InputEvent) {
             let Some(services) = shell.services() else {
                 return;
             };
+            if slint_ui::start_screen_tool(&services, action.as_str()) {
+                return;
+            }
             let background = action.as_str().starts_with("workflow:");
             let run = move || {
                 if let Err(error) =
@@ -1220,6 +1223,7 @@ fn main() -> anyhow::Result<()> {
 
     let services =
         Services::with_paths(Paths::discover()?)?.with_file_picker(Arc::new(UploadFileDialogImpl));
+    snapline_overlay::remembered::set_file(services.paths()?.data_dir.join("editor-style.json"));
     let settings = services.settings_snapshot()?;
     let secrets: Arc<dyn snapline_core::ports::SecretStore + Send + Sync> =
         Arc::new(snapline_win::credentials::CredentialStore::new());
