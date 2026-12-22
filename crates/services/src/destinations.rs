@@ -9,6 +9,9 @@ use snapline_store::settings::Settings;
 use snapline_upload::custom::{
     argument_secret_field, header_secret_field, parameter_secret_field, sxcu, CustomUploader,
 };
+use snapline_upload::ftp::{
+    FtpConfig, FtpSecurity, FtpUploader, PASSWORD_FIELD as FTP_PASSWORD_FIELD,
+};
 use snapline_upload::gist::{GistUploader, TOKEN_FIELD as GIST_TOKEN_FIELD};
 use snapline_upload::http::{HttpClient, HttpTimeout, Method, ProxySetting};
 use snapline_upload::queue::{UploadFile, Uploader};
@@ -31,6 +34,8 @@ use crate::{ServiceError, Services};
 pub const S3_NAME: &str = "Amazon S3";
 pub const GIST_NAME: &str = "GitHub Gist";
 pub const SFTP_NAME: &str = "SFTP";
+pub const FTP_NAME: &str = "FTP / FTPS";
+pub const FTP_DETAIL: &str = "Your own server over FTP or FTPS";
 pub const CUSTOM_NAME: &str = "Custom uploader";
 pub const GIST_DETAIL: &str = "Text and code snippets";
 pub const SFTP_DETAIL: &str = "Your own server over SSH";
@@ -75,6 +80,15 @@ pub enum DestinationConfig {
         remote_folder: String,
         public_url_pattern: String,
     },
+    Ftp {
+        id: String,
+        host: String,
+        port: u16,
+        username: String,
+        security: String,
+        remote_folder: String,
+        public_url_pattern: String,
+    },
     Custom {
         id: String,
         name: String,
@@ -111,6 +125,7 @@ impl DestinationConfig {
             Self::S3 { id, .. }
             | Self::Gist { id, .. }
             | Self::Sftp { id, .. }
+            | Self::Ftp { id, .. }
             | Self::Custom { id, .. } => id,
         }
     }
@@ -120,6 +135,7 @@ impl DestinationConfig {
             Self::S3 { .. } => DestinationKindDto::S3,
             Self::Gist { .. } => DestinationKindDto::Gist,
             Self::Sftp { .. } => DestinationKindDto::Sftp,
+            Self::Ftp { .. } => DestinationKindDto::Ftp,
             Self::Custom { .. } => DestinationKindDto::Custom,
         }
     }
@@ -129,6 +145,7 @@ impl DestinationConfig {
             Self::S3 { .. } => S3_NAME.to_owned(),
             Self::Gist { .. } => GIST_NAME.to_owned(),
             Self::Sftp { .. } => SFTP_NAME.to_owned(),
+            Self::Ftp { .. } => FTP_NAME.to_owned(),
             Self::Custom { name, .. } => {
                 if name.trim().is_empty() {
                     CUSTOM_NAME.to_owned()
@@ -150,6 +167,7 @@ impl DestinationConfig {
                 SFTP_PASSWORD_FIELD.to_owned(),
                 SFTP_PASSPHRASE_FIELD.to_owned(),
             ],
+            Self::Ftp { .. } => vec![FTP_PASSWORD_FIELD.to_owned()],
             Self::Custom {
                 headers,
                 parameters,
@@ -274,6 +292,10 @@ impl UploaderFactory for LiveFactory {
                     self.host_keys.clone(),
                     self.confirmer.clone(),
                 )))
+            }
+            DestinationConfig::Ftp { .. } => {
+                let ftp = ftp_config(config)?;
+                Ok(Arc::new(FtpUploader::from_settings(ftp, timeout)))
             }
             DestinationConfig::Custom { id, .. } => {
                 let (custom, _) = custom_config(config)?;
@@ -511,6 +533,7 @@ impl Registry {
             DestinationKindDto::S3 => "s3",
             DestinationKindDto::Gist => "gist",
             DestinationKindDto::Sftp => "sftp",
+            DestinationKindDto::Ftp => "ftp",
             DestinationKindDto::Custom => "custom",
         };
         if !configs.iter().any(|config| config.id() == base) {
@@ -594,6 +617,7 @@ impl Registry {
                     remote_folder: None,
                     password_saved: false,
                     passphrase_saved: false,
+                    security: None,
                     warnings,
                 }
             }
@@ -640,6 +664,7 @@ impl Registry {
                     remote_folder: None,
                     password_saved: false,
                     passphrase_saved: false,
+                    security: None,
                     warnings,
                 }
             }
@@ -710,6 +735,68 @@ impl Registry {
                     remote_folder: Some(remote_folder.clone()),
                     password_saved,
                     passphrase_saved,
+                    security: None,
+                    warnings,
+                }
+            }
+            DestinationConfig::Ftp {
+                id,
+                host,
+                port,
+                username,
+                security,
+                remote_folder,
+                public_url_pattern,
+            } => {
+                let security = FtpSecurity::parse(security).unwrap_or(FtpSecurity::Explicit);
+                let password_saved = self.secret_saved(id, FTP_PASSWORD_FIELD);
+                let configured = !host.trim().is_empty()
+                    && *port != 0
+                    && !username.trim().is_empty()
+                    && public_url_pattern.contains("<key>")
+                    && password_saved;
+                DestinationViewDto {
+                    id: id.clone(),
+                    kind: DestinationKindDto::Ftp,
+                    name: FTP_NAME.to_owned(),
+                    detail: FTP_DETAIL.to_owned(),
+                    status: status(configured),
+                    action: if configured {
+                        DestinationActionDto::Configure
+                    } else {
+                        DestinationActionDto::SetUp
+                    },
+                    configured,
+                    client_id_saved: false,
+                    endpoint: None,
+                    region: None,
+                    bucket: None,
+                    path_prefix: None,
+                    public_url_pattern: Some(public_url_pattern.clone()),
+                    acl_public_read: false,
+                    access_key_id_saved: false,
+                    secret_access_key_saved: false,
+                    method: None,
+                    request_url: None,
+                    body: None,
+                    file_form_field: None,
+                    link: None,
+                    thumbnail: None,
+                    deletion: None,
+                    error_message: None,
+                    headers: Vec::new(),
+                    imported_from_sxcu: false,
+                    host: Some(host.clone()),
+                    port: Some(*port),
+                    username: Some(username.clone()),
+                    auth_method: None,
+                    private_key_path: None,
+                    remote_folder: Some(remote_folder.clone()),
+                    password_saved,
+                    passphrase_saved: false,
+                    security: Some(security.as_str().to_owned()),
+                    uploads_files: true,
+                    shortens_links: false,
                     warnings,
                 }
             }
@@ -791,6 +878,7 @@ impl Registry {
                     remote_folder: None,
                     password_saved: false,
                     passphrase_saved: false,
+                    security: None,
                     warnings,
                 }
             }
@@ -807,7 +895,10 @@ impl DestinationSource for Registry {
     }
 
     fn streams_files(&self, dest: &str) -> bool {
-        matches!(self.resolve(dest), Some(DestinationConfig::Sftp { .. }))
+        matches!(
+            self.resolve(dest),
+            Some(DestinationConfig::Sftp { .. } | DestinationConfig::Ftp { .. })
+        )
     }
 
     fn fingerprint(&self, dest: &str) -> Option<String> {
@@ -850,6 +941,15 @@ impl DestinationOperations for Registry {
                 username: String::new(),
                 auth_method: SftpAuthMethod::Password.as_str().to_owned(),
                 private_key_path: None,
+                remote_folder: String::new(),
+                public_url_pattern: String::new(),
+            },
+            DestinationKindDto::Ftp => DestinationConfig::Ftp {
+                id,
+                host: String::new(),
+                port: snapline_upload::ftp::DEFAULT_PORT,
+                username: String::new(),
+                security: FtpSecurity::Explicit.as_str().to_owned(),
                 remote_folder: String::new(),
                 public_url_pattern: String::new(),
             },
@@ -1085,6 +1185,58 @@ impl DestinationOperations for Registry {
                     } else {
                         None
                     },
+                    remote_folder: input
+                        .remote_folder
+                        .as_deref()
+                        .unwrap_or("")
+                        .trim()
+                        .to_owned(),
+                    public_url_pattern: pattern,
+                }
+            }
+            DestinationConfig::Ftp { id, security, .. } => {
+                let host = input.host.as_deref().unwrap_or("").trim().to_owned();
+                if host.is_empty() {
+                    return Err(ServiceError::Invalid("Enter the FTP host.".to_owned()));
+                }
+                let security = FtpSecurity::parse(input.security.as_deref().unwrap_or(&security))
+                    .ok_or_else(|| {
+                    ServiceError::Invalid("The FTP encryption is not valid.".to_owned())
+                })?;
+                let port = input.port.unwrap_or(snapline_upload::ftp::DEFAULT_PORT);
+                if port == 0 {
+                    return Err(ServiceError::Invalid(
+                        "The FTP port must be between 1 and 65535.".to_owned(),
+                    ));
+                }
+                let username = input.username.as_deref().unwrap_or("").trim().to_owned();
+                if username.is_empty() {
+                    return Err(ServiceError::Invalid("Enter the FTP username.".to_owned()));
+                }
+                let pattern = input
+                    .public_url_pattern
+                    .as_deref()
+                    .unwrap_or("")
+                    .trim()
+                    .to_owned();
+                if !pattern.contains("<key>") {
+                    return Err(ServiceError::Invalid(
+                        "The public URL pattern must contain <key>.".to_owned(),
+                    ));
+                }
+                let password = input.password.as_deref().filter(|value| !value.is_empty());
+                if password.is_none() && !self.secret_saved(&id, FTP_PASSWORD_FIELD) {
+                    return Err(ServiceError::Invalid("Enter the FTP password.".to_owned()));
+                }
+                if let Some(password) = password {
+                    self.put_secret(&id, FTP_PASSWORD_FIELD, password)?;
+                }
+                DestinationConfig::Ftp {
+                    id,
+                    host,
+                    port,
+                    username,
+                    security: security.as_str().to_owned(),
                     remote_folder: input
                         .remote_folder
                         .as_deref()
@@ -1521,6 +1673,34 @@ fn s3_config(config: &DestinationConfig) -> Result<S3Config, ServiceError> {
     Ok(s3)
 }
 
+fn ftp_config(config: &DestinationConfig) -> Result<FtpConfig, ServiceError> {
+    let DestinationConfig::Ftp {
+        id,
+        host,
+        port,
+        username,
+        security,
+        remote_folder,
+        public_url_pattern,
+    } = config
+    else {
+        return Err(ServiceError::Invalid(
+            "The upload destination is not an FTP server.".to_owned(),
+        ));
+    };
+    let security = FtpSecurity::parse(security)
+        .ok_or_else(|| ServiceError::Invalid("The FTP encryption is not valid.".to_owned()))?;
+    Ok(FtpConfig {
+        dest_id: id.clone(),
+        host: host.clone(),
+        port: *port,
+        username: username.clone(),
+        security,
+        remote_folder: remote_folder.clone(),
+        public_url_pattern: public_url_pattern.clone(),
+    })
+}
+
 fn sftp_config(config: &DestinationConfig) -> Result<SftpConfig, ServiceError> {
     let DestinationConfig::Sftp {
         id,
@@ -1892,6 +2072,7 @@ mod tests {
             remote_folder: None,
             password: None,
             passphrase: None,
+            security: None,
         }
     }
 
@@ -1972,6 +2153,7 @@ mod tests {
             remote_folder: None,
             password: None,
             passphrase: None,
+            security: None,
         };
         let saved = registry.save(input.clone()).expect("save");
         assert_eq!(saved.detail, "Bucket my-bucket · eu-west-2");
@@ -2037,6 +2219,7 @@ mod tests {
             remote_folder: None,
             password: None,
             passphrase: None,
+            security: None,
         };
         assert_eq!(
             registry
@@ -2299,6 +2482,7 @@ mod tests {
                 remote_folder: None,
                 password: None,
                 passphrase: None,
+                security: None,
             })
             .expect("save");
         assert!(registry.uploader("s3").is_some());
@@ -2363,6 +2547,7 @@ mod tests {
             remote_folder: None,
             password: None,
             passphrase: None,
+            security: None,
         }
     }
 
@@ -2398,6 +2583,7 @@ mod tests {
             remote_folder: Some("/srv/shots".to_owned()),
             password: Some("correct horse".to_owned()),
             passphrase: None,
+            security: None,
         }
     }
 
@@ -2452,6 +2638,31 @@ mod tests {
             serde_json::to_string(&DestinationKindDto::Sftp).expect("sftp"),
             "\"sftp\""
         );
+    }
+
+    #[test]
+    fn ftp_add_save_and_remove_keep_the_password_in_the_secret_store() {
+        let fixture = fixture();
+        let registry = fixture.registry();
+        let added = registry.add(DestinationKindDto::Ftp).expect("add");
+        assert_eq!(added.id, "ftp");
+        assert_eq!(added.port, Some(21));
+        assert_eq!(added.security.as_deref(), Some("explicit"));
+        assert!(!added.configured);
+
+        let mut input = sftp_input("ftp");
+        input.kind = DestinationKindDto::Ftp;
+        input.port = Some(990);
+        input.auth_method = None;
+        input.security = Some("implicit".to_owned());
+        let saved = registry.save(input).expect("save");
+
+        assert!(saved.configured);
+        assert_eq!(saved.security.as_deref(), Some("implicit"));
+        assert!(fixture.secrets.has("ftp", FTP_PASSWORD_FIELD));
+        assert_eq!(registry.list().expect("list")[0], saved);
+        registry.remove("ftp").expect("remove");
+        assert!(!fixture.secrets.has("ftp", FTP_PASSWORD_FIELD));
     }
 
     #[test]
