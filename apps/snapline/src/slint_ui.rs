@@ -78,6 +78,12 @@ impl Host for WindowsHost {
         }
     }
 
+    fn pick_file(&self, title: &str) -> Result<Option<String>, String> {
+        snapline_win::dialogs::pick_file(title)
+            .map(|path| path.map(|path| path.to_string_lossy().into_owned()))
+            .map_err(|error| error.to_string())
+    }
+
     fn copy_text(&self, text: &str) -> Result<(), String> {
         snapline_win::clipboard::Clipboard::new()
             .set_text(text)

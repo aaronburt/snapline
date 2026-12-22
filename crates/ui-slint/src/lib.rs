@@ -1,6 +1,7 @@
 mod auto_capture;
 pub mod backend;
 mod destination_form;
+mod hash;
 mod history;
 pub mod host;
 mod labels;
@@ -341,6 +342,12 @@ fn apply_settings(s: &SettingsState, v: &Value, mics: Vec<String>, monitors: &[M
     let hotkeys = &v["hotkeys"];
 
     s.set_launch_at_sign_in(bool_of(&general["launchAtSignin"]));
+    s.set_watch_folders(model(
+        general["watchFolders"]
+            .as_array()
+            .map(|folders| folders.iter().map(string_of).collect())
+            .unwrap_or_default(),
+    ));
     s.set_explorer_menu(bool_of(&general["explorerMenu"]));
     s.set_start_minimised(bool_of(&general["startMinimised"]));
     s.set_tray_click_capture(bool_of(&general["trayClickCapture"]));
@@ -424,6 +431,10 @@ fn apply_settings(s: &SettingsState, v: &Value, mics: Vec<String>, monitors: &[M
     s.set_microphone_options(model(mic_options));
     s.set_microphone_device(mic_device.into());
     s.set_recording_border(bool_of(&capture["recordingBorder"]));
+    s.set_record_cursor(bool_of(&capture["recordCursor"]));
+    s.set_record_delay(choice_label(labels::CAPTURE_DELAY, &capture["recordDelay"], "Off").into());
+    s.set_record_limit_options(model(labels::labels(labels::RECORD_LIMIT)));
+    s.set_record_limit(choice_label(labels::RECORD_LIMIT, &capture["recordLimit"], "Off").into());
     s.set_ffmpeg_path(capture["ffmpegPath"].as_str().unwrap_or_default().into());
     s.set_gif_frame_rate_options(model(labels::labels(labels::GIF_FRAME_RATE)));
     s.set_gif_frame_rate(
@@ -814,6 +825,8 @@ fn choice_pairs(path: &str) -> Result<Vec<(&'static str, String)>> {
         "general.copied_link_format" => fixed(labels::LINK_FORMAT),
         "capture.capture_delay" => fixed(labels::CAPTURE_DELAY),
         "capture.magnifier_zoom" => fixed(labels::MAGNIFIER_ZOOM),
+        "capture.record_delay" => fixed(labels::CAPTURE_DELAY),
+        "capture.record_limit" => fixed(labels::RECORD_LIMIT),
         "capture.fullscreen_capture_uses" => fixed(labels::MONITOR),
         "capture.video_format" => fixed(labels::VIDEO_FORMAT),
         "capture.frame_rate" => fixed(labels::FRAME_RATE),
@@ -1018,6 +1031,51 @@ pub(crate) fn create_window_with_cache(
         );
     });
     let (b, w) = (backend.clone(), weak.clone());
+    s.on_add_watch_folder(move || {
+        let w2 = w.clone();
+        spawn_bg(
+            &b,
+            move |bg| {
+                bg.host()
+                    .browse_folder(None)
+                    .map(|path| bg.add_watch_folder(&path))
+            },
+            move |ui_bg, result| {
+                if let Some(result) = result {
+                    match result {
+                        Ok(()) => {
+                            if let Err(error) = reload(&w2, &ui_bg) {
+                                tracing::error!("reload failed: {error:#}");
+                            }
+                        }
+                        Err(error) => {
+                            report_failure(&ui_bg, "The folder could not be watched", &error);
+                        }
+                    }
+                }
+            },
+        );
+    });
+    let (b, w) = (backend.clone(), weak.clone());
+    s.on_remove_watch_folder(move |folder| {
+        let w2 = w.clone();
+        let folder = folder.to_string();
+        spawn_bg(
+            &b,
+            move |bg| bg.remove_watch_folder(&folder),
+            move |ui_bg, result| match result {
+                Ok(()) => {
+                    if let Err(error) = reload(&w2, &ui_bg) {
+                        tracing::error!("reload failed: {error:#}");
+                    }
+                }
+                Err(error) => {
+                    report_failure(&ui_bg, "The folder could not be removed", &error);
+                }
+            },
+        );
+    });
+    let (b, w) = (backend.clone(), weak.clone());
     s.on_browse_ffmpeg(move || {
         let w2 = w.clone();
         spawn_bg(
@@ -1114,6 +1172,7 @@ pub(crate) fn create_window_with_cache(
     history_handle.start_initial(&backend, initial_select);
     tools::wire(&app, backend.clone(), history_handle.clone());
     auto_capture::wire(&app, backend.clone());
+    hash::wire(&app, backend.clone());
 
     let w = app.global::<WorkflowState>();
     let (b, wk) = (backend.clone(), weak.clone());

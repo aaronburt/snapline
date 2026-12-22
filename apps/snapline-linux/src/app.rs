@@ -123,6 +123,7 @@ fn build_services(
         .with_history_host(Arc::new(LinuxHistoryHost))
         .with_upload_runtime(uploader.runtime())
         .with_notifier(notifier.clone());
+    snapline_services::watch::start(services.clone())?;
 
     snapline_services::capture::install(CaptureService::new(
         Arc::new(PortalCapture::new()),
