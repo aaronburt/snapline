@@ -1,8 +1,8 @@
 use snapline_core::annotate::{
     arrow_wings, crop_image, draw_balloon, draw_cursor, heading_origin, label_rect,
     label_text_origin, layers, magnify_source, smooth, smooth_blur, spotlight_dim, step_rect,
-    text_size, Canvas, Document, Rgba, Shape, BLUR_BLOCK, CORNER_RADIUS, LABEL_RADIUS,
-    SPOTLIGHT_SHADE, STEP_RADIUS, STEP_SIZE, TEXT_SIZE,
+    text_size, Canvas, Document, Glyphs, Rgba, Shape, BLUR_BLOCK, LABEL_RADIUS, SPOTLIGHT_SHADE,
+    STEP_RADIUS, STEP_SIZE,
 };
 use snapline_core::geometry::{Point, Px, Rect};
 use snapline_core::image::Image;
@@ -177,9 +177,15 @@ impl<'a> D2dCanvas<'a> {
     pub(crate) fn draw_shape(&mut self, shape: &Shape, frozen: &Image) {
         match shape {
             Shape::Rect { rect, style } => {
-                self.stroke_rect(*rect, CORNER_RADIUS, style.width(), style.rgba());
+                if let Some(fill) = style.fill {
+                    self.fill_rect(*rect, style.corner_radius(), fill.rgba());
+                }
+                self.stroke_rect(*rect, style.corner_radius(), style.width(), style.rgba());
             }
             Shape::Ellipse { rect, style } => {
+                if let Some(fill) = style.fill {
+                    self.fill_ellipse(*rect, fill.rgba());
+                }
                 self.stroke_ellipse(*rect, style.width(), style.rgba());
             }
             Shape::Arrow {
@@ -200,19 +206,19 @@ impl<'a> D2dCanvas<'a> {
                 origin,
                 text,
                 colour,
+                font,
             } => {
                 self.fill_rect(
-                    label_rect(*origin, text),
+                    label_rect(*origin, text, font.size.px()),
                     LABEL_RADIUS,
                     colour.label_background(),
                 );
-                self.text(
-                    label_text_origin(*origin),
-                    text,
-                    TEXT_SIZE,
-                    true,
-                    colour.rgba(),
-                );
+                let glyphs = Glyphs {
+                    size: font.size.px(),
+                    bold: font.bold,
+                    italic: font.italic,
+                };
+                self.text(label_text_origin(*origin), text, glyphs, colour.rgba());
             }
             Shape::Step {
                 center,
@@ -226,7 +232,7 @@ impl<'a> D2dCanvas<'a> {
                     Px(center.x.0 - size.width.0 / 2),
                     Px(center.y.0 - size.height.0 / 2),
                 );
-                self.text(origin, &value, STEP_SIZE, true, Rgba::WHITE);
+                self.text(origin, &value, Glyphs::bold(STEP_SIZE), Rgba::WHITE);
             }
             Shape::Blur { rect } => {
                 self.pixelate(*rect, BLUR_BLOCK, frozen);
@@ -396,16 +402,40 @@ impl Canvas for D2dCanvas<'_> {
         self.polyline_with(points, stroke, colour);
     }
 
-    fn text(&mut self, origin: Point, text: &str, size: Px, bold: bool, colour: Rgba) {
-        let weight = if bold {
+    fn fill_ellipse(&mut self, rect: Rect, colour: Rgba) {
+        let (x, y) = self.position(rect.origin());
+        let radius_x = rect.width.get().max(0) as f32 / 2.0;
+        let radius_y = rect.height.get().max(0) as f32 / 2.0;
+        let Some(brush) = self.brush(colour) else {
+            return;
+        };
+        let mut ellipse = D2D1_ELLIPSE::default();
+        ellipse.point.X = x + radius_x;
+        ellipse.point.Y = y + radius_y;
+        ellipse.radiusX = radius_x;
+        ellipse.radiusY = radius_y;
+        self.antialias(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        // SAFETY: the ellipse and brush are live values.
+        unsafe {
+            let _ = self.context.FillEllipse(&ellipse, &brush);
+        }
+        self.antialias(D2D1_ANTIALIAS_MODE_ALIASED);
+    }
+
+    fn text(&mut self, origin: Point, text: &str, font: Glyphs, colour: Rgba) {
+        let size = font.size;
+        let weight = if font.bold {
             DWRITE_FONT_WEIGHT_BOLD
         } else {
             DWRITE_FONT_WEIGHT_NORMAL
         };
         let Some(format) = ANNOTATION_TEXT.with(|cache| {
-            cache
-                .borrow_mut()
-                .format(self.write, size.0 as f32, weight, false)
+            let mut cache = cache.borrow_mut();
+            if font.italic {
+                cache.italic(self.write, size.0 as f32, weight)
+            } else {
+                cache.format(self.write, size.0 as f32, weight, false)
+            }
         }) else {
             return;
         };

@@ -1,12 +1,12 @@
-use snapline_core::annotate::Colour;
+use snapline_core::annotate::{Colour, Font};
 use snapline_core::geometry::{Point, Rect};
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateFontW, CreateSolidBrush, DeleteObject, SetBkColor, SetTextColor, CLEARTYPE_QUALITY,
-    CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, FF_DONTCARE, FW_BOLD, HBRUSH, HDC, HFONT, HGDIOBJ,
-    OUT_DEFAULT_PRECIS, VARIABLE_PITCH,
+    CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, FF_DONTCARE, FW_BOLD, FW_NORMAL, HBRUSH, HDC, HFONT,
+    HGDIOBJ, OUT_DEFAULT_PRECIS, VARIABLE_PITCH,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, SetFocus, VIRTUAL_KEY, VK_ESCAPE, VK_RETURN, VK_SHIFT,
@@ -47,6 +47,7 @@ impl TextInput {
         origin: Point,
         colour: Colour,
         scale: f32,
+        face: Font,
     ) -> Option<Self> {
         let scale = if scale.is_finite() && scale > 0.0 {
             scale
@@ -79,15 +80,15 @@ impl TextInput {
         }
         .ok()?;
         let (background, foreground) = palette(colour);
-        // SAFETY: creates a bold GDI font owned by the returned struct.
+        // SAFETY: creates a GDI font owned by the returned struct.
         let font = unsafe {
             CreateFontW(
-                -((16.0 * scale).round() as i32),
+                -((face.size.px().0 as f32 * scale).round() as i32),
                 0,
                 0,
                 0,
-                FW_BOLD.0 as i32,
-                0,
+                if face.bold { FW_BOLD.0 } else { FW_NORMAL.0 } as i32,
+                u32::from(face.italic),
                 0,
                 0,
                 DEFAULT_CHARSET,
@@ -265,9 +266,14 @@ mod tests {
         // SAFETY: the desktop window is a valid parent for a hidden child in a desktop test.
         let parent = unsafe { GetDesktopWindow() };
         let area = Rect::new(Px(100), Px(100), Px(200), Px(28));
-        let Some(input) =
-            TextInput::create(parent, area, Point::new(Px(10), Px(10)), Colour::Red, 1.0)
-        else {
+        let Some(input) = TextInput::create(
+            parent,
+            area,
+            Point::new(Px(10), Px(10)),
+            Colour::Red,
+            1.0,
+            Font::DEFAULT,
+        ) else {
             return;
         };
         input.set_text("Label");

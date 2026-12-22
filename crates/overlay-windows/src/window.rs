@@ -59,7 +59,7 @@ use crate::record_border::{
 };
 use crate::text_input::{self, TextInput};
 use crate::tokens::Palette;
-use crate::toolbar::{self, ToolbarAction, ToolbarHit, ToolbarState};
+use crate::toolbar::{self, DrawOptions, ToolbarAction, ToolbarHit, ToolbarState};
 use crate::tools::{self, Session};
 use crate::{
     AnnotationColour, EditRequest, MagnifierSettings, OverlayAction, OverlayError, SelectRequest,
@@ -71,6 +71,22 @@ const SNAP_TIMER_ID: usize = 1;
 const PILL_TIMER_ID: usize = 2;
 const SNAP_DEADLINE_MS: u32 = 30;
 const PICK_MESSAGE: u32 = WM_APP + 4;
+
+static OPTIONS: std::sync::Mutex<Option<DrawOptions>> = std::sync::Mutex::new(None);
+
+fn remembered_options() -> DrawOptions {
+    OPTIONS
+        .lock()
+        .ok()
+        .and_then(|held| *held)
+        .unwrap_or_default()
+}
+
+fn remember_options(options: DrawOptions) {
+    if let Ok(mut held) = OPTIONS.lock() {
+        *held = Some(options);
+    }
+}
 
 pub(crate) struct ScreenSource {
     pub monitor: Monitor,
@@ -143,6 +159,7 @@ pub(crate) struct Scene {
     pub tool: Tool,
     pub colour: AnnotationColour,
     pub stroke: StrokeSize,
+    pub options: DrawOptions,
     pub pending_action: Option<OverlayAction>,
     pub document: Option<Document>,
     pub document_rect: Rect,
@@ -364,6 +381,7 @@ impl Context {
             tool,
             colour,
             stroke: StrokeSize::default(),
+            options: remembered_options(),
             pending_action: None,
             document: None,
             document_rect: Rect::ZERO,
@@ -647,27 +665,40 @@ impl Context {
         let Some(window) = monitor else {
             return;
         };
-        let area = tools::text_box(origin, self.scene.document_scale)
+        let font = self.scene.options.font;
+        let area = tools::text_box(origin, self.scene.document_scale, font)
             .translated(self.scene.document_rect.origin());
         let area = local_rect(area, window.source.origin);
         let colour = core_colour(self.scene.colour);
-        self.text_edit =
-            TextInput::create(window.hwnd, area, origin, colour, self.scene.document_scale);
+        self.text_edit = TextInput::create(
+            window.hwnd,
+            area,
+            origin,
+            colour,
+            self.scene.document_scale,
+            font,
+        );
     }
 
     fn begin_balloon_text(&mut self, id: ShapeId) {
         let origin = self.scene.document.as_ref().and_then(|document| {
             match &document.annotation(id)?.shape {
-                Shape::Balloon { rect, text, .. } => {
-                    Some(balloon_text_origin(balloon_box(*rect, text)))
-                }
+                Shape::Balloon {
+                    rect, text, style, ..
+                } => Some((
+                    balloon_text_origin(balloon_box(*rect, text, style.font.size.px())),
+                    style.font,
+                )),
                 _ => None,
             }
         });
-        let Some(origin) = origin else {
+        let Some((origin, font)) = origin else {
             return;
         };
+        let chosen = self.scene.options.font;
+        self.scene.options.font = font;
         self.begin_text(origin);
+        self.scene.options.font = chosen;
         self.balloon_edit = self.text_edit.is_some().then_some(id);
     }
 
@@ -689,6 +720,7 @@ impl Context {
                 edit.origin(),
                 text,
                 core_colour(self.scene.colour),
+                self.scene.options.font,
             );
         }
     }
@@ -854,6 +886,7 @@ impl Context {
                 })
                 .unwrap_or_else(|| {
                     Shape::text(edit.origin(), edit.text(), core_colour(scene.colour))
+                        .with_font(scene.options.font)
                 })
         });
         draw_window(
@@ -1241,6 +1274,7 @@ impl Context {
             tool: self.scene.tool,
             colour: self.scene.colour,
             stroke: self.scene.stroke,
+            options: self.scene.options,
             can_undo: self
                 .scene
                 .document
@@ -1273,6 +1307,14 @@ impl Context {
     fn run_action(&mut self, action: ToolbarAction) {
         match action {
             ToolbarAction::Tool(tool) => self.set_tool(tool),
+            ToolbarAction::Fill(_)
+            | ToolbarAction::Square(_)
+            | ToolbarAction::Size(_)
+            | ToolbarAction::Bold
+            | ToolbarAction::Italic => {
+                self.scene.options.apply(action);
+                remember_options(self.scene.options);
+            }
             ToolbarAction::Colour(colour) => self.scene.colour = colour,
             ToolbarAction::Stroke(stroke) => self.scene.stroke = stroke,
             ToolbarAction::Undo => {
@@ -1649,7 +1691,11 @@ impl Context {
                             }
                         } else {
                             let local = self.document_point(point);
-                            let style = tools::style(self.scene.colour, self.scene.stroke);
+                            let style = tools::style(
+                                self.scene.colour,
+                                self.scene.stroke,
+                                self.scene.options,
+                            );
                             match self.scene.document.as_mut() {
                                 Some(document) => self.tools.press(tool, local, document, style),
                                 None => tools::Press::Handled,
@@ -1949,6 +1995,9 @@ fn make_layout(
             scene.editing,
             scene.upload_on_finish,
         ));
+        if let Some(toolbar) = toolbar.as_mut() {
+            toolbar::add_options(toolbar, &toolbar::options_for(scene.tool), scale);
+        }
         let next_step = scene
             .document
             .as_ref()
@@ -2234,6 +2283,7 @@ fn draw_window(
                 tool: scene.tool,
                 colour: scene.colour,
                 stroke: scene.stroke,
+                options: scene.options,
                 can_undo: scene
                     .document
                     .as_ref()
