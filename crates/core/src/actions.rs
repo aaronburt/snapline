@@ -199,13 +199,6 @@ pub const CATALOGUE: &[ActionDef] = &[
         available_from_milestone: 9,
     },
     ActionDef {
-        id: "tool_hash",
-        label: "Hash checker",
-        default_chord: None,
-        group: "tools",
-        available_from_milestone: 9,
-    },
-    ActionDef {
         id: "tool_split",
         label: "Image splitter",
         default_chord: None,

@@ -499,12 +499,6 @@ export struct ConvertHistoryItem {
     meta: string,
 }
 
-export struct HashRow {
-    name: string,
-    value: string,
-    matched: bool,
-}
-
 export global ToolsState {
     in-out property <string> active-panel: "";
     in-out property <string> message;
@@ -568,19 +562,6 @@ export global ToolsState {
     callback auto-choose-region();
     callback auto-start();
     callback auto-stop();
-
-    in-out property <string> hash-file-label: "No file chosen";
-    in-out property <[HashRow]> hash-rows;
-    in-out property <string> hash-expected;
-    in-out property <string> hash-verdict;
-    in-out property <bool> hash-verdict-ok: false;
-    in-out property <bool> hash-busy: false;
-    in-out property <string> hash-error;
-    in-out property <string> hash-notice;
-
-    callback hash-pick-file();
-    callback hash-expected-edited(string);
-    callback hash-copy(string);
 
     in-out property <bool> image-tool-busy: false;
     in-out property <string> split-rows: "2";
