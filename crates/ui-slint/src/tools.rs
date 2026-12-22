@@ -151,14 +151,6 @@ pub(crate) const TOOL_CATALOGUE: &[ToolCatalogEntry] = &[
         keywords: "automatic interval timer repeat periodic screenshot",
     },
     ToolCatalogEntry {
-        id: "tool_hash",
-        name: "Hash checker",
-        description: "Get a file's checksums and compare one with a published value.",
-        icon: "hash",
-        action: "panel:hash",
-        keywords: "checksum verify md5 sha1 sha256 sha512 crc32",
-    },
-    ToolCatalogEntry {
         id: "tool_split",
         name: "Image splitter",
         description: "Cut an image into rows and columns.",
@@ -1559,11 +1551,6 @@ fn open_panel_inner(
         }
         "auto" => {
             ts.set_active_panel("auto".into());
-        }
-        "hash" => {
-            ts.set_active_panel("hash".into());
-            ts.set_hash_error("".into());
-            ts.set_hash_notice("".into());
         }
         "split" => {
             ts.set_active_panel("split".into());
