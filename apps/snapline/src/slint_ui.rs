@@ -1,5 +1,6 @@
 use std::ffi::c_void;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -37,6 +38,31 @@ impl WindowsHost {
             notifier.toast(Notice::new(title, body));
         }
     }
+}
+
+const SCREEN_TOOLS: [&str; 3] = ["tool_colour", "tool_ruler", "tool_ocr"];
+
+static SCREEN_TOOL_OPEN: AtomicBool = AtomicBool::new(false);
+
+pub fn start_screen_tool(services: &Services, action: &str) -> bool {
+    if !SCREEN_TOOLS.contains(&action) {
+        return false;
+    }
+    if SCREEN_TOOL_OPEN.swap(true, Ordering::SeqCst) {
+        return true;
+    }
+    let host = WindowsHost {
+        services: services.clone(),
+    };
+    let action = action.to_owned();
+    std::thread::spawn(move || {
+        if let Err(error) = host.run_action(&action) {
+            tracing::warn!(%action, %error, "a screen tool failed");
+            host.report_error("SnapLine", &error);
+        }
+        SCREEN_TOOL_OPEN.store(false, Ordering::SeqCst);
+    });
+    true
 }
 
 struct WinRulerHost;
