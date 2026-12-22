@@ -60,6 +60,24 @@ fn every_effect_keeps_its_defaults_through_serde() {
         "saturation",
         "selective_color",
         "sepia",
+        "blur",
+        "color_depth",
+        "edge_detect",
+        "emboss",
+        "gaussian_blur",
+        "glow",
+        "matrix_convolution",
+        "mean_removal",
+        "outline",
+        "pixelate",
+        "rgb_split",
+        "reflection",
+        "shadow",
+        "sharpen",
+        "slice",
+        "smooth",
+        "torn_edge",
+        "wave_edge",
     ];
     for name in names {
         let item: Item = serde_json::from_value(serde_json::json!({ "effect": name })).expect(name);
@@ -283,4 +301,98 @@ fn replace_and_selective_colour() {
         image(2, 1, &[[5, 5, 5, 255], [250, 250, 250, 255]]),
     );
     assert_eq!(all(&two), [[0, 0, 0, 255], [255, 255, 255, 255]]);
+}
+
+#[test]
+fn blurs_and_kernels_leave_a_flat_image_alone() {
+    let flat = || image(8, 8, &[A; 64]);
+    let effects = [
+        Effect::Blur(Blur::default()),
+        Effect::GaussianBlur(GaussianBlur::default()),
+        Effect::Smooth,
+        Effect::Sharpen,
+        Effect::MeanRemoval,
+        Effect::MatrixConvolution(MatrixConvolution::default()),
+        Effect::Pixelate(Pixelate::default()),
+        Effect::RgbSplit(RgbSplit::default()),
+    ];
+    for effect in effects {
+        assert_eq!(run(effect.clone(), flat()), flat(), "{effect:?}");
+    }
+    assert_eq!(
+        all(&run(Effect::EdgeDetect, flat()))[9],
+        [127, 127, 127, 255]
+    );
+}
+
+#[test]
+fn shadow_grows_the_image_and_keeps_the_original_on_top() {
+    let shadowed = run(
+        Effect::Shadow(Shadow {
+            size: 3,
+            offset: Offset::new(2, -1),
+            ..Shadow::default()
+        }),
+        image(10, 10, &[A; 100]),
+    );
+    assert_eq!((shadowed.width(), shadowed.height()), (18, 17));
+    assert_eq!(shadowed.pixel(3, 4), Ok(A));
+    let edge = shadowed.pixel(14, 8).expect("pixel");
+    assert!(edge[3] > 0 && edge[3] < 255);
+}
+
+#[test]
+fn glow_and_outline_colour_the_surroundings() {
+    let glow = run(Effect::Glow(Glow::default()), square());
+    assert_eq!((glow.width(), glow.height()), (42, 42));
+    let mut pixels = [CLEAR; 25];
+    pixels[12] = A;
+    let outlined = run(Effect::Outline(Outline::default()), image(5, 5, &pixels));
+    assert_eq!(outlined.pixel(1, 2), Ok([0, 0, 0, 255]));
+    assert_eq!(outlined.pixel(2, 2), Ok(A));
+    assert_eq!(outlined.pixel(0, 0), Ok(CLEAR));
+}
+
+#[test]
+fn edges_are_cut_only_on_the_chosen_sides() {
+    let flat = || image(100, 100, &[A; 10_000]);
+    let top = Sides {
+        top: true,
+        ..Sides::none()
+    };
+    for effect in [
+        Effect::WaveEdge(WaveEdge {
+            sides: top,
+            ..WaveEdge::default()
+        }),
+        Effect::TornEdge(TornEdge {
+            sides: top,
+            curved: false,
+            ..TornEdge::default()
+        }),
+    ] {
+        let cut = run(effect, flat());
+        assert!((0..100).any(|x| cut.pixel(x, 2).expect("pixel")[3] < 255));
+        assert!((0..100).all(|x| cut.pixel(x, 99) == Ok(A)));
+        assert!((20..100).all(|y| cut.pixel(0, y) == Ok(A)));
+    }
+    let all_sides = run(Effect::TornEdge(TornEdge::default()), flat());
+    assert_eq!(all_sides.pixel(50, 50), Ok(A));
+}
+
+#[test]
+fn reflection_and_slice_keep_the_picture_sizes_expected() {
+    let flat = image(10, 10, &[A; 100]);
+    let reflected = run(Effect::Reflection(Reflection::default()), flat.clone());
+    assert_eq!((reflected.width(), reflected.height()), (10, 12));
+    assert_eq!(reflected.pixel(0, 10), Ok(A));
+    assert_eq!(reflected.pixel(0, 11).expect("pixel")[3], 0);
+    let still = run(
+        Effect::Slice(Slice {
+            max_shift: 0,
+            ..Slice::default()
+        }),
+        flat.clone(),
+    );
+    assert_eq!(still, flat);
 }

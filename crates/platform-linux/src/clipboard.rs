@@ -1,4 +1,5 @@
 use std::io::Write as _;
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use snapline_core::image::{Image, ImageFormat};
@@ -13,6 +14,23 @@ impl LinuxClipboard {
     pub const fn new() -> Self {
         Self
     }
+
+    pub fn set_file(&self, path: &Path) -> Result<(), ClipboardError> {
+        write("text/uri-list", file_uri(path).as_bytes())
+    }
+}
+
+fn file_uri(path: &Path) -> String {
+    let mut uri = String::from("file://");
+    for byte in path.as_os_str().as_encoded_bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-._~".contains(byte) {
+            uri.push(char::from(*byte));
+        } else {
+            uri.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    uri.push_str("\r\n");
+    uri
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,6 +150,14 @@ mod tests {
         let paste = paste_command(Backend::Wayland, "image/png");
         assert_eq!(paste.get_program(), "wl-paste");
         assert_eq!(args(&paste), ["--no-newline", "--type", "image/png"]);
+    }
+
+    #[test]
+    fn a_copied_file_is_a_percent_encoded_uri() {
+        assert_eq!(
+            file_uri(Path::new("/home/a/My Shot#.png")),
+            "file:///home/a/My%20Shot%23.png\r\n"
+        );
     }
 
     #[test]
