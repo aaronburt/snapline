@@ -1,4 +1,5 @@
 pub mod balloon;
+pub mod blur;
 pub mod canvas;
 pub mod command;
 pub mod cursor;
@@ -8,8 +9,9 @@ pub mod raster;
 pub mod shape;
 
 pub use balloon::{balloon_tail, draw_balloon};
+pub use blur::smooth_blur;
 pub use canvas::{fingerprint, Canvas, Rgba, Tolerance};
-pub use command::{Command, CommandError, History};
+pub use command::{Command, CommandError, History, Snapshot};
 pub use cursor::draw_cursor;
 pub use document::Document;
 pub use layers::{arrow_wings, heading_origin, layers, spotlight_dim, Layers};

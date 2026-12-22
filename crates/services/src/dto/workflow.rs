@@ -41,6 +41,7 @@ pub enum WorkflowResp {
     List {
         workflows: Vec<WorkflowInfo>,
         destinations: Vec<DestinationOption>,
+        presets: Vec<String>,
     },
     Workflow {
         workflow: WorkflowInfo,
@@ -120,6 +121,9 @@ pub enum StepDto {
     },
     CopyImage,
     Annotate,
+    Effects {
+        preset: String,
+    },
     Save,
     Upload {
         #[serde(default)]
@@ -238,6 +242,7 @@ impl From<Step> for StepDto {
             Step::Record { kind } => Self::Record { kind: kind.into() },
             Step::CopyImage => Self::CopyImage,
             Step::Annotate => Self::Annotate,
+            Step::Effects { preset } => Self::Effects { preset },
             Step::Save => Self::Save,
             Step::Upload { dest } => Self::Upload {
                 dest: dest.map(|dest| dest.as_str().to_owned()),
@@ -278,6 +283,7 @@ impl From<StepDto> for Step {
             StepDto::Record { kind } => Self::Record { kind: kind.into() },
             StepDto::CopyImage => Self::CopyImage,
             StepDto::Annotate => Self::Annotate,
+            StepDto::Effects { preset } => Self::Effects { preset },
             StepDto::Save => Self::Save,
             StepDto::Upload { dest } => Self::Upload {
                 dest: dest.map(DestId::new),

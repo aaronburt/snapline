@@ -1,8 +1,8 @@
 use snapline_core::annotate::{
     arrow_wings, crop_image, draw_balloon, draw_cursor, heading_origin, label_rect,
-    label_text_origin, layers, magnify_source, smooth, spotlight_dim, step_rect, text_size, Canvas,
-    Document, Rgba, Shape, BLUR_BLOCK, CORNER_RADIUS, LABEL_RADIUS, SPOTLIGHT_SHADE, STEP_RADIUS,
-    STEP_SIZE, TEXT_SIZE,
+    label_text_origin, layers, magnify_source, smooth, smooth_blur, spotlight_dim, step_rect,
+    text_size, Canvas, Document, Rgba, Shape, BLUR_BLOCK, CORNER_RADIUS, LABEL_RADIUS,
+    SPOTLIGHT_SHADE, STEP_RADIUS, STEP_SIZE, TEXT_SIZE,
 };
 use snapline_core::geometry::{Point, Px, Rect};
 use snapline_core::image::Image;
@@ -252,6 +252,14 @@ impl<'a> D2dCanvas<'a> {
             Shape::Picture { rect, image } => self.image(image, *rect),
             Shape::Sticker { rect, sticker } => self.symbol(*rect, sticker.symbol()),
             Shape::Cursor { origin } => draw_cursor(self, *origin),
+            Shape::Smooth { rect } => {
+                if let Some((part, area)) = smooth_blur(frozen, *rect) {
+                    self.image(&part, area);
+                }
+            }
+            Shape::Eraser { rect, colour } => {
+                self.fill_rect(*rect, Px::ZERO, *colour);
+            }
             Shape::Redact { rect } => {
                 self.fill_rect(*rect, Px::ZERO, Rgba::BLACK);
             }

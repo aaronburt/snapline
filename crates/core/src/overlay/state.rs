@@ -27,6 +27,9 @@ pub enum Tool {
     Image,
     Sticker,
     Cursor,
+    SmoothBlur,
+    Eraser,
+    CutOut,
 }
 
 impl Tool {
@@ -52,6 +55,9 @@ impl Tool {
             Self::Image => "image",
             Self::Sticker => "sticker",
             Self::Cursor => "cursor",
+            Self::SmoothBlur => "smooth-blur",
+            Self::Eraser => "eraser",
+            Self::CutOut => "cut-out",
         }
     }
 }

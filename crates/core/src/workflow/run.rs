@@ -426,6 +426,18 @@ fn execute_step(
             context.copied_image = true;
             Ok(StepStatus::Done)
         }
+        Step::Effects { preset } => {
+            let image = context
+                .image
+                .clone()
+                .ok_or_else(|| missing(index, step, "There is no image to change."))?;
+            let changed = ports
+                .effects
+                .apply(preset, image)
+                .map_err(|error| port_error(index, step, error))?;
+            context.image = Some(changed);
+            Ok(StepStatus::Done)
+        }
         Step::Annotate => {
             if std::mem::take(&mut context.capture_annotated) {
                 return Ok(StepStatus::Done);
@@ -930,8 +942,8 @@ mod tests {
     use crate::link_format::LinkFormat;
     use crate::ports::{Clipboard, ClipboardError, Clock, Notifier, Sound, SoundId};
     use crate::workflow::{
-        AnnotatePort, CaptureKind, CapturePort, DesktopPort, GifPort, RecordKind, RecordPort,
-        SavePort, TextPort, UploadPort, DEFAULT_WORKFLOW_ID, DEFAULT_WORKFLOW_NAME,
+        AnnotatePort, CaptureKind, CapturePort, DesktopPort, EffectsPort, GifPort, RecordKind,
+        RecordPort, SavePort, TextPort, UploadPort, DEFAULT_WORKFLOW_ID, DEFAULT_WORKFLOW_NAME,
     };
 
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1017,6 +1029,7 @@ mod tests {
                 capture: self,
                 record: self,
                 annotate: self,
+                effects: self,
                 save: self,
                 upload: self,
                 clipboard: self,
@@ -1070,6 +1083,15 @@ mod tests {
                 Mode::NotAvailable => Err(WorkflowError::NotAvailableYet),
                 Mode::Fail => Err(WorkflowError::Failed("recording failed".to_string())),
             }
+        }
+    }
+
+    impl EffectsPort for Fake {
+        fn apply(&self, preset: &str, image: Image) -> Result<Image, WorkflowError> {
+            if preset == "Missing" {
+                return Err(WorkflowError::Failed("No such preset.".to_owned()));
+            }
+            Ok(Image::bgra(image.width() + 1, image.height()).expect("image"))
         }
     }
 
@@ -2030,6 +2052,24 @@ mod tests {
                 crate::workflow::ValidationError::DeleteWithoutSaveAndUpload,
             ]
         );
+    }
+
+    #[test]
+    fn effects_replace_the_image_that_later_steps_use() {
+        let fake = Fake::new();
+        let mut workflow = Workflow::new("fx", "Effects");
+        workflow.steps = vec![
+            Step::Capture {
+                kind: CaptureKind::Screen,
+            },
+            Step::Effects {
+                preset: "Shadow".to_owned(),
+            },
+            Step::CopyImage,
+        ];
+        let mut context = RunContext::default();
+        run(&workflow, &fake.ports(), &mut context).expect("run");
+        assert_eq!(fake.clipboard_images.borrow()[0].width(), 3);
     }
 
     #[test]

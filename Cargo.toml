@@ -91,6 +91,9 @@ sha2 = "=0.11.1"
 sha1 = "=0.11.0"
 md-5 = "=0.11.0"
 ssh2 = "=0.9.7"
+suppaftp = { version = "=13.1.0", features = ["rustls-ring", "deprecated", "no-log"] }
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "=0.7.1"
 img-parts = "=0.4.2"
 crossbeam-channel = "=0.5.17"
 time = { version = "=0.3.55", features = ["formatting", "macros", "local-offset"] }

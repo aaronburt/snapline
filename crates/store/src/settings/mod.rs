@@ -8,6 +8,7 @@ use time::OffsetDateTime;
 use crate::io;
 
 pub mod capture;
+pub mod effects;
 pub mod general;
 pub mod hotkeys;
 pub mod migrate;
@@ -16,6 +17,7 @@ pub mod window;
 pub mod workflows;
 
 pub use capture::Capture;
+pub use effects::Effects;
 pub use general::General;
 pub use hotkeys::Hotkeys;
 pub use uploads::Uploads;
@@ -33,6 +35,7 @@ pub struct Settings {
     pub hotkeys: Hotkeys,
     pub uploads: Uploads,
     pub workflows: Workflows,
+    pub effects: Effects,
     pub window: Window,
     #[serde(flatten)]
     pub extra: toml::Table,
@@ -47,6 +50,7 @@ impl Default for Settings {
             hotkeys: Hotkeys::default(),
             uploads: Uploads::default(),
             workflows: Workflows::default(),
+            effects: Effects::default(),
             window: Window::default(),
             extra: toml::Table::new(),
         }

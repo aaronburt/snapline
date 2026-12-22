@@ -21,6 +21,7 @@ pub const STEP_CHOICES: &[(&str, &str)] = &[
     ("record", "Record"),
     ("copy_image", "Copy image"),
     ("annotate", "Annotate"),
+    ("effects", "Add effects"),
     ("save", "Save"),
     ("upload", "Upload"),
     ("copy_link", "Copy link"),
@@ -81,6 +82,7 @@ pub struct Editor {
     pub enabled: bool,
     pub steps: Vec<StepDto>,
     pub destinations: Vec<DestinationOption>,
+    pub presets: Vec<String>,
 }
 
 pub type SharedEditor = Rc<RefCell<Editor>>;
@@ -117,6 +119,7 @@ pub fn step_label(step: &StepDto) -> &'static str {
         },
         StepDto::CopyImage => "Copy image",
         StepDto::Annotate => "Annotate",
+        StepDto::Effects { .. } => "Add effects",
         StepDto::Save => "Save",
         StepDto::Upload { .. } => "Upload",
         StepDto::CopyLink { .. } => "Copy link",
@@ -160,6 +163,7 @@ pub fn step_icon(step: &StepDto) -> &'static str {
         },
         StepDto::CopyImage => "copy",
         StepDto::Annotate => "edit",
+        StepDto::Effects { .. } => "edit",
         StepDto::Save => "save",
         StepDto::Upload { .. } => "upload",
         StepDto::CopyLink { .. } => "link",
@@ -198,6 +202,9 @@ fn new_step(choice: &str) -> Option<StepDto> {
         },
         "copy_image" => StepDto::CopyImage,
         "annotate" => StepDto::Annotate,
+        "effects" => StepDto::Effects {
+            preset: String::new(),
+        },
         "save" => StepDto::Save,
         "upload" => StepDto::Upload { dest: None },
         "copy_link" => StepDto::CopyLink {
@@ -260,12 +267,15 @@ fn workflow_input(editor: &Editor) -> WorkflowInput {
     }
 }
 
-pub fn list(backend: &Backend) -> Result<(Vec<WorkflowInfo>, Vec<DestinationOption>)> {
+type Listing = (Vec<WorkflowInfo>, Vec<DestinationOption>, Vec<String>);
+
+pub fn list(backend: &Backend) -> Result<Listing> {
     match backend.workflow_request(WorkflowReq::List)? {
         WorkflowResp::List {
             workflows,
             destinations,
-        } => Ok((workflows, destinations)),
+            presets,
+        } => Ok((workflows, destinations, presets)),
         other => bail!("unexpected workflow list response: {other:?}"),
     }
 }
@@ -365,7 +375,7 @@ pub fn refresh_list(app: &Weak<SnaplineWindow>, backend: &Backend) -> Result<()>
     let Some(app) = app.upgrade() else {
         return Ok(());
     };
-    let (workflows, _) = list(backend)?;
+    let (workflows, ..) = list(backend)?;
     let hotkeys = backend.hotkeys()?;
     let state = app.global::<WorkflowsState>();
     let query = state.get_query().to_string();
@@ -428,7 +438,7 @@ pub fn push_editor(app: &Weak<SnaplineWindow>, backend: &Backend, editor: &Edito
                 .filter(|(s, _)| *s == Some(index))
                 .map(|(_, m)| m.clone())
                 .collect();
-            let (choices, choice) = step_choices(step, &editor.destinations);
+            let (choices, choice) = step_choices(step, &editor.destinations, &editor.presets);
             let (runs_program, program, args) = match step {
                 StepDto::RunProgram { program, args } => (true, program.clone(), args.clone()),
                 _ => (false, String::new(), String::new()),
@@ -495,8 +505,13 @@ fn find_value<T: Copy>(pairs: &[(T, &str)], label: &str) -> Option<T> {
     pairs.iter().find(|(_, l)| *l == label).map(|(v, _)| *v)
 }
 
-fn step_choices(step: &StepDto, destinations: &[DestinationOption]) -> (Vec<String>, String) {
+fn step_choices(
+    step: &StepDto,
+    destinations: &[DestinationOption],
+    presets: &[String],
+) -> (Vec<String>, String) {
     match step {
+        StepDto::Effects { preset } => (presets.to_vec(), preset.clone()),
         StepDto::Capture { kind } => (
             CAPTURE_KINDS
                 .iter()
@@ -548,6 +563,11 @@ fn set_choice(editor: &mut Editor, index: usize, label: &str) {
         return;
     };
     match step {
+        StepDto::Effects { preset } => {
+            if editor.presets.iter().any(|name| name == label) {
+                label.clone_into(preset);
+            }
+        }
         StepDto::Capture { kind } => {
             if let Some(next) = find_value(CAPTURE_KINDS, label) {
                 *kind = next;
@@ -595,17 +615,18 @@ fn set_choice(editor: &mut Editor, index: usize, label: &str) {
 }
 
 pub fn open_new(backend: &Backend) -> Editor {
-    let destinations = list(backend).map(|(_, d)| d).unwrap_or_default();
+    let (destinations, presets) = list(backend).map(|(_, d, p)| (d, p)).unwrap_or_default();
     Editor {
         enabled: true,
         destinations,
+        presets,
         ..Editor::default()
     }
 }
 
 pub fn open_existing(backend: &Backend, id: &str) -> Result<Editor> {
     let workflow = get(backend, id)?;
-    let (_, destinations) = list(backend)?;
+    let (_, destinations, presets) = list(backend)?;
     Ok(Editor {
         id: Some(id.to_string()),
         is_default: workflow.is_default,
@@ -614,6 +635,7 @@ pub fn open_existing(backend: &Backend, id: &str) -> Result<Editor> {
         enabled: workflow.enabled,
         steps: workflow.steps,
         destinations,
+        presets,
     })
 }
 
@@ -702,8 +724,14 @@ pub fn add_step(editor: &SharedEditor, label: &str) {
         .find(|(_, l)| *l == label)
         .map(|(v, _)| *v)
         .unwrap_or_default();
-    if let Some(step) = new_step(choice) {
-        editor.borrow_mut().steps.push(step);
+    if let Some(mut step) = new_step(choice) {
+        let mut editor = editor.borrow_mut();
+        if let StepDto::Effects { preset } = &mut step {
+            if let Some(first) = editor.presets.first() {
+                preset.clone_from(first);
+            }
+        }
+        editor.steps.push(step);
     }
 }
 

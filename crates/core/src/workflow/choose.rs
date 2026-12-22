@@ -47,12 +47,16 @@ fn needs_image(step: &Step) -> bool {
             | Step::ExtractText
             | Step::CopyText
             | Step::SaveThumbnail { .. }
+            | Step::Effects { .. }
     )
 }
 
 pub(super) fn candidates(configured: &[Step], has_image: bool) -> Vec<(Step, bool)> {
     let catalogue = catalogue();
     let rank = |step: &Step| {
+        if matches!(step, Step::Effects { .. }) {
+            return 0;
+        }
         catalogue
             .iter()
             .position(|other| discriminant(other) == discriminant(step))
@@ -152,5 +156,15 @@ mod tests {
                 Step::OpenLink,
             ]
         );
+    }
+
+    #[test]
+    fn unticked_outputs_are_offered_after_configured_effects() {
+        let effects = Step::Effects {
+            preset: "Border".to_string(),
+        };
+        let list = candidates(&[effects.clone(), Step::Save], true);
+        let position = |wanted: &Step| list.iter().position(|(step, _)| step == wanted);
+        assert!(position(&Step::CopyImage) > position(&effects));
     }
 }

@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use snapline_core::effects;
 use snapline_core::image::{Image, ImageFormat};
 use snapline_core::naming::{self, NameContext, NameFormat, TokenSource};
 use snapline_core::ports::{
@@ -296,10 +297,17 @@ impl Saver {
             naming::resolve_collision(&file_name, |candidate| folder.join(candidate).exists());
         let path = folder.join(&file_name);
 
+        let flattened = match format {
+            ImageFormat::Jpeg => Some(
+                effects::flatten(&image, effects::Color::WHITE)
+                    .map_err(|error| SaveError::Codec(error.to_string()))?,
+            ),
+            _ => None,
+        };
         let encoded = self
             .ports
             .codec
-            .encode(&image, format, quality)
+            .encode(flattened.as_ref().unwrap_or(&image), format, quality)
             .map_err(|error| SaveError::Codec(error.to_string()))?;
         let bytes = i64::try_from(encoded.len())
             .map_err(|_| SaveError::Io("The encoded image is too large.".to_owned()))?;
