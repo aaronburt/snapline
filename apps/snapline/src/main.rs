@@ -216,6 +216,11 @@ impl snapline_services::FilePicker for UploadFileDialogImpl {
     fn pick_ffmpeg(&self) -> Result<Option<PathBuf>, ServiceError> {
         snapline_win::dialogs::pick_ffmpeg().map_err(|error| ServiceError::Io(error.to_string()))
     }
+
+    fn pick_upload_folder(&self) -> Result<Option<PathBuf>, ServiceError> {
+        snapline_win::dialogs::pick_folder(None)
+            .map_err(|error| ServiceError::Io(error.to_string()))
+    }
 }
 
 struct EditorClipboardSourceImpl;

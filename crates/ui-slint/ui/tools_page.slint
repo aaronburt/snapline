@@ -12,6 +12,7 @@ global ToolIcon {
             : key == "edit" ? Icons.edit
             : key == "pin" ? Icons.pin
             : key == "combine" ? Icons.combine
+            : key == "upload" ? Icons.upload
             : key == "auto" ? Icons.screen
             : key == "hash" ? Icons.hash
             : key == "split" ? Icons.split
@@ -151,6 +152,95 @@ component PanelHeader inherits VerticalLayout {
     PageHeader {
         title: root.title;
         intro: root.subtitle;
+    }
+}
+
+component UrlPanel inherits VerticalLayout {
+    spacing: 16px;
+    vertical-stretch: 0;
+
+    PanelHeader {
+        title: "Upload from link";
+        subtitle: "Download a web link and upload it to your destination";
+        back => { ToolsState.close-panel(); }
+    }
+
+    if ToolsState.upload-error != "": Banner { kind: "error"; text: ToolsState.upload-error; }
+    if ToolsState.upload-notice != "": Banner { kind: "notice"; text: ToolsState.upload-notice; }
+
+    Card {
+        VerticalLayout {
+            padding: 18px;
+            spacing: 14px;
+            Field {
+                mono: false;
+                placeholder: "https://…";
+                text <=> ToolsState.upload-link;
+            }
+            HorizontalLayout {
+                alignment: start;
+                Button {
+                    kind: "accent";
+                    label: "Upload";
+                    icon: Icons.upload;
+                    disabled: ToolsState.upload-link == "" || ToolsState.upload-busy;
+                    clicked => { ToolsState.upload-url(ToolsState.upload-link); }
+                }
+            }
+        }
+    }
+}
+
+component TextPanel inherits VerticalLayout {
+    spacing: 16px;
+    vertical-stretch: 0;
+
+    PanelHeader {
+        title: "Upload text";
+        subtitle: "Type or paste text and upload it as a .txt file";
+        back => { ToolsState.close-panel(); }
+    }
+
+    if ToolsState.upload-error != "": Banner { kind: "error"; text: ToolsState.upload-error; }
+    if ToolsState.upload-notice != "": Banner { kind: "notice"; text: ToolsState.upload-notice; }
+
+    Card {
+        VerticalLayout {
+            padding: 18px;
+            spacing: 14px;
+            Rectangle {
+                height: 260px;
+                border-radius: 4px;
+                border-width: 1px;
+                border-color: Tokens.stroke;
+                background: Tokens.layer;
+                clip: true;
+                body := TextInput {
+                    x: 10px;
+                    y: 8px;
+                    width: parent.width - 20px;
+                    height: parent.height - 16px;
+                    text <=> ToolsState.upload-body;
+                    single-line: false;
+                    wrap: word-wrap;
+                    color: Tokens.text;
+                    font-size: 12px;
+                    font-family: Tokens.mono;
+                    accessible-role: text-input;
+                    accessible-label: "Text to upload";
+                }
+            }
+            HorizontalLayout {
+                alignment: start;
+                Button {
+                    kind: "accent";
+                    label: "Upload";
+                    icon: Icons.upload;
+                    disabled: ToolsState.upload-body == "" || ToolsState.upload-busy;
+                    clicked => { ToolsState.upload-text(ToolsState.upload-body); }
+                }
+            }
+        }
     }
 }
 
@@ -1260,6 +1350,8 @@ export component ToolsPage inherits VerticalLayout {
     }
 
     if ToolsState.active-panel == "qr": QrPanel { }
+    if ToolsState.active-panel == "url": UrlPanel { }
+    if ToolsState.active-panel == "text": TextPanel { }
     if ToolsState.active-panel == "combine": CombinePanel { }
     if ToolsState.active-panel == "convert": ConvertPanel { }
     if ToolsState.active-panel == "auto": AutoCapturePanel { }

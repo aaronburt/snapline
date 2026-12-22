@@ -1555,7 +1555,7 @@ fn optional_text(value: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn http_timeout(timeout: Timeout) -> HttpTimeout {
+pub(crate) fn http_timeout(timeout: Timeout) -> HttpTimeout {
     match timeout {
         Timeout::Secs30 => HttpTimeout::ThirtySeconds,
         Timeout::Secs60 => HttpTimeout::SixtySeconds,
@@ -1563,7 +1563,7 @@ fn http_timeout(timeout: Timeout) -> HttpTimeout {
     }
 }
 
-fn proxy_setting(settings: &Settings) -> ProxySetting {
+pub(crate) fn proxy_setting(settings: &Settings) -> ProxySetting {
     match settings.uploads.proxy {
         Proxy::System => ProxySetting::System,
         Proxy::None => ProxySetting::None,
