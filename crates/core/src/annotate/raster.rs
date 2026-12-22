@@ -2,9 +2,10 @@ use crate::geometry::{Point, Px, Rect};
 use crate::image::{Image, ImageError};
 
 use super::canvas::{Canvas, Rgba};
+use super::layers::{arrow_wings, heading_origin, spotlight_dim};
 use super::shape::{
     half, label_rect, label_text_origin, points_bounds, round, smooth, step_rect, text_advance,
-    text_scale, Shape, STEP_RADIUS, STEP_SIZE, TEXT_SIZE,
+    text_scale, Shape, SPOTLIGHT_SHADE, STEP_RADIUS, STEP_SIZE, TEXT_SIZE,
 };
 
 const SUBSAMPLES: u32 = 4;
@@ -96,6 +97,26 @@ impl Raster {
             Shape::Blur { rect } => {
                 self.pixelate(*rect, super::shape::BLUR_BLOCK, frozen);
             }
+            Shape::Line { tail, tip, style } => {
+                self.line(*tail, *tip, style.width(), style.rgba());
+            }
+            Shape::FreehandArrow { points, style } => {
+                self.draw_freehand_arrow(points, style.width(), style.rgba());
+            }
+            Shape::Redact { rect } => {
+                self.fill_rect(*rect, Px::ZERO, Rgba::BLACK);
+            }
+            Shape::Spotlight { rect } => {
+                let area = Rect::new(
+                    Px::ZERO,
+                    Px::ZERO,
+                    Px(self.image.width() as i32),
+                    Px(self.image.height() as i32),
+                );
+                for dim in spotlight_dim(area, &[*rect]) {
+                    self.fill_rect(dim, Px::ZERO, SPOTLIGHT_SHADE);
+                }
+            }
         }
     }
 
@@ -111,26 +132,27 @@ impl Raster {
             Some(control) => quadratic(tail, control, tip),
             None => vec![tail, tip],
         };
-        let direction = match curve {
-            Some(control) => (
-                f64::from(tip.x.0 - control.x.0),
-                f64::from(tip.y.0 - control.y.0),
-            ),
-            None => (f64::from(tip.x.0 - tail.x.0), f64::from(tip.y.0 - tail.y.0)),
-        };
-        let length = direction.0.hypot(direction.1);
-        if length == 0.0 {
-            return;
-        }
-        let ux = direction.0 / length;
-        let uy = direction.1 / length;
+        let from = curve.unwrap_or(tail);
         let head = f64::from(width.0 * 2 + 12).max(14.0);
-        let back_x = f64::from(tip.x.0) - ux * head;
-        let back_y = f64::from(tip.y.0) - uy * head;
-        let wing = head * 0.5;
-        let first = Point::new(Px(round(back_x - uy * wing)), Px(round(back_y + ux * wing)));
-        let second = Point::new(Px(round(back_x + uy * wing)), Px(round(back_y - ux * wing)));
+        let Some([first, second]) = arrow_wings(from, tip, head) else {
+            return;
+        };
         let paths = vec![shaft, vec![tip, first], vec![tip, second]];
+        self.stroke_paths(&paths, width, colour);
+    }
+
+    fn draw_freehand_arrow(&mut self, points: &[Point], width: Px, colour: Rgba) {
+        let Some(&tip) = points.last() else {
+            return;
+        };
+        let mut paths = vec![smooth(points)];
+        let head = f64::from(width.0 * 2 + 12).max(14.0);
+        if let Some([first, second]) =
+            heading_origin(points).and_then(|from| arrow_wings(from, tip, head))
+        {
+            paths.push(vec![tip, first]);
+            paths.push(vec![tip, second]);
+        }
         self.stroke_paths(&paths, width, colour);
     }
 
