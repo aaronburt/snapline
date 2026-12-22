@@ -225,6 +225,10 @@ export global DestinationForm {
 
     in-out property <string> security;
 
+    in-out property <string> app-id;
+    in-out property <bool> connected: false;
+    callback connect-destination();
+
     // Custom uploader
     in-out property <string> name;
     in-out property <string> method;
@@ -237,6 +241,9 @@ export global DestinationForm {
     in-out property <string> error-message;
     in-out property <[FormHeaderData]> headers;
     in-out property <bool> include-header-values: false;
+    in-out property <[FormHeaderData]> parameters;
+    in-out property <[FormHeaderData]> arguments;
+    in-out property <string> request-data;
 
     callback save-destination();
     callback test-destination();
@@ -245,6 +252,9 @@ export global DestinationForm {
     callback add-header();
     callback header-name-edited(int, string);
     callback header-value-edited(int, string);
+    callback add-entry(string);
+    callback entry-name-edited(string, int, string);
+    callback entry-value-edited(string, int, string);
 }
 
 export struct WorkflowRowData {
@@ -510,6 +520,11 @@ export struct HashRow {
     matched: bool,
 }
 
+export struct FieldRow {
+    name: string,
+    value: string,
+}
+
 export global ToolsState {
     in-out property <string> active-panel: "";
     in-out property <string> message;
@@ -611,6 +626,20 @@ export global ToolsState {
     callback index-copy();
     callback index-save();
 
+    in-out property <string> metadata-path;
+    in-out property <[FieldRow]> metadata-rows;
+    in-out property <string> metadata-error;
+    in-out property <string> metadata-notice;
+    in-out property <string> clipboard-summary;
+    in-out property <string> clipboard-body;
+    in-out property <image> clipboard-image;
+    in-out property <bool> clipboard-has-image: false;
+    in-out property <string> clipboard-error;
+
+    callback metadata-pick();
+    callback metadata-strip();
+    callback clipboard-refresh();
+
     callback search-changed(string);
     callback clear-search();
     callback run-tool(string);
@@ -633,6 +662,32 @@ export global ToolsState {
     callback combine-save();
     callback combine-show-in-history();
 
+    in-out property <int> trim-capture-id: -1;
+    in-out property <string> trim-file-path;
+    in-out property <string> trim-source-label: "No video chosen";
+    in-out property <int> trim-duration: 0;
+    in-out property <int> trim-start: 0;
+    in-out property <int> trim-end: 0;
+    in-out property <string> trim-start-text;
+    in-out property <string> trim-end-text;
+    in-out property <image> trim-start-frame;
+    in-out property <image> trim-end-frame;
+    in-out property <string> trim-mode: "Lossless";
+    in-out property <bool> trim-running: false;
+    in-out property <float> trim-progress: -1.0;
+    in-out property <string> trim-status;
+    in-out property <string> trim-error;
+    in-out property <int> trim-done-capture-id: -1;
+    in-out property <string> trim-done-name;
+    callback trim-pick-file();
+    callback trim-choose-history(int, string);
+    callback trim-open(int);
+    callback trim-slid(bool);
+    callback trim-typed(bool, string);
+    callback trim-start-job();
+    callback trim-cancel();
+    callback trim-open-result();
+    callback trim-show-in-history();
     callback convert-pick-file();
     callback convert-choose-history(int);
     callback convert-start();
