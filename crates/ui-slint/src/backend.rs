@@ -453,7 +453,7 @@ impl Backend {
             CaptureKindDto::Image => self.services.history().preview_image(id)?,
             _ => self.thumbnail(id)?.0,
         };
-        crate::preview::decode(&bytes)
+        crate::preview::decode(self.host.as_ref(), &bytes)
     }
 
     pub fn qr_make_preview(&self, text: &str) -> anyhow::Result<(slint::Image, Option<String>)> {

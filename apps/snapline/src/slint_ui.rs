@@ -239,6 +239,17 @@ impl Host for WindowsHost {
         let _ = unsafe { EmptyWorkingSet(GetCurrentProcess()) };
     }
 
+    fn decode_scaled(
+        &self,
+        bytes: &[u8],
+        request: snapline_core::scale::ScaleRequest,
+    ) -> Option<snapline_core::scale::ScaledImage> {
+        snapline_win::wic::WicCodec::new()
+            .ok()?
+            .decode_scaled(bytes, request)
+            .ok()
+    }
+
     fn is_light(&self) -> bool {
         snapline_win::theme::is_light()
     }

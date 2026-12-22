@@ -6,8 +6,10 @@ use slint::{ComponentHandle, Rgba8Pixel, SharedPixelBuffer, Weak};
 
 use crate::backend::{spawn_bg, Backend};
 use crate::history::{HistoryHandle, PreviewItem};
+use crate::host::Host;
 use crate::{HistoryState, PreviewAction, SnaplineWindow};
 use slint::{ModelRc, VecModel};
+use snapline_core::scale::{Fit, ScaleRequest};
 use snapline_services::dto::history::{CaptureKindDto, HistoryReq};
 
 const MAX_EDGE: u32 = 3840;
@@ -48,7 +50,26 @@ fn action_done(action: &str) -> &'static str {
     }
 }
 
-pub(crate) fn decode(bytes: &[u8]) -> anyhow::Result<SharedPixelBuffer<Rgba8Pixel>> {
+pub(crate) fn decode(
+    host: &dyn Host,
+    bytes: &[u8],
+) -> anyhow::Result<SharedPixelBuffer<Rgba8Pixel>> {
+    let request = ScaleRequest {
+        width: MAX_EDGE,
+        height: MAX_EDGE,
+        fit: Fit::Inside,
+        alpha: true,
+    };
+    if let Some(scaled) = host.decode_scaled(bytes, request) {
+        if scaled.alpha && scaled.pixels.len() == scaled.width as usize * scaled.height as usize * 4
+        {
+            return Ok(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+                &scaled.pixels,
+                scaled.width,
+                scaled.height,
+            ));
+        }
+    }
     let mut image = image::load_from_memory(bytes).context("This image could not be decoded.")?;
     if image.width().max(image.height()) > MAX_EDGE {
         image = image.resize(MAX_EDGE, MAX_EDGE, image::imageops::FilterType::Triangle);
@@ -314,6 +335,7 @@ pub(crate) fn wire(app: &SnaplineWindow, backend: Rc<Backend>, history: HistoryH
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host::PlainHost;
 
     fn encoded(width: u32, height: u32) -> Vec<u8> {
         let image = image::RgbaImage::from_pixel(width, height, image::Rgba([10, 20, 30, 255]));
@@ -325,19 +347,19 @@ mod tests {
 
     #[test]
     fn small_images_keep_their_size() {
-        let pixels = decode(&encoded(40, 30));
+        let pixels = decode(&PlainHost, &encoded(40, 30));
         assert!(matches!(&pixels, Ok(p) if (p.width(), p.height()) == (40, 30)));
     }
 
     #[test]
     fn huge_images_are_scaled_to_the_edge_limit() {
-        let pixels = decode(&encoded(4000, 100));
+        let pixels = decode(&PlainHost, &encoded(4000, 100));
         assert!(matches!(&pixels, Ok(p) if p.width() == MAX_EDGE && p.height() < 100));
     }
 
     #[test]
     fn broken_bytes_give_a_readable_error() {
-        let result = decode(b"not an image");
+        let result = decode(&PlainHost, b"not an image");
         assert!(
             matches!(&result, Err(e) if format!("{e:#}").starts_with("This image could not be decoded."))
         );
