@@ -72,6 +72,12 @@ pub enum UploadReq {
     UploadPaths {
         paths: Vec<String>,
     },
+    UploadText {
+        text: String,
+    },
+    UploadUrl {
+        url: String,
+    },
     CopyLink {
         link: String,
     },

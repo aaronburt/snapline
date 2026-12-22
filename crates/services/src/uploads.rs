@@ -499,6 +499,17 @@ impl UploadService {
                         ids: queued.into_iter().map(|item| item.upload_id).collect(),
                     })
             }
+            UploadReq::UploadText { text } => {
+                if text.trim().is_empty() {
+                    return Err(ServiceError::Invalid("Enter some text first.".to_owned()));
+                }
+                let path = crate::text_file::write(&self.services, &text)?;
+                self.handle_saved(path)
+            }
+            UploadReq::UploadUrl { url } => {
+                let path = crate::url_upload::download(&self.services, &url)?;
+                self.handle_saved(path)
+            }
             UploadReq::CopyLink { .. } => Err(ServiceError::NotYet),
             UploadReq::UploadElsewhere { capture_id, dest } => {
                 if capture_id <= 0 {
@@ -546,6 +557,12 @@ impl UploadService {
             }
             UploadReq::Destination(req) => self.handle_destination(req),
         }
+    }
+
+    fn handle_saved(&self, path: std::path::PathBuf) -> Result<UploadResp, ServiceError> {
+        self.handle(UploadReq::UploadPaths {
+            paths: vec![path.to_string_lossy().into_owned()],
+        })
     }
 
     fn handle_destination(&self, req: DestinationReq) -> Result<UploadResp, ServiceError> {
@@ -910,6 +927,12 @@ pub fn run(action: &ActionId, services: &Services) -> Result<(), ServiceError> {
             .upload()
             .handle(UploadReq::PickAndUpload)
             .map(|_| ()),
+        "upload_folder" => {
+            if let Some(folder) = services.pick_upload_folder()? {
+                crate::gather::offer(vec![folder]);
+            }
+            Ok(())
+        }
         crate::shell_actions::COPY_LAST_LINK => {
             crate::shell_actions::run(action.as_str(), services)
         }

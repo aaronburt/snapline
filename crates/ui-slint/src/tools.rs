@@ -16,6 +16,7 @@ use snapline_services::dto::tool::{
     CombineSourceDto, ConvertFormatDto, ConvertPhaseDto, ConvertProgressDto, ConvertSource,
     ToolReq, ToolResp,
 };
+use snapline_services::dto::upload::UploadReq;
 use snapline_services::ServiceError;
 
 use crate::backend::{rgba_to_slint, spawn_bg, Backend};
@@ -108,6 +109,30 @@ pub(crate) const TOOL_CATALOGUE: &[ToolCatalogEntry] = &[
         icon: "gif",
         action: "panel:convert",
         keywords: "convert gif webm mp4 encode ffmpeg",
+    },
+    ToolCatalogEntry {
+        id: "upload_folder",
+        name: "Upload folder",
+        description: "Upload every file in a folder.",
+        icon: "upload",
+        action: "upload_folder",
+        keywords: "upload folder directory batch files",
+    },
+    ToolCatalogEntry {
+        id: "upload_url",
+        name: "Upload from link",
+        description: "Download a web link and upload it.",
+        icon: "upload",
+        action: "panel:url",
+        keywords: "upload url link web download",
+    },
+    ToolCatalogEntry {
+        id: "upload_text",
+        name: "Upload text",
+        description: "Type or paste text and upload it.",
+        icon: "upload",
+        action: "panel:text",
+        keywords: "upload text paste note snippet",
     },
 ];
 
@@ -681,6 +706,53 @@ pub fn wire(app: &SnaplineWindow, backend: Rc<Backend>, history: HistoryHandle) 
         weak.clone(),
         history.clone(),
     );
+    let upload = {
+        let backend = backend.clone();
+        let weak = weak.clone();
+        let history = history.clone();
+        Rc::new(move |request: UploadReq| {
+            let Some(app) = weak.upgrade() else {
+                return;
+            };
+            let ts = app.global::<ToolsState>();
+            ts.set_upload_busy(true);
+            ts.set_upload_error("".into());
+            ts.set_upload_notice("".into());
+            let weak = weak.clone();
+            let history = history.clone();
+            spawn_bg(
+                &backend,
+                move |bg| bg.upload_request(request),
+                move |ui_bg, result| {
+                    let Some(app) = weak.upgrade() else {
+                        return;
+                    };
+                    let ts = app.global::<ToolsState>();
+                    ts.set_upload_busy(false);
+                    match result {
+                        Ok(_) => {
+                            ts.set_upload_notice("Upload started.".into());
+                            history.refresh_keep(&ui_bg);
+                        }
+                        Err(error) => ts.set_upload_error(format!("{error:#}").into()),
+                    }
+                },
+            );
+        })
+    };
+    s.on_upload_url({
+        let upload = upload.clone();
+        move |url| {
+            upload(UploadReq::UploadUrl {
+                url: url.to_string(),
+            })
+        }
+    });
+    s.on_upload_text(move |text| {
+        upload(UploadReq::UploadText {
+            text: text.to_string(),
+        })
+    });
     s.on_run_tool(move |action| {
         let action = action.to_string();
         if let Some(panel) = action.strip_prefix("panel:") {
@@ -1405,6 +1477,11 @@ fn open_panel_inner(
             ts.set_combine_error("".into());
             refresh_history_choices(app, backend);
         }
+        "url" | "text" => {
+            ts.set_active_panel(panel.into());
+            ts.set_upload_error("".into());
+            ts.set_upload_notice("".into());
+        }
         "convert" => {
             ts.set_active_panel("convert".into());
             ts.set_convert_error("".into());
@@ -1545,7 +1622,8 @@ mod tests {
             .filter(|def| def.id.starts_with("tool_"))
             .map(|def| def.id)
             .collect();
-        assert_eq!(ui_ids.len(), core_ids.len());
+        let tools = ui_ids.iter().filter(|id| id.starts_with("tool_")).count();
+        assert_eq!(tools, core_ids.len());
         for id in core_ids {
             assert!(ui_ids.contains(id), "missing tool catalogue entry {id}");
         }
