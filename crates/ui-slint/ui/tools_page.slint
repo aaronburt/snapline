@@ -1016,6 +1016,7 @@ component TrimPoint inherits VerticalLayout {
         hi: max(1, root.duration);
         value <=> root.value;
         disabled: root.disabled;
+        show-value: false;
         changed(v) => { root.slid(); }
     }
     Field {
