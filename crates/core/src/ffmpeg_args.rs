@@ -701,6 +701,31 @@ pub fn convert_command(request: &ConvertRequest) -> Result<FfmpegCommand, Ffmpeg
     }
 }
 
+pub fn concat_command(
+    ffmpeg: &Path,
+    list: &Path,
+    output: &Path,
+    container: &str,
+) -> Result<FfmpegCommand, FfmpegArgsError> {
+    let args = vec![
+        os("-y"),
+        os("-f"),
+        os("concat"),
+        os("-safe"),
+        os("0"),
+        os("-i"),
+        list.as_os_str().to_os_string(),
+        os("-map"),
+        os("0"),
+        os("-c"),
+        os("copy"),
+        os("-f"),
+        os(container),
+        output.as_os_str().to_os_string(),
+    ];
+    build(ffmpeg, args)
+}
+
 pub fn encoder_detection_command(ffmpeg: &Path) -> Result<FfmpegCommand, FfmpegArgsError> {
     build(ffmpeg, vec![os("-hide_banner"), os("-encoders")])
 }
