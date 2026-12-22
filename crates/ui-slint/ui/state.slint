@@ -220,6 +220,10 @@ export global DestinationForm {
 
     in-out property <string> security;
 
+    in-out property <string> app-id;
+    in-out property <bool> connected: false;
+    callback connect-destination();
+
     // Custom uploader
     in-out property <string> name;
     in-out property <string> method;

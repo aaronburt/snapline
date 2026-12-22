@@ -2866,6 +2866,8 @@ mod tests {
             password_saved: false,
             passphrase_saved: false,
             security: None,
+            app_id: None,
+            connected: false,
             warnings: Vec::new(),
         };
         assert_eq!(host_label("s3", &[]), "Amazon S3");

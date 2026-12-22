@@ -610,6 +610,14 @@ mod tests {
         );
         assert_eq!(destination_kind("ftp").ok(), Some(DestinationKindDto::Ftp));
         assert_eq!(
+            destination_kind("onedrive").ok(),
+            Some(DestinationKindDto::OneDrive)
+        );
+        assert_eq!(
+            destination_kind("google_drive").ok(),
+            Some(DestinationKindDto::GoogleDrive)
+        );
+        assert_eq!(
             destination_kind("custom").ok(),
             Some(DestinationKindDto::Custom)
         );

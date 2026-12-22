@@ -84,6 +84,10 @@ pub struct Request {
 }
 
 impl Request {
+    pub fn delete(url: impl Into<String>) -> Self {
+        Self::new(Method::Delete, url)
+    }
+
     pub fn get(url: impl Into<String>) -> Self {
         Self::new(Method::Get, url)
     }
@@ -290,6 +294,12 @@ impl Response {
             headers: Vec::new(),
             body,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_header(mut self, name: &str, value: &str) -> Self {
+        self.headers.push((name.to_owned(), value.to_owned()));
+        self
     }
 
     pub fn status(&self) -> u16 {

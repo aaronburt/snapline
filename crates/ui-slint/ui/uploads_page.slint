@@ -40,7 +40,7 @@ component DestinationCard inherits Rectangle {
                         Icon {
                             size: 18px;
                             tint: Tokens.text2;
-                            d: root.data.kind == "s3" ? Icons.bucket : (root.data.kind == "gist" ? Icons.code : ((root.data.kind == "sftp" || root.data.kind == "ftp") ? Icons.server : (root.data.kind == "custom" ? Icons.cloud : Icons.image)));
+                            d: root.data.kind == "s3" ? Icons.bucket : (root.data.kind == "gist" ? Icons.code : ((root.data.kind == "sftp" || root.data.kind == "ftp") ? Icons.server : ((root.data.kind == "custom" || root.data.kind == "dropbox" || root.data.kind == "google_drive" || root.data.kind == "onedrive") ? Icons.cloud : Icons.image)));
                         }
                     }
                 }
@@ -205,7 +205,7 @@ export component UploadsPage inherits VerticalLayout {
                         border-radius: 6px;
                         border-width: 1px;
                         border-color: Tokens.stroke-hi;
-                        height: 6 * 34px + 5 * 2px + 16px;
+                        height: 9 * 34px + 8 * 2px + 16px;
                         VerticalLayout {
                             padding: 8px;
                             spacing: 2px;
@@ -213,6 +213,9 @@ export component UploadsPage inherits VerticalLayout {
                             AddMenuItem { label: "GitHub Gist"; icon: Icons.code; clicked => { add-popup.close(); UploadsState.add-destination("gist"); } }
                             AddMenuItem { label: "SFTP"; icon: Icons.server; clicked => { add-popup.close(); UploadsState.add-destination("sftp"); } }
                             AddMenuItem { label: "FTP / FTPS"; icon: Icons.server; clicked => { add-popup.close(); UploadsState.add-destination("ftp"); } }
+                            AddMenuItem { label: "Dropbox"; icon: Icons.cloud; clicked => { add-popup.close(); UploadsState.add-destination("dropbox"); } }
+                            AddMenuItem { label: "Google Drive"; icon: Icons.cloud; clicked => { add-popup.close(); UploadsState.add-destination("google_drive"); } }
+                            AddMenuItem { label: "OneDrive"; icon: Icons.cloud; clicked => { add-popup.close(); UploadsState.add-destination("onedrive"); } }
                             AddMenuItem { label: "Custom uploader"; icon: Icons.cloud; clicked => { add-popup.close(); UploadsState.add-destination("custom"); } }
                             AddMenuItem { label: "Import ShareX .sxcu"; icon: Icons.cloud; clicked => { add-popup.close(); UploadsState.import-sxcu(); } }
                         }
