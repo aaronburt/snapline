@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{bounded, unbounded, Receiver, RecvTimeoutError, Sender};
 use snapline_core::ffmpeg_args::{
-    self, GifCaptureRequest, GifConvertRequest, GifSettings, VideoFormat, VideoFrameRate,
-    VideoQuality, VideoRequest,
+    self, AudioSource, GifCaptureRequest, GifConvertRequest, GifSettings, VideoFormat,
+    VideoFrameRate, VideoQuality, VideoRequest,
 };
 use snapline_core::ports::OverlayTheme;
 use snapline_core::record_place;
@@ -221,7 +221,13 @@ impl Segments<'_> {
                 .audio
                 .start(&self.plan.settings.audio)
                 .map_err(|error| RecordError::Audio(error.to_string()))?;
-            let pipes = session.pipes();
+            let mut pipes = session.pipes();
+            for pipe in &mut pipes {
+                pipe.volume = match pipe.source {
+                    AudioSource::System => self.plan.settings.audio.system_volume,
+                    AudioSource::Microphone => self.plan.settings.audio.microphone_volume,
+                };
+            }
             resources.audio = Some(session);
             pipes
         } else {

@@ -179,8 +179,10 @@ pub struct ControlsRequest {
 pub struct AudioOptions {
     pub system: bool,
     pub system_device: String,
+    pub system_volume: u16,
     pub microphone: bool,
     pub microphone_device: String,
+    pub microphone_volume: u16,
 }
 
 impl Default for AudioOptions {
@@ -188,8 +190,10 @@ impl Default for AudioOptions {
         Self {
             system: false,
             system_device: DEFAULT_SPEAKERS.to_owned(),
+            system_volume: 100,
             microphone: false,
             microphone_device: DEFAULT_MICROPHONE.to_owned(),
+            microphone_volume: 100,
         }
     }
 }
@@ -770,8 +774,10 @@ fn session_settings(settings: &Settings, paths: &Paths) -> SessionSettings {
         audio: AudioOptions {
             system: settings.capture.record_system_audio,
             system_device: settings.capture.system_audio_device.clone(),
+            system_volume: settings.capture.system_audio_volume.percent(),
             microphone: settings.capture.record_microphone,
             microphone_device: settings.capture.microphone_device.clone(),
+            microphone_volume: settings.capture.microphone_volume.percent(),
         },
         theme: OverlayTheme::Dark,
     }

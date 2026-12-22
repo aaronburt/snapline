@@ -23,8 +23,10 @@ pub struct Capture {
     pub video_quality: VideoQuality,
     pub record_system_audio: bool,
     pub system_audio_device: String,
+    pub system_audio_volume: AudioVolume,
     pub record_microphone: bool,
     pub microphone_device: String,
+    pub microphone_volume: AudioVolume,
     pub recording_border: bool,
     pub record_cursor: bool,
     pub record_delay: CaptureDelay,
@@ -56,8 +58,10 @@ impl Default for Capture {
             video_quality: VideoQuality::High,
             record_system_audio: true,
             system_audio_device: "Default speakers".to_owned(),
+            system_audio_volume: AudioVolume::Full,
             record_microphone: false,
             microphone_device: "Default microphone".to_owned(),
+            microphone_volume: AudioVolume::Full,
             recording_border: true,
             record_cursor: true,
             record_delay: CaptureDelay::Off,
@@ -94,6 +98,36 @@ pub enum CaptureDelay {
 impl Default for CaptureDelay {
     fn default() -> Self {
         Self::Off
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AudioVolume {
+    #[serde(rename = "50")]
+    Half,
+    #[default]
+    #[serde(rename = "100")]
+    Full,
+    #[serde(rename = "150")]
+    OneAndHalf,
+    #[serde(rename = "200")]
+    Double,
+    #[serde(rename = "300")]
+    Triple,
+    #[serde(rename = "400")]
+    Quadruple,
+}
+
+impl AudioVolume {
+    pub const fn percent(self) -> u16 {
+        match self {
+            Self::Half => 50,
+            Self::Full => 100,
+            Self::OneAndHalf => 150,
+            Self::Double => 200,
+            Self::Triple => 300,
+            Self::Quadruple => 400,
+        }
     }
 }
 

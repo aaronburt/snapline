@@ -1665,7 +1665,9 @@ mod recording_desktop_tests {
                 system: true,
                 microphone: false,
                 system_device: recording::DEFAULT_SPEAKERS.to_owned(),
+                system_volume: 100,
                 microphone_device: recording::DEFAULT_MICROPHONE.to_owned(),
+                microphone_volume: 100,
             })
             .expect("loopback audio");
         assert_eq!(session.pipes().len(), 1);

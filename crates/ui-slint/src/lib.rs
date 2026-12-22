@@ -461,6 +461,13 @@ fn apply_settings(
     s.set_recording_border(bool_of(&capture["recordingBorder"]));
     s.set_record_cursor(bool_of(&capture["recordCursor"]));
     s.set_record_delay(choice_label(labels::CAPTURE_DELAY, &capture["recordDelay"], "Off").into());
+    s.set_audio_volume_options(model(labels::labels(labels::AUDIO_VOLUME)));
+    s.set_system_audio_volume(
+        choice_label(labels::AUDIO_VOLUME, &capture["systemAudioVolume"], "100%").into(),
+    );
+    s.set_microphone_volume(
+        choice_label(labels::AUDIO_VOLUME, &capture["microphoneVolume"], "100%").into(),
+    );
     s.set_record_limit_options(model(labels::labels(labels::RECORD_LIMIT)));
     s.set_record_limit(choice_label(labels::RECORD_LIMIT, &capture["recordLimit"], "Off").into());
     s.set_ffmpeg_path(capture["ffmpegPath"].as_str().unwrap_or_default().into());
@@ -855,6 +862,7 @@ fn choice_pairs(path: &str) -> Result<Vec<(&'static str, String)>> {
         "capture.capture_delay" => fixed(labels::CAPTURE_DELAY),
         "capture.magnifier_zoom" => fixed(labels::MAGNIFIER_ZOOM),
         "capture.record_delay" => fixed(labels::CAPTURE_DELAY),
+        "capture.system_audio_volume" | "capture.microphone_volume" => fixed(labels::AUDIO_VOLUME),
         "capture.record_limit" => fixed(labels::RECORD_LIMIT),
         "capture.fullscreen_capture_uses" => fixed(labels::MONITOR),
         "capture.video_format" => fixed(labels::VIDEO_FORMAT),

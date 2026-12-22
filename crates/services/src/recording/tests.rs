@@ -169,6 +169,7 @@ fn test_ffmpeg() -> PathBuf {
 fn pipe(index: u32, source: AudioSource) -> AudioPipe {
     AudioPipe {
         source,
+        volume: 100,
         index,
         sample_format: PcmSampleFormat::S16Le,
         sample_rate: 48_000,
@@ -471,7 +472,9 @@ impl Fixture {
                     system: audio,
                     microphone: audio,
                     system_device: DEFAULT_SPEAKERS.to_owned(),
+                    system_volume: 100,
                     microphone_device: DEFAULT_MICROPHONE.to_owned(),
+                    microphone_volume: 100,
                 },
                 theme: OverlayTheme::Dark,
             },

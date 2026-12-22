@@ -340,6 +340,7 @@ pub struct AudioPipe {
     pub sample_format: PcmSampleFormat,
     pub sample_rate: u32,
     pub channels: u16,
+    pub volume: u16,
 }
 
 impl AudioPipe {
@@ -538,14 +539,31 @@ fn append_audio_inputs(
     Ok(())
 }
 
-fn audio_filter(audio: &[AudioPipe]) -> Option<(String, &'static str)> {
-    if audio.len() < 2 {
-        return None;
+fn audio_filter(audio: &[AudioPipe]) -> Option<String> {
+    let mixed = audio.len() > 1;
+    let mut chains = Vec::new();
+    let mut inputs = String::new();
+    for (index, pipe) in (1..).zip(audio) {
+        if pipe.volume == 100 {
+            inputs.push_str(&format!("[{index}:a]"));
+            continue;
+        }
+        let label = if mixed {
+            format!("a{index}")
+        } else {
+            "aout".to_owned()
+        };
+        chains.push(format!(
+            "[{index}:a]volume={}.{:02}[{label}]",
+            pipe.volume / 100,
+            pipe.volume % 100
+        ));
+        inputs.push_str(&format!("[{label}]"));
     }
-    let inputs: String = (1..=audio.len())
-        .map(|index| format!("[{index}:a]"))
-        .collect();
-    Some((format!("{inputs}amix=inputs={}[aout]", audio.len()), "aout"))
+    if mixed {
+        chains.push(format!("{inputs}amix=inputs={}[aout]", audio.len()));
+    }
+    (!chains.is_empty()).then(|| chains.join(";"))
 }
 
 pub fn video_command(request: &VideoRequest) -> Result<FfmpegCommand, FfmpegArgsError> {
@@ -574,7 +592,9 @@ pub fn video_command(request: &VideoRequest) -> Result<FfmpegCommand, FfmpegArgs
     args.push(os("-vf"));
     args.push(os("hwdownload,format=bgra"));
 
-    if let Some((filter, _)) = audio_filter(&request.audio) {
+    let filter = audio_filter(&request.audio);
+    let filtered = filter.is_some();
+    if let Some(filter) = filter {
         args.push(os("-filter_complex"));
         args.push(OsString::from(filter));
     }
@@ -582,16 +602,9 @@ pub fn video_command(request: &VideoRequest) -> Result<FfmpegCommand, FfmpegArgs
     args.push(os("-map"));
     args.push(os("0:v:0"));
 
-    match request.audio.len() {
-        0 => {}
-        1 => {
-            args.push(os("-map"));
-            args.push(os("1:a:0"));
-        }
-        _ => {
-            args.push(os("-map"));
-            args.push(os("[aout]"));
-        }
+    if !request.audio.is_empty() {
+        args.push(os("-map"));
+        args.push(os(if filtered { "[aout]" } else { "1:a:0" }));
     }
 
     args.push(os("-c:v"));
@@ -852,6 +865,7 @@ mod tests {
     fn audio(source: AudioSource, index: u32) -> AudioPipe {
         AudioPipe {
             source,
+            volume: 100,
             index,
             sample_format: PcmSampleFormat::S16Le,
             sample_rate: 48_000,
@@ -1191,6 +1205,7 @@ mod tests {
             let request = VideoRequest {
                 audio: vec![AudioPipe {
                     source: AudioSource::System,
+                    volume: 100,
                     index: 0,
                     sample_format,
                     sample_rate: 48_000,
@@ -1228,6 +1243,36 @@ mod tests {
             video_command(&request),
             Err(FfmpegArgsError::InvalidAudioFormat)
         );
+    }
+
+    #[test]
+    fn audio_volume_is_applied_before_mixing() {
+        let request = VideoRequest {
+            audio: vec![
+                AudioPipe {
+                    volume: 250,
+                    ..audio(AudioSource::System, 0)
+                },
+                audio(AudioSource::Microphone, 1),
+            ],
+            ..video_request()
+        };
+        let args = strings(&command_video(&request));
+        assert!(has_pair(
+            &args,
+            "-filter_complex",
+            "[1:a]volume=2.50[a1];[a1][2:a]amix=inputs=2[aout]"
+        ));
+        let single = VideoRequest {
+            audio: vec![AudioPipe {
+                volume: 50,
+                ..audio(AudioSource::Microphone, 0)
+            }],
+            ..request
+        };
+        let args = strings(&command_video(&single));
+        assert!(has_pair(&args, "-filter_complex", "[1:a]volume=0.50[aout]"));
+        assert!(has_pair(&args, "-map", "[aout]"));
     }
 
     #[test]

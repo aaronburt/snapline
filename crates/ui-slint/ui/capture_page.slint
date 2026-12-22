@@ -33,6 +33,8 @@ export component CapturePage inherits VerticalLayout {
     property <bool> quality-visible: SettingsState.text-matches("Quality", "", root.filter);
     property <bool> system-audio-visible: SettingsState.text-matches("Record system audio", "Sound playing on this PC", root.filter);
     property <bool> speaker-device-visible: SettingsState.text-matches("System audio device", "", root.filter);
+    property <bool> speaker-volume-visible: SettingsState.text-matches("System audio volume", "", root.filter);
+    property <bool> microphone-volume-visible: SettingsState.text-matches("Microphone volume", "", root.filter);
     property <bool> microphone-visible: SettingsState.text-matches("Record microphone", "", root.filter);
     property <bool> microphone-device-visible: SettingsState.text-matches("Microphone device", "", root.filter);
     property <bool> border-visible: SettingsState.text-matches("Show recording border", "Outline the recorded area (not included in the video)", root.filter);
@@ -42,7 +44,7 @@ export component CapturePage inherits VerticalLayout {
     property <bool> ffmpeg-visible: SettingsState.text-matches("FFmpeg location", "Choose the FFmpeg executable. Snapline finds it automatically when unset.", root.filter);
     property <bool> show-recording: SettingsState.text-matches("Screen recording", "", root.filter)
         || video-format-visible || frame-rate-visible || quality-visible || system-audio-visible
-        || speaker-device-visible || microphone-visible || microphone-device-visible || border-visible || record-cursor-visible
+        || speaker-device-visible || speaker-volume-visible || microphone-volume-visible || microphone-visible || microphone-device-visible || border-visible || record-cursor-visible
         || record-delay-visible || record-limit-visible || ffmpeg-visible;
 
     property <bool> gif-frame-rate-visible: SettingsState.text-matches("Frame rate", "Lower frame rates make much smaller GIFs", root.filter);
@@ -167,12 +169,20 @@ export component CapturePage inherits VerticalLayout {
             Select { model: SettingsState.speaker-options; current-value: SettingsState.system-audio-device;
                 disabled: !SettingsState.system-audio;
                 selected(v) => { SettingsState.update-text("capture.system_audio_device", v); } } }
+        if speaker-volume-visible: Row { icon: Icons.audio; title: "System audio volume";
+            Select { model: SettingsState.audio-volume-options; current-value: SettingsState.system-audio-volume;
+                disabled: !SettingsState.system-audio;
+                selected(v) => { SettingsState.update-choice("capture.system_audio_volume", v); } } }
         if microphone-visible: Row { icon: Icons.mic; title: "Record microphone";
             Toggle { label: "Record microphone"; checked: SettingsState.microphone; toggled(v) => { SettingsState.update-bool("capture.record_microphone", v); } } }
         if microphone-device-visible: Row { icon: Icons.mic; title: "Microphone device";
             Select { model: SettingsState.microphone-options; current-value: SettingsState.microphone-device;
                 disabled: !SettingsState.microphone;
                 selected(v) => { SettingsState.update-text("capture.microphone_device", v); } } }
+        if microphone-volume-visible: Row { icon: Icons.mic; title: "Microphone volume";
+            Select { model: SettingsState.audio-volume-options; current-value: SettingsState.microphone-volume;
+                disabled: !SettingsState.microphone;
+                selected(v) => { SettingsState.update-choice("capture.microphone_volume", v); } } }
         if border-visible: Row { icon: Icons.border; title: "Show recording border"; description: "Outline the recorded area (not included in the video)";
             Toggle { label: "Show recording border"; checked: SettingsState.recording-border; toggled(v) => { SettingsState.update-bool("capture.recording_border", v); } } }
         if record-cursor-visible: Row { icon: Icons.cursor; title: "Show mouse cursor"; description: "Include the pointer in recordings";

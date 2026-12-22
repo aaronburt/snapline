@@ -19,6 +19,14 @@ pub const RECORD_LIMIT: Pairs = &[
     ("5m", "5 min"),
     ("10m", "10 min"),
 ];
+pub const AUDIO_VOLUME: Pairs = &[
+    ("50", "50%"),
+    ("100", "100%"),
+    ("150", "150%"),
+    ("200", "200%"),
+    ("300", "300%"),
+    ("400", "400%"),
+];
 pub const MAGNIFIER_ZOOM: Pairs = &[("2x", "2×"), ("4x", "4×"), ("8x", "8×")];
 pub const MONITOR: Pairs = &[
     ("all_monitors", "All monitors"),

@@ -250,6 +250,7 @@ impl AudioCapture {
             pipes.push(pipe);
             descriptors.push(AudioPipe {
                 source: source.source,
+                volume: 100,
                 index,
                 sample_format: request.format.sample_format,
                 sample_rate: request.format.sample_rate,
@@ -1555,6 +1556,7 @@ mod tests {
             pipes: vec![
                 AudioPipe {
                     source: AudioSource::System,
+                    volume: 100,
                     index: 41,
                     sample_format: PcmSampleFormat::S16Le,
                     sample_rate: 48_000,
@@ -1562,6 +1564,7 @@ mod tests {
                 },
                 AudioPipe {
                     source: AudioSource::Microphone,
+                    volume: 100,
                     index: 42,
                     sample_format: PcmSampleFormat::S16Le,
                     sample_rate: 48_000,
