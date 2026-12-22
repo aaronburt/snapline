@@ -116,6 +116,14 @@ impl DesktopPort for UnavailableDesktop {
     fn delete_file(&self, _path: &Path) -> Result<(), WorkflowError> {
         Err(WorkflowError::NotAvailableYet)
     }
+
+    fn pin(&self, _image: &Image) -> Result<(), WorkflowError> {
+        Err(WorkflowError::NotAvailableYet)
+    }
+
+    fn print(&self, _image: &Image, _file: Option<&Path>) -> Result<(), WorkflowError> {
+        Err(WorkflowError::NotAvailableYet)
+    }
 }
 
 pub struct UnavailableEffects;
@@ -366,6 +374,7 @@ impl CapturePort for CaptureServicePort {
             CaptureKind::Window => service.window_image(),
             CaptureKind::Screen => service.screen_image(),
             CaptureKind::LastRegion => service.last_region_image(),
+            CaptureKind::MultiRegion => service.multi_region_result(),
         }
         .map_err(|error| WorkflowError::Failed(error.to_string()))?
         .map(|shot| shot.image)
@@ -385,6 +394,7 @@ impl CapturePort for CaptureServicePort {
             CaptureKind::Window => service.window_image(),
             CaptureKind::Screen => service.screen_image(),
             CaptureKind::LastRegion => service.last_region_image(),
+            CaptureKind::MultiRegion => service.multi_region_result(),
         }
         .map_err(|error| WorkflowError::Failed(error.to_string()))?
         .ok_or(WorkflowError::Cancelled)?;
@@ -1025,6 +1035,7 @@ fn capture_kind_for(id: &str) -> Option<CaptureKind> {
         "capture_window" => Some(CaptureKind::Window),
         "capture_screen" => Some(CaptureKind::Screen),
         "capture_last_region" => Some(CaptureKind::LastRegion),
+        "capture_multi_region" => Some(CaptureKind::MultiRegion),
         _ => None,
     }
 }
@@ -1282,6 +1293,16 @@ mod tests {
 
         fn delete_file(&self, path: &Path) -> Result<(), WorkflowError> {
             self.log(format!("delete:{}", path.display()));
+            Ok(())
+        }
+
+        fn pin(&self, _image: &Image) -> Result<(), WorkflowError> {
+            self.log("pin");
+            Ok(())
+        }
+
+        fn print(&self, _image: &Image, _file: Option<&Path>) -> Result<(), WorkflowError> {
+            self.log("print");
             Ok(())
         }
     }

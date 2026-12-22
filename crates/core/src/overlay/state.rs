@@ -22,6 +22,8 @@ pub enum Tool {
     FreehandArrow,
     Redact,
     Spotlight,
+    Balloon,
+    Magnify,
 }
 
 impl Tool {
@@ -42,6 +44,8 @@ impl Tool {
             Self::FreehandArrow => "freehand-arrow",
             Self::Redact => "redact",
             Self::Spotlight => "spotlight",
+            Self::Balloon => "balloon",
+            Self::Magnify => "magnify",
         }
     }
 }

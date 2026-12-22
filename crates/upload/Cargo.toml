@@ -5,10 +5,14 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-snapline-core = { path = "../core" }
 serde.workspace = true
 serde_json.workspace = true
 serde_json_path.workspace = true
+fancy-regex = "=0.18.0"
+sxd-document = "=0.3.2"
+sxd-xpath = "=0.4.2"
+rand.workspace = true
+time.workspace = true
 ureq.workspace = true
 hmac.workspace = true
 sha2.workspace = true
