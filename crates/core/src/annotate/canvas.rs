@@ -92,6 +92,7 @@ pub trait Canvas {
     fn text(&mut self, origin: Point, text: &str, size: Px, bold: bool, colour: Rgba);
     fn pixelate(&mut self, rect: Rect, block: Px, source: &Image);
     fn image(&mut self, image: &Image, rect: Rect);
+    fn symbol(&mut self, rect: Rect, symbol: &str);
 }
 
 pub fn fingerprint(image: &Image) -> u64 {

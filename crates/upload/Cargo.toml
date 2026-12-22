@@ -17,13 +17,15 @@ ureq.workspace = true
 hmac.workspace = true
 sha2.workspace = true
 ssh2.workspace = true
+suppaftp.workspace = true
+rustls.workspace = true
+rustls-platform-verifier.workspace = true
 img-parts.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
 tiny_http.workspace = true
 tempfile.workspace = true
-rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 
 [lints]
 workspace = true

@@ -499,6 +499,20 @@ impl UploadService {
                         ids: queued.into_iter().map(|item| item.upload_id).collect(),
                     })
             }
+            UploadReq::UploadWatched { paths } => {
+                crate::intake::Intake::new(&self.services, self.runtime()?)
+                    .upload(crate::intake::IntakeRequest {
+                        items: paths
+                            .into_iter()
+                            .map(|path| crate::intake::IntakeItem::File(path.into()))
+                            .collect(),
+                        origin: snapline_store::history::Origin::Watch,
+                        dest: None,
+                    })
+                    .map(|queued| UploadResp::AcceptedMany {
+                        ids: queued.into_iter().map(|item| item.upload_id).collect(),
+                    })
+            }
             UploadReq::CopyLink { .. } => Err(ServiceError::NotYet),
             UploadReq::UploadElsewhere { capture_id, dest } => {
                 if capture_id <= 0 {

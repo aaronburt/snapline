@@ -363,6 +363,7 @@ pub struct VideoRequest {
     pub frame_rate: VideoFrameRate,
     pub quality: VideoQuality,
     pub audio: Vec<AudioPipe>,
+    pub cursor: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -372,6 +373,7 @@ pub struct GifCaptureRequest {
     pub output: PathBuf,
     pub output_index: u32,
     pub frame_rate: GifFrameRate,
+    pub cursor: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -452,6 +454,7 @@ fn ddagrab_source(
     target: RecordingTarget,
     output_index: u32,
     frame_rate: u32,
+    cursor: bool,
 ) -> Result<String, FfmpegArgsError> {
     let bounds = target.bounds();
     if bounds.is_empty() {
@@ -462,8 +465,9 @@ fn ddagrab_source(
     if x < 0 || y < 0 {
         return Err(FfmpegArgsError::NegativeTargetOffset);
     }
+    let mouse = if cursor { "" } else { ":draw_mouse=0" };
     Ok(format!(
-        "ddagrab=framerate={frame_rate}:output_idx={output_index}:video_size={}x{}:offset_x={x}:offset_y={y}",
+        "ddagrab=framerate={frame_rate}:output_idx={output_index}:video_size={}x{}:offset_x={x}:offset_y={y}{mouse}",
         bounds.width.get(),
         bounds.height.get()
     ))
@@ -556,6 +560,7 @@ pub fn video_command(request: &VideoRequest) -> Result<FfmpegCommand, FfmpegArgs
         request.target,
         request.output_index,
         request.frame_rate.as_u32(),
+        request.cursor,
     )?;
 
     let mut args = vec![
@@ -608,6 +613,7 @@ pub fn gif_capture_command(request: &GifCaptureRequest) -> Result<FfmpegCommand,
         request.target,
         request.output_index,
         request.frame_rate.as_u32(),
+        request.cursor,
     )?;
     let args = vec![
         os("-y"),
@@ -790,6 +796,7 @@ mod tests {
             format: VideoFormat::Mp4H264,
             encoder: VideoEncoder::H264Nvenc,
             frame_rate: VideoFrameRate::Fps30,
+            cursor: true,
             quality: VideoQuality::High,
             audio: Vec::new(),
         }
@@ -802,6 +809,7 @@ mod tests {
             output: PathBuf::from(r"C:\Temp\snapline-gif.mp4"),
             output_index: 0,
             frame_rate: GifFrameRate::Fps15,
+            cursor: true,
         }
     }
 
@@ -1363,6 +1371,7 @@ mod tests {
     fn gif_capture_records_a_lossless_mp4_at_the_gif_frame_rate() {
         let request = GifCaptureRequest {
             frame_rate: GifFrameRate::Fps20,
+            cursor: true,
             ..gif_capture_request()
         };
         let command = match gif_capture_command(&request) {

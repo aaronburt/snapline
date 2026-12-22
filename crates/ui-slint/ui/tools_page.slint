@@ -13,6 +13,10 @@ global ToolIcon {
             : key == "pin" ? Icons.pin
             : key == "combine" ? Icons.combine
             : key == "auto" ? Icons.screen
+            : key == "hash" ? Icons.hash
+            : key == "split" ? Icons.split
+            : key == "thumbnail" ? Icons.thumbnail
+            : key == "index" ? Icons.index
             : Icons.gif;
     }
 }
@@ -915,6 +919,224 @@ component ConvertPanel inherits VerticalLayout {
     }
 }
 
+component SplitPanel inherits VerticalLayout {
+    spacing: 16px;
+    vertical-stretch: 0;
+
+    PanelHeader {
+        title: "Image splitter";
+        subtitle: "Cut an image into rows and columns. The pieces are saved next to it.";
+        back => { ToolsState.close-panel(); }
+    }
+    if ToolsState.split-error != "": Banner { kind: "error"; text: ToolsState.split-error; }
+    if ToolsState.split-status != "": Banner { kind: "notice"; text: ToolsState.split-status; }
+    Card {
+        VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+            HorizontalLayout {
+                alignment: start;
+                spacing: 10px;
+                Text { text: "Rows"; width: 90px; color: Tokens.text; font-size: 13px; vertical-alignment: center; }
+                Field { width: 80px; text <=> ToolsState.split-rows; }
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 10px;
+                Text { text: "Columns"; width: 90px; color: Tokens.text; font-size: 13px; vertical-alignment: center; }
+                Field { width: 80px; text <=> ToolsState.split-columns; }
+            }
+            HorizontalLayout {
+                alignment: start;
+                Button {
+                    kind: "accent";
+                    icon: Icons.folder;
+                    label: "Choose image and split…";
+                    disabled: ToolsState.image-tool-busy;
+                    clicked => { ToolsState.split-run(); }
+                }
+            }
+        }
+    }
+}
+
+component ThumbnailPanel inherits VerticalLayout {
+    spacing: 16px;
+    vertical-stretch: 0;
+
+    PanelHeader {
+        title: "Image thumbnailer";
+        subtitle: "Save a smaller copy that fits inside this size, next to the original.";
+        back => { ToolsState.close-panel(); }
+    }
+    if ToolsState.thumbnail-error != "": Banner { kind: "error"; text: ToolsState.thumbnail-error; }
+    if ToolsState.thumbnail-status != "": Banner { kind: "notice"; text: ToolsState.thumbnail-status; }
+    Card {
+        VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+            HorizontalLayout {
+                alignment: start;
+                spacing: 10px;
+                Text { text: "Max width"; width: 90px; color: Tokens.text; font-size: 13px; vertical-alignment: center; }
+                Field { width: 80px; text <=> ToolsState.thumbnail-width; }
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 10px;
+                Text { text: "Max height"; width: 90px; color: Tokens.text; font-size: 13px; vertical-alignment: center; }
+                Field { width: 80px; text <=> ToolsState.thumbnail-height; }
+            }
+            HorizontalLayout {
+                alignment: start;
+                Button {
+                    kind: "accent";
+                    icon: Icons.folder;
+                    label: "Choose image…";
+                    disabled: ToolsState.image-tool-busy;
+                    clicked => { ToolsState.thumbnail-run(); }
+                }
+            }
+        }
+    }
+}
+
+component IndexPanel inherits VerticalLayout {
+    spacing: 16px;
+    vertical-stretch: 0;
+
+    PanelHeader {
+        title: "Directory indexer";
+        subtitle: "List everything in a folder, with sizes";
+        back => { ToolsState.close-panel(); }
+    }
+    if ToolsState.index-error != "": Banner { kind: "error"; text: ToolsState.index-error; }
+    if ToolsState.index-notice != "": Banner { kind: "notice"; text: ToolsState.index-notice; }
+    Card {
+        VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 10px;
+                Button {
+                    kind: "accent";
+                    icon: Icons.folder;
+                    label: ToolsState.index-busy ? "Reading…" : "Choose folder…";
+                    disabled: ToolsState.index-busy;
+                    clicked => { ToolsState.index-choose(); }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: ToolsState.index-folder;
+                    color: Tokens.text2;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            Segmented {
+                options: ["Text", "HTML", "JSON"];
+                value <=> ToolsState.index-format;
+                picked(value) => { ToolsState.index-format-picked(value); }
+            }
+            if ToolsState.index-preview != "": HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                Button { label: "Copy"; icon: Icons.copy; clicked => { ToolsState.index-copy(); } }
+                Button { label: "Save in folder"; clicked => { ToolsState.index-save(); } }
+            }
+        }
+    }
+    if ToolsState.index-preview != "": Card {
+        VerticalLayout {
+            padding: 18px;
+            Text {
+                text: ToolsState.index-preview;
+                color: Tokens.text2;
+                font-size: 12px;
+                font-family: Tokens.mono;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+component HashPanel inherits VerticalLayout {
+    spacing: 16px;
+    vertical-stretch: 0;
+
+    PanelHeader {
+        title: "Hash checker";
+        subtitle: "Get a file's checksums and compare one with a published value";
+        back => { ToolsState.close-panel(); }
+    }
+    if ToolsState.hash-error != "": Banner { kind: "error"; text: ToolsState.hash-error; }
+    if ToolsState.hash-notice != "": Banner { kind: "notice"; text: ToolsState.hash-notice; }
+    Card {
+        VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 10px;
+                Button {
+                    kind: "accent";
+                    icon: Icons.folder;
+                    label: ToolsState.hash-busy ? "Hashing…" : "Choose file…";
+                    disabled: ToolsState.hash-busy;
+                    clicked => { ToolsState.hash-pick-file(); }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: ToolsState.hash-file-label;
+                    color: Tokens.text2;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            if ToolsState.hash-busy: ToolsProgress { }
+            Field {
+                mono: true;
+                placeholder: "Paste the expected hash to compare";
+                text <=> ToolsState.hash-expected;
+                edited(value) => { ToolsState.hash-expected-edited(value); }
+            }
+            if ToolsState.hash-verdict != "": Text {
+                text: ToolsState.hash-verdict;
+                color: ToolsState.hash-verdict-ok ? Tokens.ok : Tokens.err;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+        }
+    }
+    if ToolsState.hash-rows.length > 0: Card {
+        VerticalLayout {
+            padding: 18px;
+            spacing: 8px;
+            for row in ToolsState.hash-rows: HorizontalLayout {
+                spacing: 10px;
+                Text {
+                    width: 64px;
+                    text: row.name;
+                    color: row.matched ? Tokens.ok : Tokens.text3;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+                Field {
+                    horizontal-stretch: 1;
+                    mono: true;
+                    read-only: true;
+                    text: row.value;
+                }
+                Button {
+                    label: "Copy";
+                    clicked => { ToolsState.hash-copy(row.value); }
+                }
+            }
+        }
+    }
+}
+
 component AutoCapturePanel inherits VerticalLayout {
     spacing: 16px;
     vertical-stretch: 0;
@@ -1041,4 +1263,8 @@ export component ToolsPage inherits VerticalLayout {
     if ToolsState.active-panel == "combine": CombinePanel { }
     if ToolsState.active-panel == "convert": ConvertPanel { }
     if ToolsState.active-panel == "auto": AutoCapturePanel { }
+    if ToolsState.active-panel == "hash": HashPanel { }
+    if ToolsState.active-panel == "split": SplitPanel { }
+    if ToolsState.active-panel == "thumbnail": ThumbnailPanel { }
+    if ToolsState.active-panel == "index": IndexPanel { }
 }

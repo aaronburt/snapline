@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 
+use std::sync::Arc;
+
 use crate::geometry::{Point, Px, Rect, Size};
+use crate::image::Image;
 
 use super::canvas::Rgba;
 
@@ -20,6 +23,8 @@ pub const LABEL_PAD_X: Px = Px(6);
 pub const LABEL_PAD_Y: Px = Px(2);
 pub const BLUR_BLOCK: Px = Px(12);
 pub const LINE_REACH: Px = Px(5);
+pub const CURSOR_WIDTH: Px = Px(17);
+pub const CURSOR_HEIGHT: Px = Px(27);
 pub const BALLOON_PAD: Px = Px(8);
 pub const BALLOON_RADIUS: Px = Px(8);
 pub const MAGNIFY_ZOOM: i32 = 2;
@@ -180,6 +185,47 @@ impl Annotation {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Sticker {
+    #[default]
+    Check,
+    Cross,
+    Warning,
+    Question,
+    Star,
+    Heart,
+    ThumbsUp,
+}
+
+impl Sticker {
+    pub const ALL: [Self; 7] = [
+        Self::Check,
+        Self::Cross,
+        Self::Warning,
+        Self::Question,
+        Self::Star,
+        Self::Heart,
+        Self::ThumbsUp,
+    ];
+
+    pub const fn symbol(self) -> &'static str {
+        match self {
+            Self::Check => "\u{2705}",
+            Self::Cross => "\u{274c}",
+            Self::Warning => "\u{26a0}\u{fe0f}",
+            Self::Question => "\u{2753}",
+            Self::Star => "\u{2b50}",
+            Self::Heart => "\u{2764}\u{fe0f}",
+            Self::ThumbsUp => "\u{1f44d}",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        let index = Self::ALL.iter().position(|item| *item == self).unwrap_or(0);
+        Self::ALL[(index + 1) % Self::ALL.len()]
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Shape {
     Rect {
@@ -228,6 +274,24 @@ pub enum Shape {
     Magnify {
         rect: Rect,
         style: Style,
+    },
+    Picture {
+        rect: Rect,
+        image: Arc<Image>,
+    },
+    Sticker {
+        rect: Rect,
+        sticker: Sticker,
+    },
+    Cursor {
+        origin: Point,
+    },
+    Smooth {
+        rect: Rect,
+    },
+    Eraser {
+        rect: Rect,
+        colour: Rgba,
     },
     Text {
         origin: Point,
@@ -299,6 +363,26 @@ impl Shape {
         Self::Magnify { rect, style }
     }
 
+    pub const fn picture(rect: Rect, image: Arc<Image>) -> Self {
+        Self::Picture { rect, image }
+    }
+
+    pub const fn sticker(rect: Rect, sticker: Sticker) -> Self {
+        Self::Sticker { rect, sticker }
+    }
+
+    pub const fn cursor(origin: Point) -> Self {
+        Self::Cursor { origin }
+    }
+
+    pub const fn smooth_blur(rect: Rect) -> Self {
+        Self::Smooth { rect }
+    }
+
+    pub const fn eraser(rect: Rect, colour: Rgba) -> Self {
+        Self::Eraser { rect, colour }
+    }
+
     pub fn text(origin: Point, text: impl Into<String>, colour: Colour) -> Self {
         Self::Text {
             origin,
@@ -333,7 +417,14 @@ impl Shape {
             Self::Text { colour, .. } | Self::Step { colour, .. } => {
                 Some(Style::new(*colour, Weight::Medium))
             }
-            Self::Blur { .. } | Self::Redact { .. } | Self::Spotlight { .. } => None,
+            Self::Blur { .. }
+            | Self::Redact { .. }
+            | Self::Spotlight { .. }
+            | Self::Picture { .. }
+            | Self::Sticker { .. }
+            | Self::Cursor { .. }
+            | Self::Smooth { .. }
+            | Self::Eraser { .. } => None,
         }
     }
 
@@ -344,7 +435,12 @@ impl Shape {
             | Self::Blur { rect }
             | Self::Redact { rect }
             | Self::Spotlight { rect }
-            | Self::Magnify { rect, .. } => *rect,
+            | Self::Magnify { rect, .. }
+            | Self::Picture { rect, .. }
+            | Self::Sticker { rect, .. }
+            | Self::Smooth { rect }
+            | Self::Eraser { rect, .. } => *rect,
+            Self::Cursor { origin } => cursor_rect(*origin),
             Self::Balloon {
                 rect, tail, text, ..
             } => balloon_box(*rect, text).union(Rect::from_points(*tail, *tail)),
@@ -438,6 +534,24 @@ impl Shape {
                 rect: rect.translated(delta),
                 style,
             },
+            Self::Picture { rect, image } => Self::Picture {
+                rect: rect.translated(delta),
+                image,
+            },
+            Self::Sticker { rect, sticker } => Self::Sticker {
+                rect: rect.translated(delta),
+                sticker,
+            },
+            Self::Cursor { origin } => Self::Cursor {
+                origin: point(origin),
+            },
+            Self::Smooth { rect } => Self::Smooth {
+                rect: rect.translated(delta),
+            },
+            Self::Eraser { rect, colour } => Self::Eraser {
+                rect: rect.translated(delta),
+                colour,
+            },
             Self::Text {
                 origin,
                 text,
@@ -526,6 +640,24 @@ impl Shape {
                 rect: scale_rect(rect),
                 style,
             },
+            Self::Picture { rect, image } => Self::Picture {
+                rect: scale_rect(rect),
+                image,
+            },
+            Self::Sticker { rect, sticker } => Self::Sticker {
+                rect: scale_rect(rect),
+                sticker,
+            },
+            Self::Cursor { origin } => Self::Cursor {
+                origin: scale_point(origin),
+            },
+            Self::Smooth { rect } => Self::Smooth {
+                rect: scale_rect(rect),
+            },
+            Self::Eraser { rect, colour } => Self::Eraser {
+                rect: scale_rect(rect),
+                colour,
+            },
             Self::Text {
                 origin,
                 text,
@@ -588,6 +720,11 @@ impl Shape {
                 style,
             },
             Self::Magnify { rect, .. } => Self::Magnify { rect, style },
+            Self::Picture { rect, image } => Self::Picture { rect, image },
+            Self::Sticker { rect, sticker } => Self::Sticker { rect, sticker },
+            Self::Cursor { origin } => Self::Cursor { origin },
+            Self::Smooth { rect } => Self::Smooth { rect },
+            Self::Eraser { rect, colour } => Self::Eraser { rect, colour },
         }
     }
 
@@ -674,6 +811,10 @@ pub fn magnify_source(rect: Rect) -> Rect {
         width,
         height,
     )
+}
+
+pub const fn cursor_rect(origin: Point) -> Rect {
+    Rect::new(origin.x, origin.y, CURSOR_WIDTH, CURSOR_HEIGHT)
 }
 
 pub const fn step_rect(center: Point) -> Rect {

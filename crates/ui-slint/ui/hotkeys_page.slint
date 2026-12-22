@@ -13,6 +13,8 @@ component HotkeyRowView inherits Rectangle {
         : root.data.owner == "record_video" ? Icons.film
         : root.data.owner == "record_gif" ? Icons.gif-mark
         : root.data.owner == "record_window" ? Icons.window
+        : root.data.owner == "record_last_region" ? Icons.film
+        : root.data.owner == "record_last_region_gif" ? Icons.gif-mark
         : root.data.owner == "record_pause" || root.data.owner == "record_stop" || root.data.owner == "record_cancel" ? Icons.record
         : root.data.owner == "tool_ocr" ? Icons.ocr
         : root.data.owner == "tool_colour" ? Icons.palette

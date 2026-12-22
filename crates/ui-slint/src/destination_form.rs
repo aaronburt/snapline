@@ -521,7 +521,13 @@ fn fill(g: &DestinationForm, state: &mut FormState, view: &DestinationViewDto) {
     g.set_public_url_pattern(pattern.into());
 
     g.set_host(or_empty(&view.host));
-    g.set_port(view.port.unwrap_or(22).to_string().into());
+    let default_port = if view.kind == DestinationKindDto::Ftp {
+        21
+    } else {
+        22
+    };
+    g.set_port(view.port.unwrap_or(default_port).to_string().into());
+    g.set_security(security_label(view.security.as_deref()).into());
     g.set_username(or_empty(&view.username));
     g.set_password_auth(view.auth_method.as_deref() != Some("private_key"));
     g.set_password("".into());
@@ -636,6 +642,35 @@ fn build_input(g: &DestinationForm, state: &FormState) -> Result<DestinationInpu
             input.remote_folder = Some(g.get_remote_folder().trim().to_string());
             input.public_url_pattern = Some(pattern);
         }
+        DestinationKindDto::Ftp => {
+            let host = g.get_host().trim().to_string();
+            let username = g.get_username().trim().to_string();
+            let password = g.get_password().to_string();
+            let pattern = g.get_public_url_pattern().trim().to_string();
+            if host.is_empty() {
+                return Err("Enter the FTP host.".into());
+            }
+            let port = match g.get_port().trim().parse::<u16>() {
+                Ok(number) if number >= 1 => number,
+                _ => return Err("The FTP port must be between 1 and 65535.".into()),
+            };
+            if username.is_empty() {
+                return Err("Enter the FTP username.".into());
+            }
+            if !pattern.contains("<key>") {
+                return Err(URL_PATTERN_ERROR.into());
+            }
+            if password.is_empty() && !g.get_password_saved() {
+                return Err("Enter the FTP password.".into());
+            }
+            input.host = Some(host);
+            input.port = Some(port);
+            input.username = Some(username);
+            input.security = Some(security_value(g.get_security().as_str()).to_string());
+            input.password = non_empty(password);
+            input.remote_folder = Some(g.get_remote_folder().trim().to_string());
+            input.public_url_pattern = Some(pattern);
+        }
         DestinationKindDto::Custom => {
             let request_url = g.get_request_url().trim().to_string();
             let body = body_value(g.get_body().as_str()).to_string();
@@ -705,6 +740,7 @@ fn blank(kind: DestinationKindDto, id: Option<String>) -> DestinationInput {
         remote_folder: None,
         password: None,
         passphrase: None,
+        security: None,
     }
 }
 
@@ -735,6 +771,7 @@ fn kind_name(kind: DestinationKindDto) -> &'static str {
         DestinationKindDto::S3 => "s3",
         DestinationKindDto::Gist => "gist",
         DestinationKindDto::Sftp => "sftp",
+        DestinationKindDto::Ftp => "ftp",
         DestinationKindDto::Custom => "custom",
     }
 }
@@ -746,6 +783,22 @@ fn title_for(view: &DestinationViewDto) -> String {
         }
         DestinationKindDto::Custom => format!("Custom uploader · {}", view.name),
         _ => view.name.clone(),
+    }
+}
+
+fn security_label(value: Option<&str>) -> &'static str {
+    match value {
+        Some("none") => "None (plain FTP)",
+        Some("implicit") => "Implicit TLS",
+        _ => "Explicit TLS",
+    }
+}
+
+fn security_value(label: &str) -> &'static str {
+    match label {
+        "None (plain FTP)" => "none",
+        "Implicit TLS" => "implicit",
+        _ => "explicit",
     }
 }
 
@@ -807,7 +860,7 @@ fn seed(backend: &Backend) {
         Ok(list) if list.is_empty() => {}
         _ => return,
     }
-    for kind in ["s3", "gist", "sftp", "custom"] {
+    for kind in ["s3", "gist", "sftp", "ftp", "custom"] {
         let result = destination_kind(kind)
             .and_then(|kind| backend.destination_request(DestinationReq::Add { kind }));
         if let Err(error) = result {

@@ -1,7 +1,8 @@
 use snapline_core::annotate::{
-    arrow_wings, crop_image, draw_balloon, heading_origin, label_rect, label_text_origin, layers,
-    magnify_source, smooth, spotlight_dim, step_rect, text_size, Canvas, Document, Rgba, Shape,
-    BLUR_BLOCK, CORNER_RADIUS, LABEL_RADIUS, SPOTLIGHT_SHADE, STEP_RADIUS, STEP_SIZE, TEXT_SIZE,
+    arrow_wings, crop_image, draw_balloon, draw_cursor, heading_origin, label_rect,
+    label_text_origin, layers, magnify_source, smooth, smooth_blur, spotlight_dim, step_rect,
+    text_size, Canvas, Document, Rgba, Shape, BLUR_BLOCK, CORNER_RADIUS, LABEL_RADIUS,
+    SPOTLIGHT_SHADE, STEP_RADIUS, STEP_SIZE, TEXT_SIZE,
 };
 use snapline_core::geometry::{Point, Px, Rect};
 use snapline_core::image::Image;
@@ -248,6 +249,17 @@ impl<'a> D2dCanvas<'a> {
                     self.stroke_rect(*rect, Px::ZERO, style.width(), style.rgba());
                 }
             }
+            Shape::Picture { rect, image } => self.image(image, *rect),
+            Shape::Sticker { rect, sticker } => self.symbol(*rect, sticker.symbol()),
+            Shape::Cursor { origin } => draw_cursor(self, *origin),
+            Shape::Smooth { rect } => {
+                if let Some((part, area)) = smooth_blur(frozen, *rect) {
+                    self.image(&part, area);
+                }
+            }
+            Shape::Eraser { rect, colour } => {
+                self.fill_rect(*rect, Px::ZERO, *colour);
+            }
             Shape::Redact { rect } => {
                 self.fill_rect(*rect, Px::ZERO, Rgba::BLACK);
             }
@@ -458,6 +470,32 @@ impl Canvas for D2dCanvas<'_> {
             y += block;
         }
         self.antialias(D2D1_ANTIALIAS_MODE_ALIASED);
+    }
+
+    fn symbol(&mut self, rect: Rect, symbol: &str) {
+        let side = rect.width.get().min(rect.height.get()).max(1) as f32;
+        let size = (side * 0.75).max(1.0);
+        let Some(format) = ANNOTATION_TEXT.with(|cache| {
+            cache
+                .borrow_mut()
+                .format(self.write, size, DWRITE_FONT_WEIGHT_NORMAL, false)
+        }) else {
+            return;
+        };
+        let (x, y) = self.position(rect.origin());
+        let width = rect.width.get() as f32;
+        let height = rect.height.get() as f32;
+        d2d::draw_colour_text(
+            self.context,
+            &format,
+            symbol,
+            d2d::rect(
+                x + (width - size * 1.3).max(0.0) / 2.0,
+                y + (height - size * 1.33).max(0.0) / 2.0,
+                size * 2.0,
+                size * 2.0,
+            ),
+        );
     }
 
     fn image(&mut self, image: &Image, rect: Rect) {

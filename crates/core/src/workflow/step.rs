@@ -44,6 +44,68 @@ impl RecordKind {
     }
 }
 
+pub const DEFAULT_THUMBNAIL_WIDTH: u32 = 200;
+
+fn default_thumbnail_width() -> u32 {
+    DEFAULT_THUMBNAIL_WIDTH
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShareService {
+    #[default]
+    Email,
+    X,
+    Facebook,
+    Reddit,
+    LinkedIn,
+}
+
+impl ShareService {
+    pub const ALL: [Self; 5] = [
+        Self::Email,
+        Self::X,
+        Self::Facebook,
+        Self::Reddit,
+        Self::LinkedIn,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Email => "Email",
+            Self::X => "X",
+            Self::Facebook => "Facebook",
+            Self::Reddit => "Reddit",
+            Self::LinkedIn => "LinkedIn",
+        }
+    }
+
+    pub fn url(self, link: &str) -> String {
+        let link = encode_component(link);
+        match self {
+            Self::Email => format!("mailto:?body={link}"),
+            Self::X => format!("https://x.com/intent/tweet?url={link}"),
+            Self::Facebook => format!("https://www.facebook.com/sharer/sharer.php?u={link}"),
+            Self::Reddit => format!("https://www.reddit.com/submit?url={link}"),
+            Self::LinkedIn => {
+                format!("https://www.linkedin.com/sharing/share-offsite/?url={link}")
+            }
+        }
+    }
+}
+
+fn encode_component(text: &str) -> String {
+    let mut encoded = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "step", rename_all = "snake_case")]
 pub enum Step {
@@ -81,6 +143,23 @@ pub enum Step {
     Pin,
     Print,
     ScanQr,
+    OpenLink,
+    ShowQrCode,
+    ShareLink {
+        #[serde(default)]
+        service: ShareService,
+    },
+    RunProgram {
+        #[serde(default)]
+        program: String,
+        #[serde(default)]
+        args: String,
+    },
+    SaveThumbnail {
+        #[serde(default = "default_thumbnail_width")]
+        width: u32,
+    },
+    ConfirmUpload,
 }
 
 impl Step {
@@ -108,6 +187,12 @@ impl Step {
             Self::Pin => "Pin to screen",
             Self::Print => "Print",
             Self::ScanQr => "Scan QR code",
+            Self::OpenLink => "Open link",
+            Self::ShowQrCode => "Show QR code",
+            Self::ShareLink { .. } => "Share link",
+            Self::RunProgram { .. } => "Run program",
+            Self::SaveThumbnail { .. } => "Save thumbnail",
+            Self::ConfirmUpload => "Confirm upload",
         }
     }
 
@@ -123,6 +208,14 @@ impl Step {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn share_links_are_percent_encoded() {
+        assert_eq!(
+            ShareService::Reddit.url("https://e.com/a b?x=1&y=2"),
+            "https://www.reddit.com/submit?url=https%3A%2F%2Fe.com%2Fa%20b%3Fx%3D1%26y%3D2"
+        );
+    }
 
     #[test]
     fn capture_kinds_use_the_editor_names() {
@@ -184,6 +277,23 @@ mod tests {
             (Step::Pin, "Pin to screen"),
             (Step::Print, "Print"),
             (Step::ScanQr, "Scan QR code"),
+            (Step::OpenLink, "Open link"),
+            (Step::ShowQrCode, "Show QR code"),
+            (
+                Step::ShareLink {
+                    service: ShareService::Email,
+                },
+                "Share link",
+            ),
+            (
+                Step::RunProgram {
+                    program: String::new(),
+                    args: String::new(),
+                },
+                "Run program",
+            ),
+            (Step::SaveThumbnail { width: 200 }, "Save thumbnail"),
+            (Step::ConfirmUpload, "Confirm upload"),
         ];
         for (step, label) in steps {
             assert_eq!(step.label(), label);

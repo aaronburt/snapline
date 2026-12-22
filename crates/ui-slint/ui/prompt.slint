@@ -1,0 +1,95 @@
+import { Tokens } from "tokens.slint";
+import { FormButton } from "destination_forms.slint";
+
+export { Tokens }
+
+export component PromptWindow inherits Window {
+    in property <string> kind;
+    in property <string> heading;
+    in property <[string]> choices;
+    in-out property <string> value;
+    callback picked(string);
+    callback accepted();
+    callback dismissed();
+
+    title: "Snapline";
+    icon: @image-url("../../../apps/snapline/icons/icon.png");
+    width: 420px;
+    height: layout.preferred-height;
+    always-on-top: true;
+    forward-focus: keys;
+    background: Tokens.layer;
+    default-font-family: "Segoe UI Variable Text";
+    default-font-size: 13px;
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.dismissed();
+                return accept;
+            }
+            reject
+        }
+        layout := VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+            Text { text: root.heading; color: Tokens.text; font-size: 14px; font-weight: 600; wrap: word-wrap; }
+            if root.kind == "select": VerticalLayout {
+                spacing: 6px;
+                for choice in root.choices: FormButton {
+                    label: choice;
+                    clicked => { root.picked(choice); }
+                }
+            }
+            if root.kind == "input": Rectangle {
+                height: 34px;
+                border-radius: 4px;
+                border-width: 1px;
+                border-color: Tokens.stroke-hi;
+                background: Tokens.card;
+                entry := TextInput {
+                    x: 10px;
+                    width: parent.width - 20px;
+                    height: parent.height;
+                    vertical-alignment: center;
+                    color: Tokens.text;
+                    single-line: true;
+                    text <=> root.value;
+                    accessible-label: root.heading;
+                    init => { self.focus(); self.select-all(); }
+                    accepted => { root.accepted(); }
+                }
+            }
+            if root.kind == "output": Rectangle {
+                height: 200px;
+                border-radius: 4px;
+                border-width: 1px;
+                border-color: Tokens.stroke;
+                background: Tokens.card;
+                Flickable {
+                    x: 10px;
+                    y: 8px;
+                    width: parent.width - 20px;
+                    height: parent.height - 16px;
+                    content-height: max(body.preferred-height, self.height);
+                    body := TextInput {
+                        width: parent.width;
+                        height: max(self.preferred-height, 184px);
+                        text: root.value;
+                        read-only: true;
+                        single-line: false;
+                        wrap: word-wrap;
+                        color: Tokens.text;
+                        accessible-label: root.heading;
+                    }
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                if root.kind == "input": FormButton { label: "OK"; variant: "accent"; clicked => { root.accepted(); } }
+                FormButton { label: root.kind == "output" ? "Close" : "Cancel"; clicked => { root.dismissed(); } }
+            }
+        }
+    }
+}
