@@ -1500,6 +1500,7 @@ mod recording_desktop_tests {
             frame_rate: VideoFrameRate::Fps30,
             quality: VideoQuality::High,
             audio: Vec::new(),
+            cursor: true,
         })
         .expect("recording command");
         let mut running = RunningFfmpeg::start(command).expect("start FFmpeg");
