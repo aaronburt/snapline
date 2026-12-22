@@ -37,6 +37,7 @@ use snapline_core::geometry::{Point, Px};
 use snapline_core::hotkey_plan::{Blocked, Owner};
 use snapline_core::image::Image;
 use snapline_core::ports::{MagnifierZoom, Notice, Notifier, OverlayTheme, ScreenCapture};
+use snapline_core::workflow::{DesktopPort, WorkflowError};
 use snapline_services::capture::{CaptureContext, CaptureService, Countdown, LastRegion};
 use snapline_services::dto::record::RecordStateDto;
 use snapline_services::dto::upload::{UploadState, UploadStatus};
@@ -330,6 +331,55 @@ impl snapline_services::tools::pin::PinMenu for PinMenuImpl {
                     }
                 })
             })
+    }
+}
+
+struct DesktopImpl;
+
+fn failed(error: impl std::fmt::Display) -> WorkflowError {
+    WorkflowError::Failed(error.to_string())
+}
+
+impl DesktopPort for DesktopImpl {
+    fn save_as(
+        &self,
+        suggested_name: &str,
+        image: Option<&snapline_core::image::Image>,
+        file: Option<&std::path::Path>,
+    ) -> Result<Option<PathBuf>, WorkflowError> {
+        let Some(path) = snapline_win::dialogs::choose_save_path(suggested_name).map_err(failed)?
+        else {
+            return Ok(None);
+        };
+        match (file, image) {
+            (Some(file), _) if file == path => {}
+            (Some(file), _) => {
+                std::fs::copy(file, &path).map_err(failed)?;
+            }
+            (None, Some(image)) => {
+                let bytes = snapline_win::wic::WicCodec::new()
+                    .map_err(failed)?
+                    .encode(image, snapline_core::image::ImageFormat::Png, 100)
+                    .map_err(failed)?;
+                std::fs::write(&path, bytes).map_err(failed)?;
+            }
+            (None, None) => return Err(failed("There is nothing to save.")),
+        }
+        Ok(Some(path))
+    }
+
+    fn copy_file(&self, path: &std::path::Path) -> Result<(), WorkflowError> {
+        snapline_win::clipboard::Clipboard::new()
+            .set_files(&[path])
+            .map_err(failed)
+    }
+
+    fn show_in_folder(&self, path: &std::path::Path) -> Result<(), WorkflowError> {
+        snapline_win::shell::show_in_folder(path).map_err(failed)
+    }
+
+    fn delete_file(&self, path: &std::path::Path) -> Result<(), WorkflowError> {
+        snapline_win::shell::recycle(path).map_err(failed)
     }
 }
 
@@ -661,6 +711,7 @@ impl ControlsHost for RecordingControlsImpl {
             overlay_theme(current_overlay_theme()),
             Arc::clone(&request.stop),
             Arc::clone(&request.cancel),
+            Arc::clone(&request.pause),
         )
         .map(|handle| Box::new(RecordingControlsHandle(handle)) as Box<dyn ControlsHandle>)
         .map_err(|error| recording::RecordError::Border(error.to_string()))
@@ -672,6 +723,10 @@ struct RecordingControlsHandle(snapline_overlay::record_controls::RecordControls
 impl ControlsHandle for RecordingControlsHandle {
     fn close(&mut self) {
         self.0.close();
+    }
+
+    fn set_paused(&mut self, paused: bool) {
+        self.0.set_paused(paused);
     }
 }
 
@@ -888,8 +943,11 @@ struct RecordingEventsImpl {
 impl EventSink for RecordingEventsImpl {
     fn emit(&self, event: AppEvent) {
         if let AppEvent::Record(recording::Event::State(status)) = &event {
-            let elapsed =
-                (status.state == RecordStateDto::Recording).then_some(status.elapsed_ms / 1_000);
+            let elapsed = matches!(
+                status.state,
+                RecordStateDto::Recording | RecordStateDto::Paused
+            )
+            .then_some(status.elapsed_ms / 1_000);
             crate::tray::set_recording(elapsed);
         }
         self.shell.emit(&event);
@@ -1168,6 +1226,7 @@ fn main() -> anyhow::Result<()> {
             sound: Arc::new(SoundPlayer),
             ocr: None,
             annotate: None,
+            desktop: Arc::new(DesktopImpl),
         },
     );
     snapline_services::workflows::install_runner(

@@ -1,9 +1,10 @@
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use snapline_core::geometry::{Point, Px, Rect};
 use snapline_core::ports::Monitor;
@@ -27,8 +28,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetTimer, SetWindowDisplayAffinity, SetWindowLongPtrW, ShowWindow, TranslateMessage,
     UnregisterClassW, CREATESTRUCTW, GWLP_USERDATA, IDC_ARROW, MA_NOACTIVATE, MSG,
     SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WINDOW_DISPLAY_AFFINITY, WINDOW_EX_STYLE,
-    WINDOW_STYLE, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_NCCREATE,
-    WM_PAINT, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WINDOW_STYLE, WM_APP, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEACTIVATE,
+    WM_NCCREATE, WM_PAINT, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::Theme;
@@ -36,6 +38,7 @@ use crate::Theme;
 const CLASS_NAME: &str = "SnaplineRecordControls";
 const TIMER_ID: usize = 1;
 const TIMER_MS: u32 = 250;
+const WM_SET_PAUSED: u32 = WM_APP + 1;
 
 pub const WINDOW_AFFINITY: WINDOW_DISPLAY_AFFINITY = WDA_EXCLUDEFROMCAPTURE;
 
@@ -61,6 +64,7 @@ pub enum RecordControlsError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ControlHit {
+    Pause,
     Stop,
     Cancel,
 }
@@ -69,7 +73,7 @@ pub enum ControlHit {
 pub struct ControlLayout {
     pub size: (i32, i32),
     pub timer: Rect,
-    pub pause: Option<Rect>,
+    pub pause: Rect,
     pub cancel: Rect,
     pub stop: Rect,
 }
@@ -96,8 +100,14 @@ pub fn control_layout(scale: f32) -> ControlLayout {
     let button_height = scaled(BUTTON_HEIGHT, scale);
     let button_y = (height - button_height) / 2;
     let timer = rect(padding, 0, timer_width, height);
-    let cancel = rect(
+    let pause = rect(
         padding + timer_width + gap,
+        button_y,
+        button_width,
+        button_height,
+    );
+    let cancel = rect(
+        pause.right().get() + gap,
         button_y,
         button_width,
         button_height,
@@ -111,7 +121,7 @@ pub fn control_layout(scale: f32) -> ControlLayout {
     ControlLayout {
         size: (stop.right().get() + padding, height),
         timer,
-        pause: None,
+        pause,
         cancel,
         stop,
     }
@@ -122,6 +132,8 @@ pub fn control_hit(layout: &ControlLayout, point: Point) -> Option<ControlHit> {
         Some(ControlHit::Stop)
     } else if layout.cancel.contains(point) {
         Some(ControlHit::Cancel)
+    } else if layout.pause.contains(point) {
+        Some(ControlHit::Pause)
     } else {
         None
     }
@@ -179,13 +191,57 @@ pub const fn window_style() -> WINDOW_STYLE {
 
 pub type StopCallback = Arc<dyn Fn() + Send + Sync>;
 
+#[derive(Debug, Clone, Copy)]
+pub struct BarClock {
+    banked: Duration,
+    since: Option<Instant>,
+}
+
+impl BarClock {
+    pub fn started(now: Instant) -> Self {
+        Self {
+            banked: Duration::ZERO,
+            since: Some(now),
+        }
+    }
+
+    pub fn paused(&self) -> bool {
+        self.since.is_none()
+    }
+
+    pub fn set_paused(&mut self, paused: bool, now: Instant) {
+        match (paused, self.since) {
+            (true, Some(since)) => {
+                self.banked += now.saturating_duration_since(since);
+                self.since = None;
+            }
+            (false, None) => self.since = Some(now),
+            _ => {}
+        }
+    }
+
+    pub fn elapsed(&self, now: Instant) -> Duration {
+        self.banked
+            + self
+                .since
+                .map_or(Duration::ZERO, |since| now.saturating_duration_since(since))
+    }
+}
+
+struct Callbacks {
+    stop: StopCallback,
+    cancel: StopCallback,
+    pause: StopCallback,
+}
+
 struct BarState {
     layout: ControlLayout,
-    started: Instant,
+    clock: Cell<BarClock>,
     theme: Theme,
     scale: f32,
     stop: StopCallback,
     cancel: StopCallback,
+    pause: StopCallback,
 }
 
 pub struct RecordControls;
@@ -197,6 +253,7 @@ impl RecordControls {
         theme: Theme,
         stop: StopCallback,
         cancel: StopCallback,
+        pause: StopCallback,
     ) -> Result<RecordControlsHandle, RecordControlsError> {
         if area.is_empty() {
             return Err(RecordControlsError::Empty);
@@ -204,7 +261,14 @@ impl RecordControls {
         let (sender, receiver) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name(String::from("snapline-record-controls"))
-            .spawn(move || run_controls(area, monitor, theme, stop, cancel, sender))
+            .spawn(move || {
+                let callbacks = Callbacks {
+                    stop,
+                    cancel,
+                    pause,
+                };
+                run_controls(area, monitor, theme, callbacks, sender);
+            })
             .map_err(|_| RecordControlsError::Thread)?;
         match receiver.recv() {
             Ok(Ok(handle)) => Ok(RecordControlsHandle {
@@ -231,6 +295,21 @@ pub struct RecordControlsHandle {
 impl RecordControlsHandle {
     pub const fn hwnd(&self) -> isize {
         self.hwnd
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        if self.thread.is_none() {
+            return;
+        }
+        // SAFETY: posts a message carrying a flag to the window owned by the controls thread.
+        let _ = unsafe {
+            PostMessageW(
+                Some(HWND(self.hwnd as *mut c_void)),
+                WM_SET_PAUSED,
+                WPARAM(usize::from(paused)),
+                LPARAM(0),
+            )
+        };
     }
 
     pub fn close(&mut self) {
@@ -260,8 +339,7 @@ fn run_controls(
     area: Rect,
     monitor: Monitor,
     theme: Theme,
-    stop: StopCallback,
-    cancel: StopCallback,
+    callbacks: Callbacks,
     sender: mpsc::Sender<Result<isize, RecordControlsError>>,
 ) {
     let _com = ComGuard::new();
@@ -274,11 +352,12 @@ fn run_controls(
     let placed = place_bar(area, layout.size, monitor.bounds, bar_gap(scale));
     let state = Box::new(BarState {
         layout,
-        started: Instant::now(),
+        clock: Cell::new(BarClock::started(Instant::now())),
         theme,
         scale,
-        stop,
-        cancel,
+        stop: callbacks.stop,
+        cancel: callbacks.cancel,
+        pause: callbacks.pause,
     });
     let state_pointer = Box::into_raw(state);
     match create_controls(placed, state_pointer) {
@@ -439,7 +518,12 @@ fn paint(hwnd: HWND, state: &BarState) {
         let dot = scaled(10.0, state.scale);
         let timer = state.layout.timer;
         let dot_top = (height - dot) / 2;
-        let red = CreateSolidBrush(colour(palette.red));
+        let clock = state.clock.get();
+        let red = CreateSolidBrush(colour(if clock.paused() {
+            palette.card_alt
+        } else {
+            palette.red
+        }));
         let previous_brush = SelectObject(hdc, HGDIOBJ::from(red));
         let _ = Ellipse(
             hdc,
@@ -451,7 +535,7 @@ fn paint(hwnd: HWND, state: &BarState) {
 
         SetTextColor(hdc, colour(palette.text));
         let mut label = wide(&format_elapsed(
-            u64::try_from(state.started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            u64::try_from(clock.elapsed(Instant::now()).as_millis()).unwrap_or(u64::MAX),
         ));
         let mut label_rect = to_win_rect(rect(
             timer.left().get() + dot + scaled(8.0, state.scale),
@@ -466,10 +550,29 @@ fn paint(hwnd: HWND, state: &BarState) {
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
         );
 
-        let cancel = state.layout.cancel;
         let neutral = CreateSolidBrush(colour(palette.card_alt));
         SelectObject(hdc, HGDIOBJ::from(neutral));
         let cancel_radius = scaled(8.0, state.scale);
+        let pause = state.layout.pause;
+        let _ = RoundRect(
+            hdc,
+            pause.left().get(),
+            pause.top().get(),
+            pause.right().get(),
+            pause.bottom().get(),
+            cancel_radius,
+            cancel_radius,
+        );
+        SetTextColor(hdc, colour(palette.text));
+        let mut pause_label = wide(if clock.paused() { "Resume" } else { "Pause" });
+        let mut pause_rect = to_win_rect(pause);
+        DrawTextW(
+            hdc,
+            &mut pause_label,
+            &mut pause_rect,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+        );
+        let cancel = state.layout.cancel;
         let _ = RoundRect(
             hdc,
             cancel.left().get(),
@@ -571,7 +674,20 @@ unsafe extern "system" fn controls_proc(
                 match control_hit(&state.layout, point_from(lparam)) {
                     Some(ControlHit::Stop) => (state.stop)(),
                     Some(ControlHit::Cancel) => (state.cancel)(),
+                    Some(ControlHit::Pause) => (state.pause)(),
                     None => {}
+                }
+            }
+            return LRESULT(0);
+        }
+        WM_SET_PAUSED => {
+            if let Some(state) = state_of(hwnd) {
+                let mut clock = state.clock.get();
+                clock.set_paused(wparam.0 != 0, Instant::now());
+                state.clock.set(clock);
+                // SAFETY: invalidates the live window so the button label and timer redraw.
+                unsafe {
+                    let _ = InvalidateRect(Some(hwnd), None, false);
                 }
             }
             return LRESULT(0);
@@ -740,8 +856,26 @@ mod tests {
     }
 
     #[test]
-    fn pause_is_reserved_but_not_built() {
-        assert_eq!(control_layout(1.0).pause, None);
+    fn the_pause_button_sits_between_the_timer_and_cancel() {
+        let layout = control_layout(1.0);
+        assert!(layout.timer.right() <= layout.pause.left());
+        assert!(layout.pause.right() <= layout.cancel.left());
+        assert_eq!(
+            control_hit(&layout, layout.pause.center()),
+            Some(ControlHit::Pause)
+        );
+    }
+
+    #[test]
+    fn the_bar_clock_stands_still_while_paused() {
+        let start = Instant::now();
+        let second = Duration::from_secs(1);
+        let mut clock = BarClock::started(start);
+        clock.set_paused(true, start + second);
+        assert!(clock.paused());
+        assert_eq!(clock.elapsed(start + second * 9), second);
+        clock.set_paused(false, start + second * 9);
+        assert_eq!(clock.elapsed(start + second * 10), second * 2);
     }
 
     #[test]

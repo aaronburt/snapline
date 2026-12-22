@@ -169,6 +169,7 @@ pub struct ControlsRequest {
     pub theme: OverlayTheme,
     pub stop: Arc<dyn Fn() + Send + Sync>,
     pub cancel: Arc<dyn Fn() + Send + Sync>,
+    pub pause: Arc<dyn Fn() + Send + Sync>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -278,6 +279,8 @@ pub enum RecordError {
     Ffmpeg(String),
     #[error("{0}")]
     FfmpegStopped(String),
+    #[error("The paused parts of the recording could not be joined. {0}")]
+    Join(String),
     #[error("The GIF could not be made. {0}")]
     Convert(String),
     #[error("The recording could not be saved. {0}")]
@@ -302,6 +305,7 @@ impl From<RecordError> for ServiceError {
             | RecordError::Stop(_)
             | RecordError::Ffmpeg(_)
             | RecordError::FfmpegStopped(_)
+            | RecordError::Join(_)
             | RecordError::Convert(_)
             | RecordError::Invalid(_) => Self::Invalid(message),
             RecordError::Save(_) => Self::Io(message),
@@ -324,6 +328,7 @@ pub trait BorderHost: Send + Sync {
 
 pub trait ControlsHandle: Send {
     fn close(&mut self);
+    fn set_paused(&mut self, paused: bool);
 }
 
 pub trait ControlsHost: Send + Sync {
@@ -428,6 +433,7 @@ pub fn status_dto(status: &RecordStatus) -> RecordStatusDto {
             RecordingState::Idle => RecordStateDto::Idle,
             RecordingState::Arming => RecordStateDto::Arming,
             RecordingState::Recording => RecordStateDto::Recording,
+            RecordingState::Paused => RecordStateDto::Paused,
             RecordingState::Stopping => RecordStateDto::Stopping,
             RecordingState::Encoding => RecordStateDto::Encoding,
             RecordingState::Done => RecordStateDto::Done,
@@ -521,6 +527,18 @@ pub fn stop_recording() -> RecordStatus {
         Some(control) => {
             if control.is_active() {
                 control.stop();
+            }
+            control.status()
+        }
+        None => RecordStatus::default(),
+    }
+}
+
+pub fn toggle_pause_recording() -> RecordStatus {
+    match current_control() {
+        Some(control) => {
+            if control.is_active() {
+                control.toggle_pause();
             }
             control.status()
         }
@@ -822,6 +840,10 @@ pub fn run(action: &ActionId, services: &Services) -> Result<(), ServiceError> {
         "record_gif" => Some(RecordKindDto::Gif),
         "record_window" => Some(RecordKindDto::Window),
         "record_stop" => None,
+        "record_pause" => {
+            toggle_pause_recording();
+            return Ok(());
+        }
         "record_cancel" => {
             cancel_recording();
             return Ok(());
