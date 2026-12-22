@@ -222,22 +222,25 @@ export component Select inherits Rectangle {
         width: root.width;
         Rectangle {
             width: parent.width;
-            height: list.preferred-height;
+            height: min(list.preferred-height, 360px);
             background: Tokens.menu-layer;
             border-radius: 6px;
             border-width: 1px;
             border-color: Tokens.stroke-hi;
-            list := VerticalLayout {
-                padding: 4px;
-                for option in root.model: Rectangle {
-                    height: 32px;
-                    border-radius: 4px;
-                    background: option == root.current-value ? Tokens.accent-soft : transparent;
-                    Text { x: 10px; width: parent.width - 20px; height: parent.height; text: option; color: Tokens.text; font-size: 13px; vertical-alignment: center; overflow: elide; }
-                    TouchArea {
-                        clicked => {
-                            root.selected(option);
-                            popup.close();
+            Flickable {
+                content-height: list.preferred-height;
+                list := VerticalLayout {
+                    padding: 4px;
+                    for option in root.model: Rectangle {
+                        height: 32px;
+                        border-radius: 4px;
+                        background: option == root.current-value ? Tokens.accent-soft : transparent;
+                        Text { x: 10px; width: parent.width - 20px; height: parent.height; text: option; color: Tokens.text; font-size: 13px; vertical-alignment: center; overflow: elide; }
+                        TouchArea {
+                            clicked => {
+                                root.selected(option);
+                                popup.close();
+                            }
                         }
                     }
                 }

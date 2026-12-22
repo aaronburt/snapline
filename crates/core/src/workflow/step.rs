@@ -67,6 +67,12 @@ pub enum Step {
     ConvertToGif,
     Notify,
     PlaySound,
+    SaveAs,
+    CopyFile,
+    CopyFilePath,
+    CopyFolderPath,
+    ShowInFolder,
+    DeleteFile,
 }
 
 impl Step {
@@ -84,6 +90,12 @@ impl Step {
             Self::ConvertToGif => "Convert to GIF",
             Self::Notify => "Notify",
             Self::PlaySound => "Play sound",
+            Self::SaveAs => "Save as",
+            Self::CopyFile => "Copy file",
+            Self::CopyFilePath => "Copy file path",
+            Self::CopyFolderPath => "Copy folder path",
+            Self::ShowInFolder => "Show in folder",
+            Self::DeleteFile => "Delete file",
         }
     }
 
@@ -145,6 +157,12 @@ mod tests {
             (Step::ConvertToGif, "Convert to GIF"),
             (Step::Notify, "Notify"),
             (Step::PlaySound, "Play sound"),
+            (Step::SaveAs, "Save as"),
+            (Step::CopyFile, "Copy file"),
+            (Step::CopyFilePath, "Copy file path"),
+            (Step::CopyFolderPath, "Copy folder path"),
+            (Step::ShowInFolder, "Show in folder"),
+            (Step::DeleteFile, "Delete file"),
         ];
         for (step, label) in steps {
             assert_eq!(step.label(), label);

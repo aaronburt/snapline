@@ -1,10 +1,12 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::sync::Arc;
 
 use serde_json::Value;
 use snapline_core::actions::ActionId;
+use snapline_core::image::Image;
 use snapline_core::ports::{Clipboard, Sound, SoundId};
+use snapline_core::workflow::{DesktopPort, WorkflowError};
 use snapline_linux::capture::PortalCapture;
 use snapline_linux::clipboard::LinuxClipboard;
 use snapline_linux::codec::LinuxCodec;
@@ -157,6 +159,7 @@ fn build_services(
             sound: Arc::new(Silent),
             ocr: None,
             annotate: None,
+            desktop: Arc::new(LinuxDesktop),
         },
     );
     snapline_services::workflows::install_runner(
@@ -328,6 +331,46 @@ impl snapline_services::FilePicker for FilePicker {
         snapline_linux::dialogs::pick_files("Choose the ffmpeg program", None)
             .map(|mut files| files.drain(..).next())
             .map_err(|error| ServiceError::Io(error.to_string()))
+    }
+}
+
+struct LinuxDesktop;
+
+fn failed(error: impl std::fmt::Display) -> WorkflowError {
+    WorkflowError::Failed(error.to_string())
+}
+
+impl DesktopPort for LinuxDesktop {
+    fn save_as(
+        &self,
+        suggested_name: &str,
+        image: Option<&Image>,
+        file: Option<&Path>,
+    ) -> Result<Option<PathBuf>, WorkflowError> {
+        let bytes = match (file, image) {
+            (Some(file), _) => std::fs::read(file).map_err(failed)?,
+            (None, Some(image)) => {
+                use snapline_core::ports::ImageCodec as _;
+                LinuxCodec::new()
+                    .encode(image, snapline_core::image::ImageFormat::Png, 100)
+                    .map_err(failed)?
+            }
+            (None, None) => return Err(failed("There is nothing to save.")),
+        };
+        snapline_linux::dialogs::save_file(suggested_name, &bytes).map_err(failed)
+    }
+
+    fn copy_file(&self, path: &Path) -> Result<(), WorkflowError> {
+        LinuxClipboard::new().set_file(path).map_err(failed)
+    }
+
+    fn show_in_folder(&self, path: &Path) -> Result<(), WorkflowError> {
+        let folder = path.parent().unwrap_or(path);
+        snapline_linux::shell::open_folder(folder).map_err(failed)
+    }
+
+    fn delete_file(&self, path: &Path) -> Result<(), WorkflowError> {
+        snapline_linux::trash::recycle(path).map_err(failed)
     }
 }
 
