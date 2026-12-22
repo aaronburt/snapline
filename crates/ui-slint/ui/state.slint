@@ -40,6 +40,9 @@ export global SettingsState {
     in-out property <bool> click-to-preview: true;
     in-out property <bool> notifications: true;
     in-out property <string> save-folder;
+    in-out property <[string]> watch-folders;
+    callback add-watch-folder();
+    callback remove-watch-folder(string);
     in-out property <string> subfolders;
     in-out property <string> image-format;
     in-out property <int> lossy-quality: 90;
@@ -70,6 +73,10 @@ export global SettingsState {
     in-out property <int> monitors-total-h: 0;
     in-out property <string> monitor-caption: "Reading monitor layout…";
     in-out property <string> video-format;
+    in-out property <bool> record-cursor: true;
+    in-out property <string> record-delay;
+    in-out property <string> record-limit;
+    in-out property <[string]> record-limit-options;
     in-out property <string> frame-rate;
     in-out property <string> quality;
     in-out property <bool> system-audio: true;
@@ -211,6 +218,12 @@ export global DestinationForm {
     in-out property <bool> passphrase-saved: false;
     in-out property <string> remote-folder;
 
+    in-out property <string> security;
+
+    in-out property <string> app-id;
+    in-out property <bool> connected: false;
+    callback connect-destination();
+
     // Custom uploader
     in-out property <string> name;
     in-out property <string> method;
@@ -223,6 +236,9 @@ export global DestinationForm {
     in-out property <string> error-message;
     in-out property <[FormHeaderData]> headers;
     in-out property <bool> include-header-values: false;
+    in-out property <[FormHeaderData]> parameters;
+    in-out property <[FormHeaderData]> arguments;
+    in-out property <string> request-data;
 
     callback save-destination();
     callback test-destination();
@@ -231,6 +247,9 @@ export global DestinationForm {
     callback add-header();
     callback header-name-edited(int, string);
     callback header-value-edited(int, string);
+    callback add-entry(string);
+    callback entry-name-edited(string, int, string);
+    callback entry-value-edited(string, int, string);
 }
 
 export struct WorkflowRowData {
@@ -269,6 +288,9 @@ export struct EditorStepData {
     error: string,
     choices: [string],
     choice: string,
+    runs-program: bool,
+    program: string,
+    args: string,
 }
 
 export global WorkflowsState {
@@ -304,6 +326,8 @@ export global WorkflowsState {
     callback add-step(string);
     callback remove-step(int);
     callback move-step(int, int);
+    callback step-program(int, string);
+    callback step-program-args(int, string);
     callback step-choice(int, string);
 }
 
@@ -485,12 +509,31 @@ export struct ConvertHistoryItem {
     meta: string,
 }
 
+export struct HashRow {
+    name: string,
+    value: string,
+    matched: bool,
+}
+
+export struct FieldRow {
+    name: string,
+    value: string,
+}
+
 export global ToolsState {
     in-out property <string> active-panel: "";
     in-out property <string> message;
     in-out property <string> query;
     in-out property <[ToolCardData]> cards;
     in-out property <bool> tool-busy: false;
+
+    in-out property <string> upload-link;
+    in-out property <string> upload-body;
+    in-out property <bool> upload-busy: false;
+    in-out property <string> upload-error;
+    in-out property <string> upload-notice;
+    callback upload-url(string);
+    callback upload-text(string);
 
     in-out property <string> qr-text;
     in-out property <image> qr-preview;
@@ -541,6 +584,57 @@ export global ToolsState {
     callback auto-start();
     callback auto-stop();
 
+    in-out property <string> hash-file-label: "No file chosen";
+    in-out property <[HashRow]> hash-rows;
+    in-out property <string> hash-expected;
+    in-out property <string> hash-verdict;
+    in-out property <bool> hash-verdict-ok: false;
+    in-out property <bool> hash-busy: false;
+    in-out property <string> hash-error;
+    in-out property <string> hash-notice;
+
+    callback hash-pick-file();
+    callback hash-expected-edited(string);
+    callback hash-copy(string);
+
+    in-out property <bool> image-tool-busy: false;
+    in-out property <string> split-rows: "2";
+    in-out property <string> split-columns: "2";
+    in-out property <string> split-status;
+    in-out property <string> split-error;
+    in-out property <string> thumbnail-width: "200";
+    in-out property <string> thumbnail-height: "200";
+    in-out property <string> thumbnail-status;
+    in-out property <string> thumbnail-error;
+    in-out property <bool> index-busy: false;
+    in-out property <string> index-format: "Text";
+    in-out property <string> index-folder: "No folder chosen";
+    in-out property <string> index-preview;
+    in-out property <string> index-error;
+    in-out property <string> index-notice;
+
+    callback split-run();
+    callback thumbnail-run();
+    callback index-choose();
+    callback index-ready();
+    callback index-format-picked(string);
+    callback index-copy();
+    callback index-save();
+
+    in-out property <string> metadata-path;
+    in-out property <[FieldRow]> metadata-rows;
+    in-out property <string> metadata-error;
+    in-out property <string> metadata-notice;
+    in-out property <string> clipboard-summary;
+    in-out property <string> clipboard-body;
+    in-out property <image> clipboard-image;
+    in-out property <bool> clipboard-has-image: false;
+    in-out property <string> clipboard-error;
+
+    callback metadata-pick();
+    callback metadata-strip();
+    callback clipboard-refresh();
+
     callback search-changed(string);
     callback clear-search();
     callback run-tool(string);
@@ -563,6 +657,32 @@ export global ToolsState {
     callback combine-save();
     callback combine-show-in-history();
 
+    in-out property <int> trim-capture-id: -1;
+    in-out property <string> trim-file-path;
+    in-out property <string> trim-source-label: "No video chosen";
+    in-out property <int> trim-duration: 0;
+    in-out property <int> trim-start: 0;
+    in-out property <int> trim-end: 0;
+    in-out property <string> trim-start-text;
+    in-out property <string> trim-end-text;
+    in-out property <image> trim-start-frame;
+    in-out property <image> trim-end-frame;
+    in-out property <string> trim-mode: "Lossless";
+    in-out property <bool> trim-running: false;
+    in-out property <float> trim-progress: -1.0;
+    in-out property <string> trim-status;
+    in-out property <string> trim-error;
+    in-out property <int> trim-done-capture-id: -1;
+    in-out property <string> trim-done-name;
+    callback trim-pick-file();
+    callback trim-choose-history(int, string);
+    callback trim-open(int);
+    callback trim-slid(bool);
+    callback trim-typed(bool, string);
+    callback trim-start-job();
+    callback trim-cancel();
+    callback trim-open-result();
+    callback trim-show-in-history();
     callback convert-pick-file();
     callback convert-choose-history(int);
     callback convert-start();

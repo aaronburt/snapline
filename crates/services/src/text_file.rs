@@ -6,6 +6,10 @@ use crate::saver::expand_profile;
 use crate::{ServiceError, Services};
 
 pub fn write(services: &Services, text: &str) -> Result<PathBuf, ServiceError> {
+    write_in(&save_folder(services)?, text)
+}
+
+pub(crate) fn save_folder(services: &Services) -> Result<PathBuf, ServiceError> {
     let settings = services.settings_snapshot()?;
     let paths = services.paths()?;
     let profile = paths
@@ -13,8 +17,10 @@ pub fn write(services: &Services, text: &str) -> Result<PathBuf, ServiceError> {
         .parent()
         .and_then(Path::parent)
         .unwrap_or(&paths.captures_dir);
-    let folder = PathBuf::from(expand_profile(&settings.general.save_folder, profile));
-    write_in(&folder, text)
+    Ok(PathBuf::from(expand_profile(
+        &settings.general.save_folder,
+        profile,
+    )))
 }
 
 fn write_in(folder: &Path, text: &str) -> Result<PathBuf, ServiceError> {

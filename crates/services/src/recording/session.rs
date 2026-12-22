@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{bounded, unbounded, Receiver, RecvTimeoutError, Sender};
 use snapline_core::ffmpeg_args::{
@@ -36,6 +36,9 @@ pub(super) struct SessionSettings {
     pub(super) format: VideoFormat,
     pub(super) gif: GifSettings,
     pub(super) border: bool,
+    pub(super) cursor: bool,
+    pub(super) delay_seconds: u8,
+    pub(super) limit_ms: Option<u64>,
     pub(super) audio: AudioOptions,
     pub(super) theme: OverlayTheme,
 }
@@ -240,6 +243,7 @@ impl Segments<'_> {
                 frame_rate: settings.frame_rate,
                 quality: settings.quality,
                 audio: pipes,
+                cursor: settings.cursor,
             })
             .map_err(|error| RecordError::Invalid(error.to_string()))?,
             RecordedKind::Gif => ffmpeg_args::gif_capture_command(&GifCaptureRequest {
@@ -248,6 +252,7 @@ impl Segments<'_> {
                 output: output.clone(),
                 output_index: self.output_index,
                 frame_rate: settings.gif.frame_rate,
+                cursor: settings.cursor,
             })
             .map_err(|error| RecordError::Invalid(error.to_string()))?,
         };
@@ -465,6 +470,17 @@ fn run_session(
             .map_err(|error| RecordError::Border(error.to_string()))?;
         resources.border = Some(border);
     }
+    if plan.settings.delay_seconds > 0 {
+        if let Err(error) = ports.countdown.run(plan.settings.delay_seconds) {
+            tracing::warn!(%error, "could not show the recording countdown");
+        }
+        if inbox
+            .try_iter()
+            .any(|command| !matches!(command, Command::TogglePause))
+        {
+            return discard(plan, ports, machine, status, &mut resources);
+        }
+    }
     match ports.controls.show(&ControlsRequest {
         rect: plan.target.rect,
         monitor: plan.target.monitor,
@@ -498,6 +514,7 @@ fn run_session(
         &mut resources,
         &mut segments,
         inbox,
+        plan.settings.limit_ms,
     );
     let duration_ms = match ended {
         Ok(Ended::Stopped(duration_ms)) => duration_ms,
@@ -649,14 +666,25 @@ fn record_until_stop(
     resources: &mut SessionResources,
     segments: &mut Segments<'_>,
     inbox: &Receiver<Command>,
+    limit_ms: Option<u64>,
 ) -> Result<Ended, RecordError> {
     let mut banked = 0;
     let mut since = Some(Instant::now());
     loop {
-        let received = inbox.recv_timeout(TICK);
+        let remaining = limit_ms
+            .filter(|_| since.is_some())
+            .map(|limit| limit.saturating_sub(banked + since.map_or(0, elapsed_millis)));
+        let wait = remaining.map_or(TICK, |left| TICK.min(Duration::from_millis(left)));
+        let received = inbox.recv_timeout(wait);
         let elapsed = banked + since.map_or(0, elapsed_millis);
         if machine.state() == RecordingState::Recording {
             let _ = machine.apply(RecordingEvent::Tick(elapsed));
+            if limit_ms.is_some_and(|limit| elapsed >= limit)
+                && matches!(received, Err(RecvTimeoutError::Timeout))
+            {
+                publish(status, machine, events);
+                return Ok(Ended::Stopped(elapsed));
+            }
         }
         match received {
             Ok(Command::Cancel) => return Ok(Ended::Cancelled),

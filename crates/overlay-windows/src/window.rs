@@ -9,6 +9,9 @@ use snapline_core::overlay::{
     Effect, Input, Overlay, Selection, SnapCandidate, SnapSet, State, Tool,
 };
 use snapline_core::ports::Monitor;
+use snapline_win::clipboard::Clipboard;
+use snapline_win::image_dialog::pick_image;
+use snapline_win::wic::WicCodec;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
@@ -24,19 +27,19 @@ use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
-    VIRTUAL_KEY, VK_A, VK_B, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_E, VK_ESCAPE, VK_F, VK_H,
-    VK_I, VK_L, VK_LEFT, VK_M, VK_MENU, VK_N, VK_O, VK_P, VK_R, VK_RETURN, VK_RIGHT, VK_S,
-    VK_SHIFT, VK_SPACE, VK_T, VK_TAB, VK_UP, VK_V, VK_X, VK_Y, VK_Z,
+    VIRTUAL_KEY, VK_A, VK_B, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_E, VK_ESCAPE, VK_F, VK_G,
+    VK_H, VK_I, VK_J, VK_K, VK_L, VK_LEFT, VK_M, VK_MENU, VK_N, VK_O, VK_P, VK_Q, VK_R, VK_RETURN,
+    VK_RIGHT, VK_S, VK_SHIFT, VK_SPACE, VK_T, VK_TAB, VK_U, VK_UP, VK_V, VK_W, VK_X, VK_Y, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetForegroundWindow,
-    GetMessageW, GetWindowLongPtrW, GetWindowThreadProcessId, KillTimer, LoadCursorW,
+    GetMessageW, GetWindowLongPtrW, GetWindowThreadProcessId, KillTimer, LoadCursorW, PostMessageW,
     PostQuitMessage, RegisterClassExW, SetCursor, SetForegroundWindow, SetTimer, ShowWindow,
     TranslateMessage, UnregisterClassW, GWLP_USERDATA, HTCLIENT, IDC_ARROW, IDC_CROSS, MA_ACTIVATE,
-    MSG, SW_SHOW, WM_CLOSE, WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCCREATE, WM_PAINT,
-    WM_RBUTTONDOWN, WM_SETCURSOR, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    MSG, SW_SHOW, WM_APP, WM_CLOSE, WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCCREATE,
+    WM_PAINT, WM_RBUTTONDOWN, WM_SETCURSOR, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSEXW,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 #[path = "../../platform-windows/src/uia.rs"]
@@ -67,6 +70,7 @@ pub(crate) const CLASS_NAME: &str = "SnaplineOverlayWindow";
 const SNAP_TIMER_ID: usize = 1;
 const PILL_TIMER_ID: usize = 2;
 const SNAP_DEADLINE_MS: u32 = 30;
+const PICK_MESSAGE: u32 = WM_APP + 4;
 
 pub(crate) struct ScreenSource {
     pub monitor: Monitor,
@@ -204,6 +208,8 @@ pub(crate) struct Context {
     tools: Session,
     text_edit: Option<TextInput>,
     balloon_edit: Option<ShapeId>,
+    pick_at: Option<Point>,
+    picking: bool,
     pill: Option<tools::ColourPill>,
     pill_timer: Option<HWND>,
     toolbar_focus: Option<usize>,
@@ -397,6 +403,8 @@ impl Context {
             tools: Session::default(),
             text_edit: None,
             balloon_edit: None,
+            pick_at: None,
+            picking: false,
             pill: None,
             pill_timer: None,
             toolbar_focus: None,
@@ -789,6 +797,39 @@ impl Context {
         changed
     }
 
+    fn sync_edit_image(&mut self) {
+        if !self.scene.editing {
+            return;
+        }
+        let Some(document) = &self.scene.document else {
+            return;
+        };
+        let image = document.shared_image();
+        let Some(window) = self.windows.first_mut() else {
+            return;
+        };
+        if std::sync::Arc::ptr_eq(&image, &window.source.image) {
+            return;
+        }
+        let Ok(frozen) = self.gpu.upload_image(&image) else {
+            return;
+        };
+        let size = Size::new(
+            Px(i32::try_from(image.width()).unwrap_or(i32::MAX)),
+            Px(i32::try_from(image.height()).unwrap_or(i32::MAX)),
+        );
+        window.frozen = frozen;
+        window.source.size = size;
+        window.source.image = image;
+        let rect = Rect::from_origin_size(window.source.origin, size);
+        self.scene.document_rect = rect;
+        if let State::Annotating { rect: shown, .. } | State::Adjusting { rect: shown, .. } =
+            &mut self.scene.overlay.state
+        {
+            *shown = rect;
+        }
+    }
+
     pub(crate) fn redraw(&mut self) {
         for index in 0..self.windows.len() {
             self.redraw_window(index);
@@ -893,6 +934,7 @@ impl Context {
 
     fn refresh(&mut self) {
         self.sync_document();
+        self.sync_edit_image();
         if self
             .pill
             .as_ref()
@@ -1291,6 +1333,9 @@ impl Context {
         let control = key_down(VK_CONTROL);
         if control {
             match key {
+                VK_V if annotating => {
+                    self.paste_picture();
+                }
                 VK_Z if annotating => {
                     self.undo();
                 }
@@ -1391,13 +1436,38 @@ impl Context {
             VK_S => self.set_tool(Tool::Spotlight),
             VK_O => self.set_tool(Tool::Balloon),
             VK_M => self.set_tool(Tool::Magnify),
+            VK_G => self.set_tool(Tool::Image),
+            VK_J => self.set_tool(Tool::Sticker),
+            VK_K => self.set_tool(Tool::Cursor),
+            VK_Q => self.set_tool(Tool::SmoothBlur),
+            VK_W => self.set_tool(Tool::Eraser),
+            VK_U if self.scene.editing => self.set_tool(Tool::CutOut),
             _ => {}
         }
+    }
+
+    fn insert_picture(&mut self, at: Option<Point>, image: Image) {
+        let Some(document) = self.scene.document.as_mut() else {
+            return;
+        };
+        let at = at.unwrap_or_else(|| document.crop().origin());
+        let _ = self.tools.insert_picture(document, at, image);
+    }
+
+    fn paste_picture(&mut self) {
+        let Ok(Some(image)) = Clipboard::new().get_image() else {
+            return;
+        };
+        let at = self.scene.cursor.map(|point| self.document_point(point));
+        self.insert_picture(at, image);
     }
 
     fn set_tool(&mut self, tool: Tool) {
         if tool == Tool::Highlighter && self.scene.colour == AnnotationColour::Red {
             self.scene.colour = AnnotationColour::Yellow;
+        }
+        if tool == Tool::Sticker && self.scene.tool == Tool::Sticker {
+            self.tools.next_sticker();
         }
         self.scene.tool = tool;
         self.apply(Input::SetTool(tool));
@@ -1414,6 +1484,9 @@ impl Context {
             // SAFETY: the message is passed straight through for windows not owned by the context.
             return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
         };
+        if self.picking && is_input(message) {
+            return LRESULT(0);
+        }
         if message != WM_DESTROY && self.poll_control() {
             self.refresh();
         }
@@ -1589,6 +1662,13 @@ impl Context {
                         match result {
                             tools::Press::Text(origin) => self.begin_text(origin),
                             tools::Press::Copied(rgb) => self.copy_colour(rgb),
+                            tools::Press::PickImage(at) => {
+                                self.pick_at = Some(at);
+                                // SAFETY: posts to a live window owned by this thread.
+                                let _ = unsafe {
+                                    PostMessageW(Some(hwnd), PICK_MESSAGE, WPARAM(0), LPARAM(0))
+                                };
+                            }
                             tools::Press::Handled => {}
                         }
                     }
@@ -1778,9 +1858,52 @@ unsafe extern "system" fn window_proc(
         // SAFETY: windows created before the context is attached use the default procedure.
         return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
     }
+    if message == PICK_MESSAGE {
+        pick_picture(pointer, hwnd);
+        return LRESULT(0);
+    }
     // SAFETY: the pointer was installed by Context::create_window and remains valid.
     let context = unsafe { &mut *pointer };
     context.handle(hwnd, message, wparam, lparam)
+}
+
+fn is_input(message: u32) -> bool {
+    matches!(
+        message,
+        WM_LBUTTONDOWN
+            | WM_LBUTTONUP
+            | WM_RBUTTONDOWN
+            | WM_MBUTTONDOWN
+            | WM_KEYDOWN
+            | WM_SYSKEYDOWN
+            | WM_CLOSE
+    )
+}
+
+fn pick_picture(pointer: *mut Context, hwnd: HWND) {
+    let at = {
+        // SAFETY: the pointer is valid and this borrow ends before the dialog pumps messages.
+        let context = unsafe { &mut *pointer };
+        if context.picking {
+            return;
+        }
+        context.picking = true;
+        context.pick_at.take()
+    };
+    let image = load_picture(hwnd);
+    // SAFETY: the context outlives the message loop and no other borrow is held here.
+    let context = unsafe { &mut *pointer };
+    context.picking = false;
+    if let Some(image) = image {
+        context.insert_picture(at, image);
+    }
+    context.refresh();
+}
+
+fn load_picture(owner: HWND) -> Option<Image> {
+    let path = pick_image(owner).ok()??;
+    let bytes = std::fs::read(path).ok()?;
+    WicCodec::new().ok()?.decode(&bytes).ok()
 }
 
 fn core_colour(colour: AnnotationColour) -> snapline_core::annotate::Colour {
@@ -2005,7 +2128,10 @@ fn draw_window(
                 );
                 canvas.draw_shape(shape, document.image());
             }
-            if let Some(crop) = tools.crop_preview() {
+            let cropping = tools
+                .crop_preview()
+                .or_else(|| tools.strip_preview(document.crop()));
+            if let Some(crop) = cropping {
                 let area = local_rect(crop.translated(scene.document_rect.origin()), origin);
                 d2d_stroke(
                     context,

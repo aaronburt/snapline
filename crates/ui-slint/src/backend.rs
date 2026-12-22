@@ -423,6 +423,17 @@ impl Backend {
         Ok(self.services.upload().handle(req)?)
     }
 
+    pub fn add_watch_folder(&self, folder: &str) -> anyhow::Result<()> {
+        Ok(snapline_services::watch::add(
+            &self.services,
+            std::path::Path::new(folder),
+        )?)
+    }
+
+    pub fn remove_watch_folder(&self, folder: &str) -> anyhow::Result<()> {
+        Ok(snapline_services::watch::remove(&self.services, folder)?)
+    }
+
     pub fn run_action(&self, action: &str) -> anyhow::Result<()> {
         self.host.run_action(action).map_err(anyhow::Error::msg)
     }
@@ -535,7 +546,7 @@ impl Backend {
             CaptureKindDto::Image => self.services.history().preview_image(id)?,
             _ => self.thumbnail(id)?.0,
         };
-        crate::preview::decode(&bytes)
+        crate::preview::decode(self.host.as_ref(), &bytes)
     }
 
     pub fn qr_make_preview(&self, text: &str) -> anyhow::Result<(slint::Image, Option<String>)> {
@@ -689,6 +700,15 @@ mod tests {
         assert_eq!(
             destination_kind("sftp").ok(),
             Some(DestinationKindDto::Sftp)
+        );
+        assert_eq!(destination_kind("ftp").ok(), Some(DestinationKindDto::Ftp));
+        assert_eq!(
+            destination_kind("onedrive").ok(),
+            Some(DestinationKindDto::OneDrive)
+        );
+        assert_eq!(
+            destination_kind("google_drive").ok(),
+            Some(DestinationKindDto::GoogleDrive)
         );
         assert_eq!(
             destination_kind("custom").ok(),

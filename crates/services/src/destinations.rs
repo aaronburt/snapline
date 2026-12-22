@@ -6,11 +6,19 @@ use snapline_core::ports::{Notice, SecretStore as CoreSecretStore};
 use snapline_core::secret::{Secret, SecretKey};
 use snapline_store::settings::uploads::{Destination, Proxy, Timeout};
 use snapline_store::settings::Settings;
+use snapline_upload::cloud::{
+    CloudProvider, CloudUploader, TokenSaver, CLIENT_SECRET_FIELD, REFRESH_TOKEN_FIELD,
+};
+use snapline_upload::custom::syntax::Prompter;
 use snapline_upload::custom::{
     argument_secret_field, header_secret_field, parameter_secret_field, sxcu, CustomUploader,
 };
+use snapline_upload::ftp::{
+    FtpConfig, FtpSecurity, FtpUploader, PASSWORD_FIELD as FTP_PASSWORD_FIELD,
+};
 use snapline_upload::gist::{GistUploader, TOKEN_FIELD as GIST_TOKEN_FIELD};
 use snapline_upload::http::{HttpClient, HttpTimeout, Method, ProxySetting};
+use snapline_upload::oauth;
 use snapline_upload::queue::{UploadFile, Uploader};
 use snapline_upload::s3::{
     S3Config, S3Uploader, ACCESS_KEY_ID_FIELD, DEFAULT_PUBLIC_URL_PATTERN, SECRET_ACCESS_KEY_FIELD,
@@ -19,11 +27,11 @@ use snapline_upload::sftp::{
     HostKeyConfirmer, HostKeyPrompt, HostKeyState, HostKeyStore, SftpAuthMethod, SftpConfig,
     SftpUploader, PASSPHRASE_FIELD as SFTP_PASSPHRASE_FIELD, PASSWORD_FIELD as SFTP_PASSWORD_FIELD,
 };
-use snapline_upload::shorten::{Shortener, ShorteningUploader};
+use snapline_upload::shorten::{Service, Shorten, Shortener, ShortenerTest, ShorteningUploader};
 
 use crate::dto::upload::{
-    DestinationActionDto, DestinationHeaderDto, DestinationInput, DestinationKindDto,
-    DestinationStatusDto, DestinationViewDto,
+    DestinationActionDto, DestinationHeaderDto, DestinationHeaderInput, DestinationInput,
+    DestinationKindDto, DestinationStatusDto, DestinationViewDto,
 };
 use crate::uploads::DestinationSource;
 use crate::{ServiceError, Services};
@@ -31,6 +39,9 @@ use crate::{ServiceError, Services};
 pub const S3_NAME: &str = "Amazon S3";
 pub const GIST_NAME: &str = "GitHub Gist";
 pub const SFTP_NAME: &str = "SFTP";
+pub const FTP_NAME: &str = "FTP / FTPS";
+pub const FTP_DETAIL: &str = "Your own server over FTP or FTPS";
+pub const CLOUD_DETAIL: &str = "Sign in with your own app registration";
 pub const CUSTOM_NAME: &str = "Custom uploader";
 pub const GIST_DETAIL: &str = "Text and code snippets";
 pub const SFTP_DETAIL: &str = "Your own server over SSH";
@@ -75,6 +86,21 @@ pub enum DestinationConfig {
         remote_folder: String,
         public_url_pattern: String,
     },
+    Ftp {
+        id: String,
+        host: String,
+        port: u16,
+        username: String,
+        security: String,
+        remote_folder: String,
+        public_url_pattern: String,
+    },
+    Cloud {
+        id: String,
+        provider: String,
+        app_id: String,
+        folder: String,
+    },
     Custom {
         id: String,
         name: String,
@@ -111,6 +137,8 @@ impl DestinationConfig {
             Self::S3 { id, .. }
             | Self::Gist { id, .. }
             | Self::Sftp { id, .. }
+            | Self::Ftp { id, .. }
+            | Self::Cloud { id, .. }
             | Self::Custom { id, .. } => id,
         }
     }
@@ -120,6 +148,8 @@ impl DestinationConfig {
             Self::S3 { .. } => DestinationKindDto::S3,
             Self::Gist { .. } => DestinationKindDto::Gist,
             Self::Sftp { .. } => DestinationKindDto::Sftp,
+            Self::Ftp { .. } => DestinationKindDto::Ftp,
+            Self::Cloud { provider, .. } => cloud_kind(cloud_provider(provider)),
             Self::Custom { .. } => DestinationKindDto::Custom,
         }
     }
@@ -129,6 +159,8 @@ impl DestinationConfig {
             Self::S3 { .. } => S3_NAME.to_owned(),
             Self::Gist { .. } => GIST_NAME.to_owned(),
             Self::Sftp { .. } => SFTP_NAME.to_owned(),
+            Self::Ftp { .. } => FTP_NAME.to_owned(),
+            Self::Cloud { provider, .. } => cloud_provider(provider).name().to_owned(),
             Self::Custom { name, .. } => {
                 if name.trim().is_empty() {
                     CUSTOM_NAME.to_owned()
@@ -149,6 +181,11 @@ impl DestinationConfig {
             Self::Sftp { .. } => vec![
                 SFTP_PASSWORD_FIELD.to_owned(),
                 SFTP_PASSPHRASE_FIELD.to_owned(),
+            ],
+            Self::Ftp { .. } => vec![FTP_PASSWORD_FIELD.to_owned()],
+            Self::Cloud { .. } => vec![
+                CLIENT_SECRET_FIELD.to_owned(),
+                REFRESH_TOKEN_FIELD.to_owned(),
             ],
             Self::Custom {
                 headers,
@@ -208,6 +245,20 @@ impl HostKeyConfirmer for UnavailableHostKeyConfirmer {
     }
 }
 
+fn cloud_provider(value: &str) -> CloudProvider {
+    CloudProvider::parse(value).unwrap_or(CloudProvider::Dropbox)
+}
+
+fn cloud_kind(provider: CloudProvider) -> DestinationKindDto {
+    match provider {
+        CloudProvider::Dropbox => DestinationKindDto::Dropbox,
+        CloudProvider::GoogleDrive => DestinationKindDto::GoogleDrive,
+        CloudProvider::OneDrive => DestinationKindDto::OneDrive,
+    }
+}
+
+pub type BrowserOpener = dyn Fn(&str) -> Result<(), String> + Send + Sync;
+
 pub trait SxcuDialog: Send + Sync {
     fn open(&self) -> Result<Option<Vec<u8>>, ServiceError>;
     fn save(&self, suggested_name: &str, contents: &str) -> Result<Option<String>, ServiceError>;
@@ -237,13 +288,21 @@ pub trait UploaderFactory: Send + Sync {
 struct LiveFactory {
     host_keys: Arc<dyn HostKeyStore>,
     confirmer: Arc<dyn HostKeyConfirmer>,
+    prompts: Option<Arc<dyn Prompter>>,
+    secrets: Arc<dyn CoreSecretStore + Send + Sync>,
 }
 
 impl LiveFactory {
-    fn new(host_keys: Arc<dyn HostKeyStore>, confirmer: Arc<dyn HostKeyConfirmer>) -> Self {
+    fn new(
+        host_keys: Arc<dyn HostKeyStore>,
+        confirmer: Arc<dyn HostKeyConfirmer>,
+        secrets: Arc<dyn CoreSecretStore + Send + Sync>,
+    ) -> Self {
         Self {
             host_keys,
             confirmer,
+            prompts: None,
+            secrets,
         }
     }
 }
@@ -275,14 +334,42 @@ impl UploaderFactory for LiveFactory {
                     self.confirmer.clone(),
                 )))
             }
+            DestinationConfig::Ftp { .. } => {
+                let ftp = ftp_config(config)?;
+                Ok(Arc::new(FtpUploader::from_settings(ftp, timeout)))
+            }
+            DestinationConfig::Cloud {
+                id,
+                provider,
+                app_id,
+                folder,
+            } => {
+                let http = HttpClient::new(timeout, proxy).map_err(upload_error)?;
+                let secrets = self.secrets.clone();
+                let dest = id.clone();
+                let save_token: Arc<TokenSaver> = Arc::new(move |token: &str| {
+                    if let Ok(key) = SecretKey::new(dest.as_str(), REFRESH_TOKEN_FIELD) {
+                        if secrets.put(&key, &Secret::from(token)).is_err() {
+                            tracing::warn!("the renewed sign-in could not be saved");
+                        }
+                    }
+                });
+                Ok(Arc::new(CloudUploader::new(
+                    id.clone(),
+                    cloud_provider(provider),
+                    app_id.clone(),
+                    folder.clone(),
+                    Arc::new(http),
+                    save_token,
+                )))
+            }
             DestinationConfig::Custom { id, .. } => {
                 let (custom, _) = custom_config(config)?;
                 let http = HttpClient::new(timeout, proxy).map_err(upload_error)?;
-                Ok(Arc::new(CustomUploader::new(
-                    id.clone(),
-                    custom,
-                    Arc::new(http),
-                )))
+                Ok(Arc::new(
+                    CustomUploader::new(id.clone(), custom, Arc::new(http))
+                        .with_prompter(self.prompts.clone()),
+                ))
             }
         }
     }
@@ -300,6 +387,7 @@ pub trait DestinationOperations: Send + Sync {
         id: &str,
         include_header_values: bool,
     ) -> Result<Option<String>, ServiceError>;
+    fn connect(&self, id: &str) -> Result<DestinationViewDto, ServiceError>;
 }
 
 #[derive(Clone)]
@@ -311,6 +399,8 @@ pub struct Registry {
     host_keys: Arc<dyn HostKeyStore>,
     confirmer: Arc<dyn HostKeyConfirmer>,
     custom_factory: bool,
+    prompts: Option<Arc<dyn Prompter>>,
+    browser: Option<Arc<BrowserOpener>>,
 }
 
 impl fmt::Debug for Registry {
@@ -323,19 +413,31 @@ impl Registry {
     pub fn new(services: &Services, secrets: Arc<dyn CoreSecretStore + Send + Sync>) -> Self {
         let host_keys: Arc<dyn HostKeyStore> = Arc::new(UnavailableHostKeyStore);
         let confirmer: Arc<dyn HostKeyConfirmer> = Arc::new(UnavailableHostKeyConfirmer);
+        let factory = Arc::new(LiveFactory::new(
+            host_keys.clone(),
+            confirmer.clone(),
+            secrets.clone(),
+        ));
         Self {
             services: services.clone(),
             secrets,
             dialog: Arc::new(UnavailableDialog),
-            factory: Arc::new(LiveFactory::new(host_keys.clone(), confirmer.clone())),
+            factory,
             host_keys,
             confirmer,
             custom_factory: false,
+            prompts: None,
+            browser: None,
         }
     }
 
     pub fn with_dialog(mut self, dialog: Arc<dyn SxcuDialog>) -> Self {
         self.dialog = dialog;
+        self
+    }
+
+    pub fn with_browser(mut self, browser: Arc<BrowserOpener>) -> Self {
+        self.browser = Some(browser);
         self
     }
 
@@ -353,7 +455,25 @@ impl Registry {
         self.host_keys = host_keys.clone();
         self.confirmer = confirmer.clone();
         if !self.custom_factory {
-            self.factory = Arc::new(LiveFactory::new(host_keys, confirmer));
+            self.factory = Arc::new(LiveFactory {
+                prompts: self.prompts.clone(),
+                ..LiveFactory::new(host_keys, confirmer, self.secrets.clone())
+            });
+        }
+        self
+    }
+
+    pub fn with_prompter(mut self, prompts: Arc<dyn Prompter>) -> Self {
+        self.prompts = Some(prompts.clone());
+        if !self.custom_factory {
+            self.factory = Arc::new(LiveFactory {
+                prompts: Some(prompts),
+                ..LiveFactory::new(
+                    self.host_keys.clone(),
+                    self.confirmer.clone(),
+                    self.secrets.clone(),
+                )
+            });
         }
         self
     }
@@ -364,6 +484,37 @@ impl Registry {
 
     pub fn host_key_confirmer(&self) -> Arc<dyn HostKeyConfirmer> {
         self.confirmer.clone()
+    }
+
+    fn entry_views(
+        &self,
+        id: &str,
+        entries: &[HeaderConfig],
+        field: fn(&str) -> String,
+    ) -> Vec<DestinationHeaderDto> {
+        entries
+            .iter()
+            .map(|entry| DestinationHeaderDto {
+                name: entry.name.clone(),
+                saved: self.secret_saved(id, &field(&entry.name)),
+            })
+            .collect()
+    }
+
+    fn put_entries(
+        &self,
+        id: &str,
+        entries: Option<&[DestinationHeaderInput]>,
+        field: fn(&str) -> String,
+    ) -> Result<(), ServiceError> {
+        for entry in entries.unwrap_or_default() {
+            let name = entry.name.trim();
+            let value = entry.value.as_deref().filter(|value| !value.is_empty());
+            if let (false, Some(value)) = (name.is_empty(), value) {
+                self.put_secret(id, &field(name), value)?;
+            }
+        }
+        Ok(())
     }
 
     fn settings(&self) -> Result<Settings, ServiceError> {
@@ -429,34 +580,47 @@ impl Registry {
         timeout: HttpTimeout,
         proxy: ProxySetting,
     ) -> Arc<dyn Uploader> {
-        let Some(shortener) = self
-            .settings()
-            .ok()
-            .and_then(|settings| Shortener::from_id(settings.uploads.link_shortener.as_str()))
+        let Ok(settings) = self.settings() else {
+            return uploader;
+        };
+        let Some((name, shortener)) =
+            self.shortener(settings.uploads.link_shortener.as_str(), timeout, proxy)
         else {
             return uploader;
         };
-        let Ok(http) = HttpClient::new(timeout, proxy) else {
-            return uploader;
-        };
         let services = self.services.clone();
-        Arc::new(ShorteningUploader::new(
-            uploader,
-            shortener,
-            Arc::new(http),
-            move |error| {
-                tracing::warn!(%error, "the link could not be shortened");
-                if let Some(notifier) = services.notifier() {
-                    notifier.toast(Notice::new(
-                        "Link not shortened",
-                        format!(
-                            "{} did not shorten the link, so the full link was kept.",
-                            shortener.name()
-                        ),
-                    ));
-                }
-            },
-        ))
+        Arc::new(ShorteningUploader::new(uploader, shortener, move |error| {
+            tracing::warn!(%error, "the link could not be shortened");
+            if let Some(notifier) = services.notifier() {
+                notifier.toast(Notice::new(
+                    "Link not shortened",
+                    format!("{name} did not shorten the link, so the full link was kept."),
+                ));
+            }
+        }))
+    }
+
+    fn shortener(
+        &self,
+        id: &str,
+        timeout: HttpTimeout,
+        proxy: ProxySetting,
+    ) -> Option<(String, Box<dyn Shorten>)> {
+        if let Some(shortener) = Shortener::from_id(id) {
+            let http = HttpClient::new(timeout, proxy).ok()?;
+            let service = Service::new(shortener, Arc::new(http));
+            return Some((shortener.name().to_owned(), Box::new(service)));
+        }
+        let config = self.resolve(id)?;
+        let (custom, _) = custom_config(&config).ok()?;
+        if !custom.shortens_links() {
+            return None;
+        }
+        let http = HttpClient::new(timeout, proxy).ok()?;
+        let name = config.name().to_owned();
+        let uploader = CustomUploader::new(config.id(), custom, Arc::new(http))
+            .with_prompter(self.prompts.clone());
+        Some((name, Box::new(uploader)))
     }
 
     fn http_settings(&self) -> Result<(HttpTimeout, ProxySetting), ServiceError> {
@@ -499,6 +663,10 @@ impl Registry {
             DestinationKindDto::S3 => "s3",
             DestinationKindDto::Gist => "gist",
             DestinationKindDto::Sftp => "sftp",
+            DestinationKindDto::Ftp => "ftp",
+            DestinationKindDto::Dropbox => "dropbox",
+            DestinationKindDto::GoogleDrive => "google-drive",
+            DestinationKindDto::OneDrive => "onedrive",
             DestinationKindDto::Custom => "custom",
         };
         if !configs.iter().any(|config| config.id() == base) {
@@ -571,7 +739,12 @@ impl Registry {
                     deletion: None,
                     error_message: None,
                     headers: Vec::new(),
+                    parameters: Vec::new(),
+                    arguments: Vec::new(),
+                    data: None,
                     imported_from_sxcu: false,
+                    uploads_files: true,
+                    shortens_links: false,
                     host: None,
                     port: None,
                     username: None,
@@ -580,6 +753,9 @@ impl Registry {
                     remote_folder: None,
                     password_saved: false,
                     passphrase_saved: false,
+                    security: None,
+                    app_id: None,
+                    connected: false,
                     warnings,
                 }
             }
@@ -615,7 +791,12 @@ impl Registry {
                     deletion: None,
                     error_message: None,
                     headers: Vec::new(),
+                    parameters: Vec::new(),
+                    arguments: Vec::new(),
+                    data: None,
                     imported_from_sxcu: false,
+                    uploads_files: true,
+                    shortens_links: false,
                     host: None,
                     port: None,
                     username: None,
@@ -624,6 +805,9 @@ impl Registry {
                     remote_folder: None,
                     password_saved: false,
                     passphrase_saved: false,
+                    security: None,
+                    app_id: None,
+                    connected: false,
                     warnings,
                 }
             }
@@ -683,7 +867,12 @@ impl Registry {
                     deletion: None,
                     error_message: None,
                     headers: Vec::new(),
+                    parameters: Vec::new(),
+                    arguments: Vec::new(),
+                    data: None,
                     imported_from_sxcu: false,
+                    uploads_files: true,
+                    shortens_links: false,
                     host: Some(host.clone()),
                     port: Some(*port),
                     username: Some(username.clone()),
@@ -692,6 +881,135 @@ impl Registry {
                     remote_folder: Some(remote_folder.clone()),
                     password_saved,
                     passphrase_saved,
+                    security: None,
+                    app_id: None,
+                    connected: false,
+                    warnings,
+                }
+            }
+            DestinationConfig::Ftp {
+                id,
+                host,
+                port,
+                username,
+                security,
+                remote_folder,
+                public_url_pattern,
+            } => {
+                let security = FtpSecurity::parse(security).unwrap_or(FtpSecurity::Explicit);
+                let password_saved = self.secret_saved(id, FTP_PASSWORD_FIELD);
+                let configured = !host.trim().is_empty()
+                    && *port != 0
+                    && !username.trim().is_empty()
+                    && public_url_pattern.contains("<key>")
+                    && password_saved;
+                DestinationViewDto {
+                    id: id.clone(),
+                    kind: DestinationKindDto::Ftp,
+                    name: FTP_NAME.to_owned(),
+                    detail: FTP_DETAIL.to_owned(),
+                    status: status(configured),
+                    action: if configured {
+                        DestinationActionDto::Configure
+                    } else {
+                        DestinationActionDto::SetUp
+                    },
+                    configured,
+                    client_id_saved: false,
+                    endpoint: None,
+                    region: None,
+                    bucket: None,
+                    path_prefix: None,
+                    public_url_pattern: Some(public_url_pattern.clone()),
+                    acl_public_read: false,
+                    access_key_id_saved: false,
+                    secret_access_key_saved: false,
+                    method: None,
+                    request_url: None,
+                    body: None,
+                    file_form_field: None,
+                    link: None,
+                    thumbnail: None,
+                    deletion: None,
+                    error_message: None,
+                    headers: Vec::new(),
+                    parameters: Vec::new(),
+                    arguments: Vec::new(),
+                    data: None,
+                    imported_from_sxcu: false,
+                    host: Some(host.clone()),
+                    port: Some(*port),
+                    username: Some(username.clone()),
+                    auth_method: None,
+                    private_key_path: None,
+                    remote_folder: Some(remote_folder.clone()),
+                    password_saved,
+                    passphrase_saved: false,
+                    security: Some(security.as_str().to_owned()),
+                    app_id: None,
+                    connected: false,
+                    uploads_files: true,
+                    shortens_links: false,
+                    warnings,
+                }
+            }
+            DestinationConfig::Cloud {
+                id,
+                provider,
+                app_id,
+                folder,
+            } => {
+                let provider = cloud_provider(provider);
+                let secret_saved = self.secret_saved(id, CLIENT_SECRET_FIELD);
+                let connected = self.secret_saved(id, REFRESH_TOKEN_FIELD);
+                let configured = !app_id.is_empty() && connected;
+                DestinationViewDto {
+                    id: id.clone(),
+                    kind: cloud_kind(provider),
+                    name: provider.name().to_owned(),
+                    detail: CLOUD_DETAIL.to_owned(),
+                    status: status(configured),
+                    action: if configured {
+                        DestinationActionDto::Configure
+                    } else {
+                        DestinationActionDto::SetUp
+                    },
+                    configured,
+                    client_id_saved: false,
+                    endpoint: None,
+                    region: None,
+                    bucket: None,
+                    path_prefix: None,
+                    public_url_pattern: None,
+                    acl_public_read: false,
+                    access_key_id_saved: false,
+                    secret_access_key_saved: false,
+                    method: None,
+                    request_url: None,
+                    body: None,
+                    file_form_field: None,
+                    link: None,
+                    thumbnail: None,
+                    deletion: None,
+                    error_message: None,
+                    headers: Vec::new(),
+                    parameters: Vec::new(),
+                    arguments: Vec::new(),
+                    data: None,
+                    imported_from_sxcu: false,
+                    host: None,
+                    port: None,
+                    username: None,
+                    auth_method: None,
+                    private_key_path: None,
+                    remote_folder: Some(folder.clone()),
+                    password_saved: secret_saved,
+                    passphrase_saved: false,
+                    security: None,
+                    app_id: Some(app_id.clone()),
+                    connected,
+                    uploads_files: true,
+                    shortens_links: false,
                     warnings,
                 }
             }
@@ -708,9 +1026,17 @@ impl Registry {
                 error_message,
                 headers,
                 imported_from_sxcu,
+                parameters,
+                arguments,
+                data,
                 ..
             } => {
-                let configured = custom_config(config).is_ok();
+                let custom = custom_config(config);
+                let configured = custom.is_ok();
+                let (uploads_files, shortens_links) = custom
+                    .map_or((false, false), |(custom, _)| {
+                        (custom.uploads_files(), custom.shortens_links())
+                    });
                 DestinationViewDto {
                     id: id.clone(),
                     kind: DestinationKindDto::Custom,
@@ -757,7 +1083,12 @@ impl Registry {
                             saved: self.secret_saved(id, &header_secret_field(&header.name)),
                         })
                         .collect(),
+                    parameters: self.entry_views(id, parameters, parameter_secret_field),
+                    arguments: self.entry_views(id, arguments, argument_secret_field),
+                    data: data.clone(),
                     imported_from_sxcu: *imported_from_sxcu,
+                    uploads_files,
+                    shortens_links,
                     host: None,
                     port: None,
                     username: None,
@@ -766,6 +1097,9 @@ impl Registry {
                     remote_folder: None,
                     password_saved: false,
                     passphrase_saved: false,
+                    security: None,
+                    app_id: None,
+                    connected: false,
                     warnings,
                 }
             }
@@ -782,7 +1116,10 @@ impl DestinationSource for Registry {
     }
 
     fn streams_files(&self, dest: &str) -> bool {
-        matches!(self.resolve(dest), Some(DestinationConfig::Sftp { .. }))
+        matches!(
+            self.resolve(dest),
+            Some(DestinationConfig::Sftp { .. } | DestinationConfig::Ftp { .. })
+        )
     }
 
     fn fingerprint(&self, dest: &str) -> Option<String> {
@@ -796,6 +1133,55 @@ impl DestinationSource for Registry {
 }
 
 impl DestinationOperations for Registry {
+    fn connect(&self, id: &str) -> Result<DestinationViewDto, ServiceError> {
+        let not_found =
+            || ServiceError::Invalid("The upload destination was not found.".to_owned());
+        let config = self
+            .configs()?
+            .into_iter()
+            .find(|config| config.id() == id)
+            .ok_or_else(not_found)?;
+        let DestinationConfig::Cloud {
+            provider, app_id, ..
+        } = &config
+        else {
+            return Err(ServiceError::Invalid(
+                "This destination does not use a sign-in.".to_owned(),
+            ));
+        };
+        let provider = cloud_provider(provider);
+        let client_secret = if provider.needs_client_secret() {
+            let key = Self::secret_key(id, CLIENT_SECRET_FIELD)?;
+            let secret = self
+                .secrets
+                .get(&key)
+                .map_err(|_| ServiceError::Internal("The secret could not be read.".to_owned()))?
+                .and_then(|secret| std::str::from_utf8(secret.expose()).ok().map(str::to_owned));
+            Some(
+                secret
+                    .ok_or_else(|| ServiceError::Invalid("Enter the client secret.".to_owned()))?,
+            )
+        } else {
+            None
+        };
+        let browser = self.browser.clone().ok_or(ServiceError::NotYet)?;
+        let (timeout, proxy) = self.http_settings()?;
+        let http = HttpClient::new(timeout, proxy).map_err(upload_error)?;
+        let app = oauth::App {
+            client_id: app_id.clone(),
+            client_secret,
+        };
+        let tokens = oauth::authorize(provider, &app, &http, &|url| {
+            browser(url).map_err(snapline_upload::error::UploadError::Permanent)
+        })
+        .map_err(upload_error)?;
+        let refresh_token = tokens.refresh_token.ok_or_else(|| {
+            ServiceError::Invalid("The sign-in did not allow later uploads. Try again.".to_owned())
+        })?;
+        self.put_secret(id, REFRESH_TOKEN_FIELD, &refresh_token)?;
+        Ok(self.view(&config))
+    }
+
     fn list(&self) -> Result<Vec<DestinationViewDto>, ServiceError> {
         Ok(self
             .configs()?
@@ -828,6 +1214,18 @@ impl DestinationOperations for Registry {
                 remote_folder: String::new(),
                 public_url_pattern: String::new(),
             },
+            DestinationKindDto::Ftp => DestinationConfig::Ftp {
+                id,
+                host: String::new(),
+                port: snapline_upload::ftp::DEFAULT_PORT,
+                username: String::new(),
+                security: FtpSecurity::Explicit.as_str().to_owned(),
+                remote_folder: String::new(),
+                public_url_pattern: String::new(),
+            },
+            DestinationKindDto::Dropbox => cloud_config(id, CloudProvider::Dropbox),
+            DestinationKindDto::GoogleDrive => cloud_config(id, CloudProvider::GoogleDrive),
+            DestinationKindDto::OneDrive => cloud_config(id, CloudProvider::OneDrive),
             DestinationKindDto::Custom => DestinationConfig::Custom {
                 id,
                 name: CUSTOM_NAME.to_owned(),
@@ -1069,14 +1467,105 @@ impl DestinationOperations for Registry {
                     public_url_pattern: pattern,
                 }
             }
+            DestinationConfig::Ftp { id, security, .. } => {
+                let host = input.host.as_deref().unwrap_or("").trim().to_owned();
+                if host.is_empty() {
+                    return Err(ServiceError::Invalid("Enter the FTP host.".to_owned()));
+                }
+                let security = FtpSecurity::parse(input.security.as_deref().unwrap_or(&security))
+                    .ok_or_else(|| {
+                    ServiceError::Invalid("The FTP encryption is not valid.".to_owned())
+                })?;
+                let port = input.port.unwrap_or(snapline_upload::ftp::DEFAULT_PORT);
+                if port == 0 {
+                    return Err(ServiceError::Invalid(
+                        "The FTP port must be between 1 and 65535.".to_owned(),
+                    ));
+                }
+                let username = input.username.as_deref().unwrap_or("").trim().to_owned();
+                if username.is_empty() {
+                    return Err(ServiceError::Invalid("Enter the FTP username.".to_owned()));
+                }
+                let pattern = input
+                    .public_url_pattern
+                    .as_deref()
+                    .unwrap_or("")
+                    .trim()
+                    .to_owned();
+                if !pattern.contains("<key>") {
+                    return Err(ServiceError::Invalid(
+                        "The public URL pattern must contain <key>.".to_owned(),
+                    ));
+                }
+                let password = input.password.as_deref().filter(|value| !value.is_empty());
+                if password.is_none() && !self.secret_saved(&id, FTP_PASSWORD_FIELD) {
+                    return Err(ServiceError::Invalid("Enter the FTP password.".to_owned()));
+                }
+                if let Some(password) = password {
+                    self.put_secret(&id, FTP_PASSWORD_FIELD, password)?;
+                }
+                DestinationConfig::Ftp {
+                    id,
+                    host,
+                    port,
+                    username,
+                    security: security.as_str().to_owned(),
+                    remote_folder: input
+                        .remote_folder
+                        .as_deref()
+                        .unwrap_or("")
+                        .trim()
+                        .to_owned(),
+                    public_url_pattern: pattern,
+                }
+            }
+            DestinationConfig::Cloud {
+                id,
+                provider,
+                app_id: old_app_id,
+                ..
+            } => {
+                let kind = cloud_provider(&provider);
+                let app_id = input.app_id.as_deref().unwrap_or("").trim().to_owned();
+                if app_id.is_empty() {
+                    return Err(ServiceError::Invalid("Enter the app ID.".to_owned()));
+                }
+                let secret = input
+                    .password
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty());
+                if kind.needs_client_secret() {
+                    if secret.is_none() && !self.secret_saved(&id, CLIENT_SECRET_FIELD) {
+                        return Err(ServiceError::Invalid("Enter the client secret.".to_owned()));
+                    }
+                    if let Some(secret) = secret {
+                        self.put_secret(&id, CLIENT_SECRET_FIELD, secret)?;
+                    }
+                }
+                if app_id != old_app_id {
+                    self.delete_secret(&id, REFRESH_TOKEN_FIELD);
+                }
+                DestinationConfig::Cloud {
+                    id,
+                    provider,
+                    app_id,
+                    folder: input
+                        .remote_folder
+                        .as_deref()
+                        .unwrap_or("")
+                        .trim()
+                        .to_owned(),
+                }
+            }
             DestinationConfig::Custom {
                 id,
                 headers: old_headers,
                 imported_from_sxcu,
                 destination_type,
-                parameters,
-                arguments,
-                data,
+                parameters: old_parameters,
+                arguments: old_arguments,
+                data: old_data,
                 ..
             } => {
                 let name = input
@@ -1126,6 +1615,12 @@ impl DestinationOperations for Registry {
                         "A header name is required.".to_owned(),
                     ));
                 }
+                let parameters = saved_names(input.parameters.as_deref(), &old_parameters)?;
+                let arguments = saved_names(input.arguments.as_deref(), &old_arguments)?;
+                let data = match input.data.as_deref() {
+                    Some(value) => optional_text(Some(value)),
+                    None => old_data,
+                };
                 let config = DestinationConfig::Custom {
                     id: id.clone(),
                     name,
@@ -1159,13 +1654,27 @@ impl DestinationOperations for Registry {
                         self.put_secret(&id, &header_secret_field(name), value)?;
                     }
                 }
+                self.put_entries(&id, input.parameters.as_deref(), parameter_secret_field)?;
+                self.put_entries(&id, input.arguments.as_deref(), argument_secret_field)?;
                 let kept: Vec<String> = config
                     .secret_fields()
                     .into_iter()
                     .map(|field| field.to_ascii_lowercase())
                     .collect();
-                for header in old_headers {
-                    let field = header_secret_field(&header.name);
+                let old_fields = old_headers
+                    .iter()
+                    .map(|entry| header_secret_field(&entry.name))
+                    .chain(
+                        old_parameters
+                            .iter()
+                            .map(|entry| parameter_secret_field(&entry.name)),
+                    )
+                    .chain(
+                        old_arguments
+                            .iter()
+                            .map(|entry| argument_secret_field(&entry.name)),
+                    );
+                for field in old_fields {
                     if !kept.contains(&field.to_ascii_lowercase()) {
                         self.delete_secret(&id, &field);
                     }
@@ -1191,7 +1700,13 @@ impl DestinationOperations for Registry {
         for field in removed.secret_fields() {
             self.delete_secret(removed.id(), &field);
         }
-        self.store_configs(&configs)
+        self.store_configs(&configs)?;
+        if self.settings()?.uploads.link_shortener.as_str() == id {
+            self.services.update_settings(&serde_json::json!({
+                "uploads": { "link_shortener": "none" }
+            }))?;
+        }
+        Ok(())
     }
 
     fn test_uploader(&self, id: &str) -> Result<(Arc<dyn Uploader>, UploadFile), ServiceError> {
@@ -1202,6 +1717,14 @@ impl DestinationOperations for Registry {
             ));
         }
         let (timeout, proxy) = self.http_settings()?;
+        if let Ok((custom, _)) = custom_config(&config) {
+            if custom.shortens_links() && !custom.uploads_files() {
+                let http = HttpClient::new(timeout, proxy).map_err(upload_error)?;
+                let uploader = CustomUploader::new(config.id(), custom, Arc::new(http))
+                    .with_prompter(self.prompts.clone());
+                return Ok((Arc::new(ShortenerTest(uploader)), test_file_for(&config)));
+            }
+        }
         let uploader = self.factory.build(&config, timeout, proxy)?;
         Ok((uploader, test_file_for(&config)))
     }
@@ -1345,7 +1868,7 @@ fn optional_text(value: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn http_timeout(timeout: Timeout) -> HttpTimeout {
+pub(crate) fn http_timeout(timeout: Timeout) -> HttpTimeout {
     match timeout {
         Timeout::Secs30 => HttpTimeout::ThirtySeconds,
         Timeout::Secs60 => HttpTimeout::SixtySeconds,
@@ -1353,7 +1876,7 @@ fn http_timeout(timeout: Timeout) -> HttpTimeout {
     }
 }
 
-fn proxy_setting(settings: &Settings) -> ProxySetting {
+pub(crate) fn proxy_setting(settings: &Settings) -> ProxySetting {
     match settings.uploads.proxy {
         Proxy::System => ProxySetting::System,
         Proxy::None => ProxySetting::None,
@@ -1483,6 +2006,43 @@ fn s3_config(config: &DestinationConfig) -> Result<S3Config, ServiceError> {
     Ok(s3)
 }
 
+fn cloud_config(id: String, provider: CloudProvider) -> DestinationConfig {
+    DestinationConfig::Cloud {
+        id,
+        provider: provider.as_str().to_owned(),
+        app_id: String::new(),
+        folder: String::new(),
+    }
+}
+
+fn ftp_config(config: &DestinationConfig) -> Result<FtpConfig, ServiceError> {
+    let DestinationConfig::Ftp {
+        id,
+        host,
+        port,
+        username,
+        security,
+        remote_folder,
+        public_url_pattern,
+    } = config
+    else {
+        return Err(ServiceError::Invalid(
+            "The upload destination is not an FTP server.".to_owned(),
+        ));
+    };
+    let security = FtpSecurity::parse(security)
+        .ok_or_else(|| ServiceError::Invalid("The FTP encryption is not valid.".to_owned()))?;
+    Ok(FtpConfig {
+        dest_id: id.clone(),
+        host: host.clone(),
+        port: *port,
+        username: username.clone(),
+        security,
+        remote_folder: remote_folder.clone(),
+        public_url_pattern: public_url_pattern.clone(),
+    })
+}
+
 fn sftp_config(config: &DestinationConfig) -> Result<SftpConfig, ServiceError> {
     let DestinationConfig::Sftp {
         id,
@@ -1571,6 +2131,34 @@ fn secret_entries(entries: &[HeaderConfig]) -> Vec<sxcu::Header> {
         .iter()
         .map(|entry| sxcu::Header::new(entry.name.clone(), true))
         .collect()
+}
+
+fn saved_names(
+    input: Option<&[DestinationHeaderInput]>,
+    old: &[HeaderConfig],
+) -> Result<Vec<HeaderConfig>, ServiceError> {
+    let Some(input) = input else {
+        return Ok(old.to_vec());
+    };
+    if input.iter().any(|entry| {
+        entry.name.trim().is_empty()
+            && entry
+                .value
+                .as_deref()
+                .is_some_and(|value| !value.is_empty())
+    }) {
+        return Err(ServiceError::Invalid(
+            "A parameter or argument name is required.".to_owned(),
+        ));
+    }
+    Ok(input
+        .iter()
+        .map(|entry| entry.name.trim())
+        .filter(|name| !name.is_empty())
+        .map(|name| HeaderConfig {
+            name: name.to_owned(),
+        })
+        .collect())
 }
 
 fn custom_warnings(config: &DestinationConfig) -> Vec<String> {
@@ -1845,6 +2433,9 @@ mod tests {
                 name: "Authorization".to_owned(),
                 value: Some("Bearer top-secret".to_owned()),
             }],
+            parameters: None,
+            arguments: None,
+            data: None,
             imported_from_sxcu: Some(false),
             host: None,
             port: None,
@@ -1854,6 +2445,8 @@ mod tests {
             remote_folder: None,
             password: None,
             passphrase: None,
+            security: None,
+            app_id: None,
         }
     }
 
@@ -1925,6 +2518,9 @@ mod tests {
             deletion: None,
             error_message: None,
             headers: Vec::new(),
+            parameters: None,
+            arguments: None,
+            data: None,
             imported_from_sxcu: None,
             host: None,
             port: None,
@@ -1934,6 +2530,8 @@ mod tests {
             remote_folder: None,
             password: None,
             passphrase: None,
+            security: None,
+            app_id: None,
         };
         let saved = registry.save(input.clone()).expect("save");
         assert_eq!(saved.detail, "Bucket my-bucket · eu-west-2");
@@ -1990,6 +2588,9 @@ mod tests {
             deletion: None,
             error_message: None,
             headers: Vec::new(),
+            parameters: None,
+            arguments: None,
+            data: None,
             imported_from_sxcu: None,
             host: None,
             port: None,
@@ -1999,6 +2600,8 @@ mod tests {
             remote_folder: None,
             password: None,
             passphrase: None,
+            security: None,
+            app_id: None,
         };
         assert_eq!(
             registry
@@ -2080,6 +2683,29 @@ mod tests {
         registry.remove("gist").expect("remove");
         assert!(!fixture.secrets.has("gist", GIST_TOKEN_FIELD));
         assert!(list(&registry).is_empty());
+    }
+
+    #[test]
+    fn an_imported_shortener_is_flagged_and_removing_it_turns_shortening_off() {
+        let fixture = fixture();
+        let sxcu = br#"{"Name":"My server","DestinationType":"URLShortener","RequestMethod":"GET","RequestURL":"https://s.example.test/new","Parameters":{"url":"{input}"},"URL":"{response}"}"#;
+        let registry = fixture
+            .registry()
+            .with_dialog(Arc::new(FakeDialog::with_file(sxcu.to_vec())));
+        registry.import_sxcu().expect("import");
+        let view = list(&registry).remove(0);
+        assert!(view.configured && view.shortens_links && !view.uploads_files);
+
+        fixture
+            .services
+            .update_settings(&serde_json::json!({ "uploads": { "link_shortener": view.id } }))
+            .expect("choose");
+        let chosen = fixture.services.settings_snapshot().expect("settings");
+        assert_eq!(chosen.uploads.link_shortener.as_str(), view.id);
+
+        registry.remove(&view.id).expect("remove");
+        let settings = fixture.services.settings_snapshot().expect("settings");
+        assert_eq!(settings.uploads.link_shortener.as_str(), "none");
     }
 
     #[test]
@@ -2229,6 +2855,9 @@ mod tests {
                 deletion: None,
                 error_message: None,
                 headers: Vec::new(),
+                parameters: None,
+                arguments: None,
+                data: None,
                 imported_from_sxcu: None,
                 host: None,
                 port: None,
@@ -2238,6 +2867,8 @@ mod tests {
                 remote_folder: None,
                 password: None,
                 passphrase: None,
+                security: None,
+                app_id: None,
             })
             .expect("save");
         assert!(registry.uploader("s3").is_some());
@@ -2293,6 +2924,9 @@ mod tests {
             deletion: None,
             error_message: None,
             headers: Vec::new(),
+            parameters: None,
+            arguments: None,
+            data: None,
             imported_from_sxcu: None,
             host: None,
             port: None,
@@ -2302,6 +2936,8 @@ mod tests {
             remote_folder: None,
             password: None,
             passphrase: None,
+            security: None,
+            app_id: None,
         }
     }
 
@@ -2328,6 +2964,9 @@ mod tests {
             deletion: None,
             error_message: None,
             headers: Vec::new(),
+            parameters: None,
+            arguments: None,
+            data: None,
             imported_from_sxcu: None,
             host: Some("sftp.example.test".to_owned()),
             port: Some(2222),
@@ -2337,6 +2976,8 @@ mod tests {
             remote_folder: Some("/srv/shots".to_owned()),
             password: Some("correct horse".to_owned()),
             passphrase: None,
+            security: None,
+            app_id: None,
         }
     }
 
@@ -2391,6 +3032,54 @@ mod tests {
             serde_json::to_string(&DestinationKindDto::Sftp).expect("sftp"),
             "\"sftp\""
         );
+    }
+
+    #[test]
+    fn ftp_add_save_and_remove_keep_the_password_in_the_secret_store() {
+        let fixture = fixture();
+        let registry = fixture.registry();
+        let added = registry.add(DestinationKindDto::Ftp).expect("add");
+        assert_eq!(added.id, "ftp");
+        assert_eq!(added.port, Some(21));
+        assert_eq!(added.security.as_deref(), Some("explicit"));
+        assert!(!added.configured);
+
+        let mut input = sftp_input("ftp");
+        input.kind = DestinationKindDto::Ftp;
+        input.port = Some(990);
+        input.auth_method = None;
+        input.security = Some("implicit".to_owned());
+        let saved = registry.save(input).expect("save");
+
+        assert!(saved.configured);
+        assert_eq!(saved.security.as_deref(), Some("implicit"));
+        assert!(fixture.secrets.has("ftp", FTP_PASSWORD_FIELD));
+        assert_eq!(registry.list().expect("list")[0], saved);
+        registry.remove("ftp").expect("remove");
+        assert!(!fixture.secrets.has("ftp", FTP_PASSWORD_FIELD));
+    }
+
+    #[test]
+    fn cloud_destinations_need_a_sign_in_and_forget_it_when_the_app_changes() {
+        let fixture = fixture();
+        let registry = fixture.registry();
+        let added = registry.add(DestinationKindDto::OneDrive).expect("add");
+        assert_eq!(added.id, "onedrive");
+        assert_eq!(added.name, "OneDrive");
+
+        let mut input = sftp_input("onedrive");
+        input.kind = DestinationKindDto::OneDrive;
+        input.password = None;
+        input.app_id = Some("first-app".to_owned());
+        let saved = registry.save(input.clone()).expect("save");
+        assert!(!saved.configured);
+
+        registry
+            .put_secret("onedrive", REFRESH_TOKEN_FIELD, "token")
+            .expect("token");
+        assert!(registry.save(input.clone()).expect("same app").connected);
+        input.app_id = Some("second-app".to_owned());
+        assert!(!registry.save(input).expect("new app").connected);
     }
 
     #[test]
@@ -2719,5 +3408,38 @@ mod tests {
         let settings = fixture.settings_text();
         assert!(!settings.contains("p-secret") && !settings.contains("a-secret"));
         assert!(settings.contains("FileUploader"));
+    }
+
+    #[test]
+    fn the_form_edits_parameters_arguments_and_data() {
+        let fixture = fixture();
+        let registry = fixture.registry();
+        registry.add(DestinationKindDto::Custom).expect("add");
+        let entry = |name: &str, value: Option<&str>| DestinationHeaderInput {
+            name: name.to_owned(),
+            value: value.map(str::to_owned),
+        };
+        let mut input = custom_input("custom");
+        input.parameters = Some(vec![entry("token", Some("p-secret"))]);
+        input.arguments = Some(vec![entry("key", Some("a-secret"))]);
+        input.data = Some(r#"{"u":"{input}"}"#.to_owned());
+        let view = registry.save(input).expect("save");
+        assert!(view.parameters[0].saved && view.arguments[0].saved);
+        assert_eq!(view.data.as_deref(), Some(r#"{"u":"{input}"}"#));
+        assert!(!fixture.settings_text().contains("p-secret"));
+
+        let kept = registry.save(custom_input("custom")).expect("save");
+        assert_eq!(kept.parameters.len(), 1);
+        assert!(kept.data.is_some());
+
+        let mut input = custom_input("custom");
+        input.parameters = Some(vec![entry("token", None)]);
+        input.arguments = Some(Vec::new());
+        input.data = Some(String::new());
+        let view = registry.save(input).expect("save");
+        assert!(view.parameters[0].saved);
+        assert!(view.arguments.is_empty() && view.data.is_none());
+        assert!(fixture.secrets.has("custom", "param_token"));
+        assert!(!fixture.secrets.has("custom", "arg_key"));
     }
 }

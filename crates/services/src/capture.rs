@@ -35,7 +35,7 @@ pub struct LastRegion {
 impl LastRegion {
     pub const KEY: &'static str = "last_region";
 
-    fn to_json(self) -> serde_json::Value {
+    pub(crate) fn to_json(self) -> serde_json::Value {
         serde_json::json!({
             "monitor": self.monitor,
             "x": self.rect.x.0,
@@ -46,7 +46,11 @@ impl LastRegion {
     }
 
     fn from_settings(settings: &Settings) -> Option<Self> {
-        let table = settings.capture.extra.get(Self::KEY)?.as_table()?;
+        Self::stored(settings, Self::KEY)
+    }
+
+    pub(crate) fn stored(settings: &Settings, key: &str) -> Option<Self> {
+        let table = settings.capture.extra.get(key)?.as_table()?;
         let monitor = u32::try_from(table.get("monitor")?.as_integer()?).ok()?;
         let x = i32::try_from(table.get("x")?.as_integer()?).ok()?;
         let y = i32::try_from(table.get("y")?.as_integer()?).ok()?;

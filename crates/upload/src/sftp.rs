@@ -647,7 +647,7 @@ pub fn fingerprint_sha256(key: &[u8]) -> String {
     format!("SHA256:{}", base64_encode(&Sha256::digest(key)))
 }
 
-fn safe_file_name(name: &str) -> String {
+pub(crate) fn safe_file_name(name: &str) -> String {
     let name = name.rsplit(['/', '\\']).next().unwrap_or(name).trim();
     if name.is_empty() || name == "." || name == ".." {
         return "upload".to_owned();
@@ -663,7 +663,7 @@ fn safe_file_name(name: &str) -> String {
         .collect()
 }
 
-fn join_remote(folder: &str, file_name: &str) -> String {
+pub(crate) fn join_remote(folder: &str, file_name: &str) -> String {
     let folder = folder.trim();
     if folder.is_empty() {
         file_name.to_owned()
@@ -674,7 +674,7 @@ fn join_remote(folder: &str, file_name: &str) -> String {
     }
 }
 
-fn inside_folder(folder: &str, path: &str) -> bool {
+pub(crate) fn inside_folder(folder: &str, path: &str) -> bool {
     let folder = folder.trim().trim_end_matches('/');
     if folder.is_empty() {
         return !path.is_empty()
@@ -743,7 +743,7 @@ fn available_path(sftp: &Sftp, folder: &str, file_name: &str) -> Result<String, 
     ))
 }
 
-fn split_extension(name: &str) -> (&str, &str) {
+pub(crate) fn split_extension(name: &str) -> (&str, &str) {
     match name.rfind('.') {
         Some(index) if index > 0 => (&name[..index], &name[index..]),
         _ => (name, ""),

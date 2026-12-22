@@ -363,6 +363,7 @@ pub struct VideoRequest {
     pub frame_rate: VideoFrameRate,
     pub quality: VideoQuality,
     pub audio: Vec<AudioPipe>,
+    pub cursor: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -372,6 +373,7 @@ pub struct GifCaptureRequest {
     pub output: PathBuf,
     pub output_index: u32,
     pub frame_rate: GifFrameRate,
+    pub cursor: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -387,6 +389,20 @@ pub enum ConvertFormat {
     Gif(GifSettings),
     WebmVp9,
     Mp4Small,
+    Trim(TrimRange),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrimRange {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub exact: bool,
+}
+
+impl TrimRange {
+    pub const fn length_ms(self) -> u64 {
+        self.end_ms.saturating_sub(self.start_ms)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -452,6 +468,7 @@ fn ddagrab_source(
     target: RecordingTarget,
     output_index: u32,
     frame_rate: u32,
+    cursor: bool,
 ) -> Result<String, FfmpegArgsError> {
     let bounds = target.bounds();
     if bounds.is_empty() {
@@ -462,8 +479,9 @@ fn ddagrab_source(
     if x < 0 || y < 0 {
         return Err(FfmpegArgsError::NegativeTargetOffset);
     }
+    let mouse = if cursor { "" } else { ":draw_mouse=0" };
     Ok(format!(
-        "ddagrab=framerate={frame_rate}:output_idx={output_index}:video_size={}x{}:offset_x={x}:offset_y={y}",
+        "ddagrab=framerate={frame_rate}:output_idx={output_index}:video_size={}x{}:offset_x={x}:offset_y={y}{mouse}",
         bounds.width.get(),
         bounds.height.get()
     ))
@@ -556,6 +574,7 @@ pub fn video_command(request: &VideoRequest) -> Result<FfmpegCommand, FfmpegArgs
         request.target,
         request.output_index,
         request.frame_rate.as_u32(),
+        request.cursor,
     )?;
 
     let mut args = vec![
@@ -608,6 +627,7 @@ pub fn gif_capture_command(request: &GifCaptureRequest) -> Result<FfmpegCommand,
         request.target,
         request.output_index,
         request.frame_rate.as_u32(),
+        request.cursor,
     )?;
     let args = vec![
         os("-y"),
@@ -683,6 +703,7 @@ pub fn convert_command(request: &ConvertRequest) -> Result<FfmpegCommand, Ffmpeg
             ];
             build(&request.ffmpeg, args)
         }
+        ConvertFormat::Trim(range) => trim_command(request, range),
         ConvertFormat::Mp4Small => {
             let args = vec![
                 os("-y"),
@@ -699,6 +720,91 @@ pub fn convert_command(request: &ConvertRequest) -> Result<FfmpegCommand, Ffmpeg
             build(&request.ffmpeg, args)
         }
     }
+}
+
+fn seconds(millis: u64) -> OsString {
+    OsString::from(format!("{}.{:03}", millis / 1_000, millis % 1_000))
+}
+
+fn trim_command(
+    request: &ConvertRequest,
+    range: TrimRange,
+) -> Result<FfmpegCommand, FfmpegArgsError> {
+    let extension = request
+        .output
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    let mut args = vec![
+        os("-y"),
+        os("-ss"),
+        seconds(range.start_ms),
+        os("-t"),
+        seconds(range.length_ms()),
+        os("-i"),
+        request.input.as_os_str().to_os_string(),
+    ];
+    let options: &[&str] = if extension == "gif" {
+        &[
+            "-filter_complex",
+            "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse",
+            "-loop",
+            "0",
+        ]
+    } else if range.exact {
+        &[
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a?",
+            "-vf",
+            "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            "-c:v",
+            "libx264",
+            "-crf",
+            "18",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+        ]
+    } else {
+        &["-map", "0", "-c", "copy", "-avoid_negative_ts", "make_zero"]
+    };
+    args.extend(options.iter().map(|option| os(option)));
+    args.push(request.output.as_os_str().to_os_string());
+    build(&request.ffmpeg, args)
+}
+
+pub fn probe_command(ffmpeg: &Path, input: &Path) -> Result<FfmpegCommand, FfmpegArgsError> {
+    let args = vec![
+        os("-hide_banner"),
+        os("-i"),
+        input.as_os_str().to_os_string(),
+    ];
+    build(ffmpeg, args)
+}
+
+pub fn frame_command(
+    ffmpeg: &Path,
+    input: &Path,
+    at_ms: u64,
+    output: &Path,
+) -> Result<FfmpegCommand, FfmpegArgsError> {
+    let args = vec![
+        os("-y"),
+        os("-ss"),
+        seconds(at_ms),
+        os("-i"),
+        input.as_os_str().to_os_string(),
+        os("-frames:v"),
+        os("1"),
+        os("-vf"),
+        os("scale=360:-2"),
+        output.as_os_str().to_os_string(),
+    ];
+    build(ffmpeg, args)
 }
 
 pub fn concat_command(
@@ -790,6 +896,7 @@ mod tests {
             format: VideoFormat::Mp4H264,
             encoder: VideoEncoder::H264Nvenc,
             frame_rate: VideoFrameRate::Fps30,
+            cursor: true,
             quality: VideoQuality::High,
             audio: Vec::new(),
         }
@@ -802,6 +909,7 @@ mod tests {
             output: PathBuf::from(r"C:\Temp\snapline-gif.mp4"),
             output_index: 0,
             frame_rate: GifFrameRate::Fps15,
+            cursor: true,
         }
     }
 
@@ -1363,6 +1471,7 @@ mod tests {
     fn gif_capture_records_a_lossless_mp4_at_the_gif_frame_rate() {
         let request = GifCaptureRequest {
             frame_rate: GifFrameRate::Fps20,
+            cursor: true,
             ..gif_capture_request()
         };
         let command = match gif_capture_command(&request) {
@@ -1606,5 +1715,33 @@ mod tests {
                 ]
             );
         }
+    }
+
+    #[test]
+    fn a_trim_copies_streams_unless_exact_cuts_are_wanted() {
+        let request = |exact, output: &str| ConvertRequest {
+            ffmpeg: ffmpeg(),
+            input: PathBuf::from("in.mp4"),
+            output: PathBuf::from(output),
+            format: ConvertFormat::Trim(TrimRange {
+                start_ms: 1_500,
+                end_ms: 4_000,
+                exact,
+            }),
+        };
+        let args = |request: ConvertRequest| {
+            convert_command(&request)
+                .expect("command")
+                .args()
+                .iter()
+                .map(|argument| argument.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let lossless = args(request(false, "out.mp4"));
+        assert!(lossless.contains("-ss 1.500 -t 2.500 -i in.mp4"));
+        assert!(lossless.contains("-c copy"));
+        assert!(args(request(true, "out.mp4")).contains("-c:v libx264"));
+        assert!(args(request(false, "out.gif")).contains("paletteuse"));
     }
 }

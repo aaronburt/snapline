@@ -11,7 +11,7 @@ A lightweight Windows tray app for screenshots and screen recordings. Capture a 
 
 - Screenshots and recordings (video or GIF through FFmpeg)
 - Annotation tools
-- Uploads to S3-compatible storage, SFTP, GitHub Gist and custom `.sxcu` destinations
+- Uploads to S3-compatible storage, SFTP, FTP/FTPS, Dropbox, Google Drive, OneDrive, GitHub Gist and custom `.sxcu` destinations
 - Capture history, global hotkeys and a tray icon
 
 Windows 10 or 11 (x64) only. Releases are on the GitHub releases page; the installer is not code signed, so SmartScreen may warn.
@@ -56,8 +56,8 @@ Snapline does not track you. There is no telemetry, analytics or account, and no
 The app only touches the network when you ask it to:
 
 - **Check updates** (the button on the General page) sends one request to GitHub's releases API. It never runs on its own, not even at startup. It downloads nothing; it compares the version and links to the release page. GitHub sees your IP address and the app version, as with any web request.
-- **Uploads** go only to the destinations you set up (S3-compatible storage, SFTP, GitHub Gist, custom).
-- **Link shortener** is off by default. If you pick is.gd, v.gd or TinyURL, that service receives each uploaded file's link.
+- **Uploads** go only to the destinations you set up (S3-compatible storage, SFTP, FTP/FTPS, Dropbox, Google Drive, OneDrive, GitHub Gist, custom).
+- **Link shortener** is off by default. If you pick is.gd, v.gd, TinyURL or your own uploader, that service receives each uploaded file's link.
 - **Crash reports** are never sent automatically. After a crash, Snapline offers to open a prefilled GitHub issue in your browser, and nothing is sent until you press Submit. Your user name and personal paths are removed.
 - Links you click open in your browser.
 

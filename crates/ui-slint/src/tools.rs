@@ -16,6 +16,7 @@ use snapline_services::dto::tool::{
     CombineSourceDto, ConvertFormatDto, ConvertPhaseDto, ConvertProgressDto, ConvertSource,
     ToolReq, ToolResp,
 };
+use snapline_services::dto::upload::UploadReq;
 use snapline_services::ServiceError;
 
 use crate::backend::{rgba_to_slint, spawn_bg, Backend};
@@ -110,12 +111,92 @@ pub(crate) const TOOL_CATALOGUE: &[ToolCatalogEntry] = &[
         keywords: "convert gif webm mp4 encode ffmpeg",
     },
     ToolCatalogEntry {
+        id: "tool_trim",
+        name: "Video trimmer",
+        description: "Cut the start or end off a video or GIF.",
+        icon: "trim",
+        action: "panel:trim",
+        keywords: "trim cut clip shorten video gif recording ffmpeg",
+    },
+    ToolCatalogEntry {
+        id: "upload_folder",
+        name: "Upload folder",
+        description: "Upload every file in a folder.",
+        icon: "upload",
+        action: "upload_folder",
+        keywords: "upload folder directory batch files",
+    },
+    ToolCatalogEntry {
+        id: "upload_url",
+        name: "Upload from link",
+        description: "Download a web link and upload it.",
+        icon: "upload",
+        action: "panel:url",
+        keywords: "upload url link web download",
+    },
+    ToolCatalogEntry {
+        id: "upload_text",
+        name: "Upload text",
+        description: "Type or paste text and upload it.",
+        icon: "upload",
+        action: "panel:text",
+        keywords: "upload text paste note snippet",
+    },
+    ToolCatalogEntry {
         id: "tool_auto_capture",
         name: "Auto capture",
         description: "Take a screenshot again and again at a set interval.",
         icon: "auto",
         action: "panel:auto",
         keywords: "automatic interval timer repeat periodic screenshot",
+    },
+    ToolCatalogEntry {
+        id: "tool_hash",
+        name: "Hash checker",
+        description: "Get a file's checksums and compare one with a published value.",
+        icon: "hash",
+        action: "panel:hash",
+        keywords: "checksum verify md5 sha1 sha256 sha512 crc32",
+    },
+    ToolCatalogEntry {
+        id: "tool_split",
+        name: "Image splitter",
+        description: "Cut an image into rows and columns.",
+        icon: "split",
+        action: "panel:split",
+        keywords: "slice cut tile grid pieces",
+    },
+    ToolCatalogEntry {
+        id: "tool_thumbnail",
+        name: "Image thumbnailer",
+        description: "Save a smaller copy of an image.",
+        icon: "thumbnail",
+        action: "panel:thumbnail",
+        keywords: "resize small preview shrink",
+    },
+    ToolCatalogEntry {
+        id: "tool_index",
+        name: "Directory indexer",
+        description: "List a folder as text, HTML or JSON.",
+        icon: "index",
+        action: "panel:index",
+        keywords: "folder tree listing files",
+    },
+    ToolCatalogEntry {
+        id: "tool_metadata",
+        name: "Image metadata",
+        description: "See what an image says about itself, or save a copy without it.",
+        icon: "metadata",
+        action: "panel:metadata",
+        keywords: "exif gps strip remove privacy camera",
+    },
+    ToolCatalogEntry {
+        id: "tool_clipboard",
+        name: "Clipboard viewer",
+        description: "See what is on the clipboard now.",
+        icon: "clipboard",
+        action: "panel:clipboard",
+        keywords: "paste contents text image files",
     },
 ];
 
@@ -638,6 +719,7 @@ pub fn wire(app: &SnaplineWindow, backend: Rc<Backend>, history: HistoryHandle) 
     let weak = app.as_weak();
     let handle = ToolsHandle(Arc::new(Mutex::new(ToolsController::new(weak.clone()))));
     let timer_id = NEXT_TIMER_ID.fetch_add(1, Ordering::Relaxed);
+    crate::trim::wire(app, backend.clone(), history.clone());
     let s = app.global::<ToolsState>();
 
     if let (Ok(settings), Ok(hotkeys)) = (backend.settings(), backend.hotkeys()) {
@@ -689,6 +771,53 @@ pub fn wire(app: &SnaplineWindow, backend: Rc<Backend>, history: HistoryHandle) 
         weak.clone(),
         history.clone(),
     );
+    let upload = {
+        let backend = backend.clone();
+        let weak = weak.clone();
+        let history = history.clone();
+        Rc::new(move |request: UploadReq| {
+            let Some(app) = weak.upgrade() else {
+                return;
+            };
+            let ts = app.global::<ToolsState>();
+            ts.set_upload_busy(true);
+            ts.set_upload_error("".into());
+            ts.set_upload_notice("".into());
+            let weak = weak.clone();
+            let history = history.clone();
+            spawn_bg(
+                &backend,
+                move |bg| bg.upload_request(request),
+                move |ui_bg, result| {
+                    let Some(app) = weak.upgrade() else {
+                        return;
+                    };
+                    let ts = app.global::<ToolsState>();
+                    ts.set_upload_busy(false);
+                    match result {
+                        Ok(_) => {
+                            ts.set_upload_notice("Upload started.".into());
+                            history.refresh_keep(&ui_bg);
+                        }
+                        Err(error) => ts.set_upload_error(format!("{error:#}").into()),
+                    }
+                },
+            );
+        })
+    };
+    s.on_upload_url({
+        let upload = upload.clone();
+        move |url| {
+            upload(UploadReq::UploadUrl {
+                url: url.to_string(),
+            })
+        }
+    });
+    s.on_upload_text(move |text| {
+        upload(UploadReq::UploadText {
+            text: text.to_string(),
+        })
+    });
     s.on_run_tool(move |action| {
         let action = action.to_string();
         if let Some(panel) = action.strip_prefix("panel:") {
@@ -1413,13 +1542,44 @@ fn open_panel_inner(
             ts.set_combine_error("".into());
             refresh_history_choices(app, backend);
         }
+        "url" | "text" => {
+            ts.set_active_panel(panel.into());
+            ts.set_upload_error("".into());
+            ts.set_upload_notice("".into());
+        }
         "convert" => {
             ts.set_active_panel("convert".into());
             ts.set_convert_error("".into());
             refresh_history_choices(app, backend);
         }
+        "trim" => {
+            ts.set_active_panel("trim".into());
+            ts.set_trim_error("".into());
+            refresh_history_choices(app, backend);
+        }
         "auto" => {
             ts.set_active_panel("auto".into());
+        }
+        "hash" => {
+            ts.set_active_panel("hash".into());
+            ts.set_hash_error("".into());
+            ts.set_hash_notice("".into());
+        }
+        "split" => {
+            ts.set_active_panel("split".into());
+        }
+        "thumbnail" => {
+            ts.set_active_panel("thumbnail".into());
+        }
+        "index" => {
+            ts.set_active_panel("index".into());
+        }
+        "metadata" => {
+            ts.set_active_panel("metadata".into());
+        }
+        "clipboard" => {
+            ts.set_active_panel("clipboard".into());
+            ts.invoke_clipboard_refresh();
         }
         _ => {
             ts.set_active_panel("".into());
@@ -1556,7 +1716,8 @@ mod tests {
             .filter(|def| def.id.starts_with("tool_"))
             .map(|def| def.id)
             .collect();
-        assert_eq!(ui_ids.len(), core_ids.len());
+        let tools = ui_ids.iter().filter(|id| id.starts_with("tool_")).count();
+        assert_eq!(tools, core_ids.len());
         for id in core_ids {
             assert!(ui_ids.contains(id), "missing tool catalogue entry {id}");
         }

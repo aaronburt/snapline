@@ -16,9 +16,11 @@ use snapline_services::dto::upload::{
 };
 
 use crate::backend::{spawn_bg, Backend};
+use crate::host::Host;
 use crate::{
     tools, HistoryCellData, HistoryDestOption, HistoryRowData, HistoryState, SnaplineWindow,
 };
+use snapline_core::scale::{Fit, ScaleRequest};
 
 const FILTER_LABELS: [&str; 5] = ["All", "Images", "Videos", "GIFs", "Files"];
 
@@ -72,7 +74,23 @@ impl ThumbSpec {
 pub struct CachedThumb(SharedPixelBuffer<Rgb8Pixel>);
 
 impl CachedThumb {
-    fn decode(bytes: &[u8], spec: ThumbSpec) -> Option<Self> {
+    fn decode(host: &dyn Host, bytes: &[u8], spec: ThumbSpec) -> Option<Self> {
+        let request = ScaleRequest {
+            width: spec.width,
+            height: spec.height,
+            fit: Fit::Cover,
+            alpha: false,
+        };
+        if let Some(scaled) = host.decode_scaled(bytes, request) {
+            let expected = scaled.width as usize * scaled.height as usize * 3;
+            if !scaled.alpha && scaled.pixels.len() == expected {
+                return Some(Self(SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(
+                    &scaled.pixels,
+                    scaled.width,
+                    scaled.height,
+                )));
+            }
+        }
         let rendered = spec.render(image::load_from_memory(bytes).ok()?);
         let (width, height) = rendered.dimensions();
         Some(Self(SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(
@@ -118,7 +136,7 @@ impl ThumbCache {
         let decoded = backend
             .thumbnail(id)
             .ok()
-            .and_then(|(bytes, _)| CachedThumb::decode(&bytes, spec));
+            .and_then(|(bytes, _)| CachedThumb::decode(backend.host().as_ref(), &bytes, spec));
         match decoded {
             Some(thumb) => {
                 locked(&self.entries).insert(id, CacheEntry { spec, thumb });
@@ -135,10 +153,9 @@ impl ThumbCache {
         {
             return true;
         }
-        let decoded = backend
-            .thumbnail(id)
-            .ok()
-            .and_then(|(bytes, _)| CachedThumb::decode(&bytes, ThumbSpec::FULL));
+        let decoded = backend.thumbnail(id).ok().and_then(|(bytes, _)| {
+            CachedThumb::decode(backend.host().as_ref(), &bytes, ThumbSpec::FULL)
+        });
         match decoded {
             Some(thumb) => {
                 *locked(&self.detail) = Some((id, thumb));
@@ -1033,7 +1050,7 @@ impl HistoryController {
         let configured: Vec<HistoryDestOption> = self
             .destinations
             .iter()
-            .filter(|dest| dest.configured)
+            .filter(|dest| dest.configured && dest.uploads_files)
             .map(|dest| HistoryDestOption {
                 id: dest.id.clone().into(),
                 name: dest.name.clone().into(),
@@ -2618,9 +2635,45 @@ mod tests {
         assert!(!is_stopped_upload(UploadStatus::Paused));
     }
     use super::*;
+    use crate::host::PlainHost;
+    use snapline_core::scale::ScaledImage;
+
+    struct FakeHost(ScaledImage);
+
+    impl Host for FakeHost {
+        fn decode_scaled(&self, _bytes: &[u8], _request: ScaleRequest) -> Option<ScaledImage> {
+            Some(self.0.clone())
+        }
+    }
+
+    #[test]
+    fn host_pixels_are_used_when_they_have_the_expected_shape() {
+        let host = FakeHost(ScaledImage {
+            width: 2,
+            height: 1,
+            alpha: false,
+            pixels: vec![1, 2, 3, 4, 5, 6],
+        });
+        let thumb = CachedThumb::decode(&host, b"unused", ThumbSpec::FULL);
+        assert!(matches!(&thumb, Some(t) if (t.0.width(), t.0.height()) == (2, 1)));
+    }
+
+    #[test]
+    fn malformed_host_pixels_fall_back_to_the_portable_decoder() {
+        let host = FakeHost(ScaledImage {
+            width: 2,
+            height: 1,
+            alpha: false,
+            pixels: vec![1, 2, 3],
+        });
+        assert!(CachedThumb::decode(&host, b"not an image", ThumbSpec::FULL).is_none());
+        let thumb = CachedThumb::decode(&host, &encoded(320, 180), ThumbSpec::FULL);
+        assert!(matches!(&thumb, Some(t) if (t.0.width(), t.0.height()) == (320, 180)));
+    }
 
     fn dims(bytes: &[u8], spec: ThumbSpec) -> Option<(u32, u32)> {
-        CachedThumb::decode(bytes, spec).map(|thumb| (thumb.0.width(), thumb.0.height()))
+        CachedThumb::decode(&PlainHost, bytes, spec)
+            .map(|thumb| (thumb.0.width(), thumb.0.height()))
     }
 
     fn tiny_thumb() -> CachedThumb {
@@ -2854,7 +2907,12 @@ mod tests {
             deletion: None,
             error_message: None,
             headers: Vec::new(),
+            parameters: Vec::new(),
+            arguments: Vec::new(),
+            data: None,
             imported_from_sxcu: false,
+            uploads_files: true,
+            shortens_links: false,
             host: None,
             port: None,
             username: None,
@@ -2863,6 +2921,9 @@ mod tests {
             remote_folder: None,
             password_saved: false,
             passphrase_saved: false,
+            security: None,
+            app_id: None,
+            connected: false,
             warnings: Vec::new(),
         };
         assert_eq!(host_label("s3", &[]), "Amazon S3");

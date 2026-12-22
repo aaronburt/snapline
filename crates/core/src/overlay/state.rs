@@ -24,6 +24,12 @@ pub enum Tool {
     Spotlight,
     Balloon,
     Magnify,
+    Image,
+    Sticker,
+    Cursor,
+    SmoothBlur,
+    Eraser,
+    CutOut,
 }
 
 impl Tool {
@@ -46,6 +52,12 @@ impl Tool {
             Self::Spotlight => "spotlight",
             Self::Balloon => "balloon",
             Self::Magnify => "magnify",
+            Self::Image => "image",
+            Self::Sticker => "sticker",
+            Self::Cursor => "cursor",
+            Self::SmoothBlur => "smooth-blur",
+            Self::Eraser => "eraser",
+            Self::CutOut => "cut-out",
         }
     }
 }

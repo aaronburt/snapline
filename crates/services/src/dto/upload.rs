@@ -69,8 +69,17 @@ pub enum UploadReq {
     List,
     LastLink,
     PickAndUpload,
+    UploadWatched {
+        paths: Vec<String>,
+    },
     UploadPaths {
         paths: Vec<String>,
+    },
+    UploadText {
+        text: String,
+    },
+    UploadUrl {
+        url: String,
     },
     CopyLink {
         link: String,
@@ -111,6 +120,11 @@ pub enum DestinationKindDto {
     S3,
     Gist,
     Sftp,
+    Ftp,
+    Dropbox,
+    GoogleDrive,
+    #[serde(rename = "onedrive")]
+    OneDrive,
     Custom,
 }
 
@@ -164,7 +178,12 @@ pub struct DestinationViewDto {
     pub deletion: Option<String>,
     pub error_message: Option<String>,
     pub headers: Vec<DestinationHeaderDto>,
+    pub parameters: Vec<DestinationHeaderDto>,
+    pub arguments: Vec<DestinationHeaderDto>,
+    pub data: Option<String>,
     pub imported_from_sxcu: bool,
+    pub uploads_files: bool,
+    pub shortens_links: bool,
     pub host: Option<String>,
     pub port: Option<u16>,
     pub username: Option<String>,
@@ -173,6 +192,9 @@ pub struct DestinationViewDto {
     pub remote_folder: Option<String>,
     pub password_saved: bool,
     pub passphrase_saved: bool,
+    pub security: Option<String>,
+    pub app_id: Option<String>,
+    pub connected: bool,
     pub warnings: Vec<String>,
 }
 
@@ -207,6 +229,9 @@ pub struct DestinationInput {
     pub deletion: Option<String>,
     pub error_message: Option<String>,
     pub headers: Vec<DestinationHeaderInput>,
+    pub parameters: Option<Vec<DestinationHeaderInput>>,
+    pub arguments: Option<Vec<DestinationHeaderInput>>,
+    pub data: Option<String>,
     pub imported_from_sxcu: Option<bool>,
     pub host: Option<String>,
     pub port: Option<u16>,
@@ -216,6 +241,18 @@ pub struct DestinationInput {
     pub remote_folder: Option<String>,
     pub password: Option<String>,
     pub passphrase: Option<String>,
+    pub security: Option<String>,
+    pub app_id: Option<String>,
+}
+
+fn redacted(entries: &[DestinationHeaderInput]) -> Vec<DestinationHeaderInput> {
+    entries
+        .iter()
+        .map(|entry| DestinationHeaderInput {
+            name: entry.name.clone(),
+            value: entry.value.as_ref().map(|_| "***".to_owned()),
+        })
+        .collect()
 }
 
 impl std::fmt::Debug for DestinationInput {
@@ -245,17 +282,10 @@ impl std::fmt::Debug for DestinationInput {
             .field("thumbnail", &self.thumbnail)
             .field("deletion", &self.deletion)
             .field("error_message", &self.error_message)
-            .field(
-                "headers",
-                &self
-                    .headers
-                    .iter()
-                    .map(|header| DestinationHeaderInput {
-                        name: header.name.clone(),
-                        value: header.value.as_ref().map(|_| "***".to_owned()),
-                    })
-                    .collect::<Vec<_>>(),
-            )
+            .field("headers", &redacted(&self.headers))
+            .field("parameters", &self.parameters.as_deref().map(redacted))
+            .field("arguments", &self.arguments.as_deref().map(redacted))
+            .field("data", &self.data.as_ref().map(|_| "***"))
             .field("imported_from_sxcu", &self.imported_from_sxcu)
             .field("host", &self.host)
             .field("port", &self.port)
@@ -299,6 +329,9 @@ pub enum DestinationReq {
         id: String,
     },
     Test {
+        id: String,
+    },
+    Connect {
         id: String,
     },
     ImportSxcu,
