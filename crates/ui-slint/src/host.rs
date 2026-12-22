@@ -21,6 +21,13 @@ pub struct QrScanResult {
     pub is_url: bool,
 }
 
+#[derive(Debug, Default, Clone)]
+pub struct ClipboardView {
+    pub image: Option<Image>,
+    pub files: Vec<String>,
+    pub text: Option<String>,
+}
+
 pub trait Host: Send + Sync {
     fn browse_folder(&self, _current: Option<&str>) -> Option<String> {
         None
@@ -44,6 +51,10 @@ pub trait Host: Send + Sync {
 
     fn pick_file(&self, _title: &str) -> Result<Option<String>, String> {
         Err("Choosing files is not available here.".to_owned())
+    }
+
+    fn clipboard_contents(&self) -> Result<ClipboardView, String> {
+        Err("Reading the clipboard is not available here.".to_owned())
     }
 
     fn select_region_image(&self) -> Result<Option<Image>, String> {

@@ -505,6 +505,11 @@ export struct HashRow {
     matched: bool,
 }
 
+export struct FieldRow {
+    name: string,
+    value: string,
+}
+
 export global ToolsState {
     in-out property <string> active-panel: "";
     in-out property <string> message;
@@ -605,6 +610,20 @@ export global ToolsState {
     callback index-format-picked(string);
     callback index-copy();
     callback index-save();
+
+    in-out property <string> metadata-path;
+    in-out property <[FieldRow]> metadata-rows;
+    in-out property <string> metadata-error;
+    in-out property <string> metadata-notice;
+    in-out property <string> clipboard-summary;
+    in-out property <string> clipboard-body;
+    in-out property <image> clipboard-image;
+    in-out property <bool> clipboard-has-image: false;
+    in-out property <string> clipboard-error;
+
+    callback metadata-pick();
+    callback metadata-strip();
+    callback clipboard-refresh();
 
     callback search-changed(string);
     callback clear-search();
