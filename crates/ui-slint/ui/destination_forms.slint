@@ -254,7 +254,7 @@ component FormSwitch inherits Rectangle {
     TouchArea { clicked => { root.checked = !root.checked; } }
 }
 
-// A checkbox with its label, as the "Include header values" option.
+// A checkbox with its label, as the "Include saved secret values" option.
 component FormCheckbox inherits Rectangle {
     in property <string> label;
     in-out property <bool> checked;
@@ -585,7 +585,7 @@ export component DestinationFormPanel inherits Rectangle {
                         }
                     }
                     AddHeaderButton { clicked => { DestinationForm.add-header(); } }
-                    FormCheckbox { label: "Include header values"; checked <=> DestinationForm.include-header-values; }
+                    FormCheckbox { label: "Include saved secret values"; checked <=> DestinationForm.include-header-values; }
                 }
             }
 
