@@ -1370,6 +1370,7 @@ fn main() -> anyhow::Result<()> {
         .with_prtsc_registry(Arc::new(PrtscPort))
         .with_notifier(Arc::new(ToastNotifier));
     shell.set_services(services.clone());
+    snapline_services::watch::start(services.clone())?;
     snapline_services::recording::install_ports(recording_ports(
         shell.clone(),
         worker_handle.clone(),

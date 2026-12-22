@@ -342,6 +342,12 @@ fn apply_settings(s: &SettingsState, v: &Value, mics: Vec<String>, monitors: &[M
     let hotkeys = &v["hotkeys"];
 
     s.set_launch_at_sign_in(bool_of(&general["launchAtSignin"]));
+    s.set_watch_folders(model(
+        general["watchFolders"]
+            .as_array()
+            .map(|folders| folders.iter().map(string_of).collect())
+            .unwrap_or_default(),
+    ));
     s.set_explorer_menu(bool_of(&general["explorerMenu"]));
     s.set_start_minimised(bool_of(&general["startMinimised"]));
     s.set_tray_click_capture(bool_of(&general["trayClickCapture"]));
@@ -1020,6 +1026,51 @@ pub(crate) fn create_window_with_cache(
                             report_failure(&ui_bg, "The save folder could not be changed", &error);
                         }
                     }
+                }
+            },
+        );
+    });
+    let (b, w) = (backend.clone(), weak.clone());
+    s.on_add_watch_folder(move || {
+        let w2 = w.clone();
+        spawn_bg(
+            &b,
+            move |bg| {
+                bg.host()
+                    .browse_folder(None)
+                    .map(|path| bg.add_watch_folder(&path))
+            },
+            move |ui_bg, result| {
+                if let Some(result) = result {
+                    match result {
+                        Ok(()) => {
+                            if let Err(error) = reload(&w2, &ui_bg) {
+                                tracing::error!("reload failed: {error:#}");
+                            }
+                        }
+                        Err(error) => {
+                            report_failure(&ui_bg, "The folder could not be watched", &error);
+                        }
+                    }
+                }
+            },
+        );
+    });
+    let (b, w) = (backend.clone(), weak.clone());
+    s.on_remove_watch_folder(move |folder| {
+        let w2 = w.clone();
+        let folder = folder.to_string();
+        spawn_bg(
+            &b,
+            move |bg| bg.remove_watch_folder(&folder),
+            move |ui_bg, result| match result {
+                Ok(()) => {
+                    if let Err(error) = reload(&w2, &ui_bg) {
+                        tracing::error!("reload failed: {error:#}");
+                    }
+                }
+                Err(error) => {
+                    report_failure(&ui_bg, "The folder could not be removed", &error);
                 }
             },
         );
