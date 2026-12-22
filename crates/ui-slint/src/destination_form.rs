@@ -223,6 +223,63 @@ pub fn wire(app: &SnaplineWindow, backend: RcBackend) {
     });
 
     let (b, w, f) = (backend.clone(), weak.clone(), form.clone());
+    g.on_connect_destination(move || {
+        let Some(app) = w.upgrade() else { return };
+        let u = app.global::<UploadsState>();
+        let g = app.global::<DestinationForm>();
+        if g.get_busy() || u.get_busy() || g.get_test_state() == "testing" {
+            return;
+        }
+        let (built, seq) = {
+            let state = lock_form(&f);
+            (build_input(&g, &state), state.seq)
+        };
+        let input = match built {
+            Ok(input) => input,
+            Err(message) => {
+                g.set_error(message.into());
+                return;
+            }
+        };
+        let Some(id) = input.id.clone() else { return };
+        g.set_busy(true);
+        u.set_busy(true);
+        g.set_error("".into());
+        g.set_notice("Finish signing in in your browser".into());
+        let (w2, f2) = (w.clone(), f.clone());
+        spawn_bg(
+            &b,
+            move |bg| {
+                bg.destination_request(DestinationReq::Save { input })?;
+                bg.destination_request(DestinationReq::Connect { id })
+            },
+            move |ui_bg, result| {
+                let Some(app) = w2.upgrade() else { return };
+                let u = app.global::<UploadsState>();
+                let g = app.global::<DestinationForm>();
+                g.set_busy(false);
+                u.set_busy(false);
+                refresh(&w2, &ui_bg);
+                let mut state = lock_form(&f2);
+                if state.seq != seq {
+                    return;
+                }
+                match result {
+                    Ok(DestinationResp::Destination(view)) => {
+                        fill(&g, &mut state, &view);
+                        g.set_notice("Signed in".into());
+                    }
+                    Ok(other) => tracing::warn!("unexpected sign-in response: {other:?}"),
+                    Err(error) => {
+                        g.set_notice("".into());
+                        g.set_error(format!("{error:#}").into());
+                    }
+                }
+            },
+        );
+    });
+
+    let (b, w, f) = (backend.clone(), weak.clone(), form.clone());
     g.on_test_destination(move || {
         let Some(app) = w.upgrade() else { return };
         let u = app.global::<UploadsState>();
@@ -528,6 +585,8 @@ fn fill(g: &DestinationForm, state: &mut FormState, view: &DestinationViewDto) {
     };
     g.set_port(view.port.unwrap_or(default_port).to_string().into());
     g.set_security(security_label(view.security.as_deref()).into());
+    g.set_app_id(or_empty(&view.app_id));
+    g.set_connected(view.connected);
     g.set_username(or_empty(&view.username));
     g.set_password_auth(view.auth_method.as_deref() != Some("private_key"));
     g.set_password("".into());
@@ -671,6 +730,24 @@ fn build_input(g: &DestinationForm, state: &FormState) -> Result<DestinationInpu
             input.remote_folder = Some(g.get_remote_folder().trim().to_string());
             input.public_url_pattern = Some(pattern);
         }
+        DestinationKindDto::Dropbox
+        | DestinationKindDto::GoogleDrive
+        | DestinationKindDto::OneDrive => {
+            let app_id = g.get_app_id().trim().to_string();
+            let secret = g.get_password().trim().to_string();
+            if app_id.is_empty() {
+                return Err("Enter the app ID.".into());
+            }
+            if kind == DestinationKindDto::GoogleDrive
+                && secret.is_empty()
+                && !g.get_password_saved()
+            {
+                return Err("Enter the client secret.".into());
+            }
+            input.app_id = Some(app_id);
+            input.password = non_empty(secret);
+            input.remote_folder = Some(g.get_remote_folder().trim().to_string());
+        }
         DestinationKindDto::Custom => {
             let request_url = g.get_request_url().trim().to_string();
             let body = body_value(g.get_body().as_str()).to_string();
@@ -741,6 +818,7 @@ fn blank(kind: DestinationKindDto, id: Option<String>) -> DestinationInput {
         password: None,
         passphrase: None,
         security: None,
+        app_id: None,
     }
 }
 
@@ -772,6 +850,9 @@ fn kind_name(kind: DestinationKindDto) -> &'static str {
         DestinationKindDto::Gist => "gist",
         DestinationKindDto::Sftp => "sftp",
         DestinationKindDto::Ftp => "ftp",
+        DestinationKindDto::Dropbox => "dropbox",
+        DestinationKindDto::GoogleDrive => "google_drive",
+        DestinationKindDto::OneDrive => "onedrive",
         DestinationKindDto::Custom => "custom",
     }
 }

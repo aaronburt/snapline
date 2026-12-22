@@ -561,6 +561,35 @@ export component DestinationFormPanel inherits Rectangle {
                 FormField { label: "Public URL pattern"; mono: true; placeholder: "https://example.com/<key>"; value <=> DestinationForm.public-url-pattern; }
             }
 
+            if DestinationForm.kind == "dropbox" || DestinationForm.kind == "google_drive" || DestinationForm.kind == "onedrive": VerticalLayout {
+                spacing: 18px;
+                HorizontalLayout {
+                    spacing: 16px;
+                    FormField { label: DestinationForm.kind == "dropbox" ? "App key" : "Client ID"; mono: true; value <=> DestinationForm.app-id; }
+                    if DestinationForm.kind == "google_drive": SecretField { label: "Client secret"; saved: DestinationForm.password-saved; value <=> DestinationForm.password; }
+                }
+                HorizontalLayout {
+                    spacing: 16px;
+                    FormField { label: DestinationForm.kind == "google_drive" ? "Folder ID (optional)" : "Folder (optional)"; mono: true; value <=> DestinationForm.remote-folder; }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    alignment: start;
+                    FormButton {
+                        label: DestinationForm.connected ? "Sign in again" : "Sign in";
+                        disabled: DestinationForm.busy || DestinationForm.test-state == "testing";
+                        clicked => { DestinationForm.connect-destination(); }
+                    }
+                    Text {
+                        text: DestinationForm.connected ? "Signed in" : "Not signed in";
+                        color: Tokens.text3;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
             if DestinationForm.kind == "custom": VerticalLayout {
                 spacing: 18px;
                 VerticalLayout {

@@ -121,6 +121,10 @@ pub enum DestinationKindDto {
     Gist,
     Sftp,
     Ftp,
+    Dropbox,
+    GoogleDrive,
+    #[serde(rename = "onedrive")]
+    OneDrive,
     Custom,
 }
 
@@ -186,6 +190,8 @@ pub struct DestinationViewDto {
     pub password_saved: bool,
     pub passphrase_saved: bool,
     pub security: Option<String>,
+    pub app_id: Option<String>,
+    pub connected: bool,
     pub warnings: Vec<String>,
 }
 
@@ -230,6 +236,7 @@ pub struct DestinationInput {
     pub password: Option<String>,
     pub passphrase: Option<String>,
     pub security: Option<String>,
+    pub app_id: Option<String>,
 }
 
 impl std::fmt::Debug for DestinationInput {
@@ -313,6 +320,9 @@ pub enum DestinationReq {
         id: String,
     },
     Test {
+        id: String,
+    },
+    Connect {
         id: String,
     },
     ImportSxcu,
