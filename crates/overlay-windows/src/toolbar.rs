@@ -47,7 +47,10 @@ pub(crate) const fn tool_name(tool: Tool) -> &'static str {
         Tool::Highlighter => "Highlighter",
         Tool::Text => "Text",
         Tool::Step => "Step number",
-        Tool::Blur => "Blur or pixelate",
+        Tool::Blur => "Pixelate",
+        Tool::SmoothBlur => "Blur",
+        Tool::Eraser => "Smart eraser",
+        Tool::CutOut => "Cut out",
         Tool::Crop => "Crop",
         Tool::Line => "Line",
         Tool::FreehandArrow => "Freehand arrow",
@@ -143,7 +146,7 @@ pub(crate) struct ToolbarState {
     pub focus: Option<usize>,
 }
 
-pub(crate) const TOOLS: [(Tool, Icon); 20] = [
+pub(crate) const TOOLS: [(Tool, Icon); 23] = [
     (Tool::Move, Icon::Move),
     (Tool::Rect, Icon::Rect),
     (Tool::Ellipse, Icon::Ellipse),
@@ -159,10 +162,13 @@ pub(crate) const TOOLS: [(Tool, Icon); 20] = [
     (Tool::Sticker, Icon::Sticker),
     (Tool::Cursor, Icon::Cursor),
     (Tool::Blur, Icon::Blur),
+    (Tool::SmoothBlur, Icon::SmoothBlur),
     (Tool::Redact, Icon::Redact),
+    (Tool::Eraser, Icon::Eraser),
     (Tool::Spotlight, Icon::Spotlight),
     (Tool::Magnify, Icon::Magnify),
     (Tool::Crop, Icon::Crop),
+    (Tool::CutOut, Icon::CutOut),
     (Tool::Colour, Icon::Colour),
 ];
 
@@ -226,6 +232,9 @@ pub(crate) fn layout(
     let mut x = 0.0_f32;
     let mut placed = false;
     for (tool, _) in TOOLS {
+        if tool == Tool::CutOut && !editing {
+            continue;
+        }
         item(
             &mut buttons,
             &mut x,
@@ -347,7 +356,8 @@ pub(crate) fn layout(
     let mut wrapped = None;
     if x + pad * 2.0 > bounds.width.get() as f32 {
         let start = buttons
-            .get(TOOLS.len())
+            .iter()
+            .find(|(action, _, _)| !matches!(action, ToolbarAction::Tool(_)))
             .map_or(tool_end, |&(_, offset, _)| offset);
         rows = 2.0;
         separators.remove(0);
@@ -777,7 +787,7 @@ mod tests {
             ])
             .collect();
         assert_eq!(actions, expected);
-        assert_eq!(actions.len(), 20 + 6 + 3 + 2 + 3 + 2);
+        assert_eq!(actions.len(), 23 + 6 + 3 + 2 + 3 + 2);
         assert_eq!(toolbar.separators.len(), 4);
     }
 
@@ -801,6 +811,14 @@ mod tests {
             .collect();
         assert!(upload.contains(&ToolbarAction::Upload));
         assert!(!upload.contains(&ToolbarAction::Save));
+    }
+
+    #[test]
+    fn cut_out_is_only_offered_in_the_editor() {
+        let capture = layout(0, monitor(), 1.0, 47.0, false, false);
+        assert!(!actions(&capture).contains(&ToolbarAction::Tool(Tool::CutOut)));
+        let editor = layout(0, monitor(), 1.0, 47.0, true, false);
+        assert!(actions(&editor).contains(&ToolbarAction::Tool(Tool::CutOut)));
     }
 
     #[test]

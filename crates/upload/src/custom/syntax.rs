@@ -24,10 +24,16 @@ pub enum TemplateError {
     UnknownFunction(String),
     #[error("The uploader's {{{0}}} is missing a value.")]
     MissingParameter(&'static str),
-    #[error("The uploader uses {{{0}}}, which needs a pop-up that Snapline does not have yet.")]
+    #[error("The uploader uses {{{0}}}, which needs a pop-up that cannot be shown here.")]
     NeedsPrompt(&'static str),
     #[error("The uploader template is nested too deeply.")]
     TooDeep,
+}
+
+pub trait Prompter: std::fmt::Debug + Send + Sync {
+    fn select(&self, values: &[String]) -> Option<String>;
+    fn input(&self, title: &str, default: &str) -> Option<String>;
+    fn output(&self, title: &str, text: &str);
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -44,6 +50,7 @@ pub struct Context<'a> {
     pub response: Option<ResponseData<'a>>,
     pub url_encode: bool,
     pub names: Option<OffsetDateTime>,
+    pub prompts: Option<&'a dyn Prompter>,
 }
 
 pub fn expand(template: &str, context: &Context<'_>) -> Result<String, TemplateError> {
@@ -60,13 +67,6 @@ pub fn expand(template: &str, context: &Context<'_>) -> Result<String, TemplateE
 
 pub fn validate(template: &str) -> Result<(), TemplateError> {
     run(template, None).map(|_| ())
-}
-
-pub fn needs_prompt(template: &str) -> bool {
-    let lower = template.to_ascii_lowercase();
-    ["{select:", "{inputbox", "{prompt"]
-        .iter()
-        .any(|token| lower.contains(token))
 }
 
 fn outside_escapes(text: &str, replace: impl Fn(&str) -> String) -> String {
@@ -215,14 +215,37 @@ impl Parser<'_> {
                 _ => regex(text, first, ""),
             },
             "select" => {
-                let mut values = parameters.iter().filter(|value| !value.is_empty());
-                match (values.next(), values.next()) {
-                    (Some(only), None) => Ok(only.clone()),
-                    (None, _) => Ok(String::new()),
-                    _ => Err(TemplateError::NeedsPrompt("select")),
+                let values: Vec<String> = parameters
+                    .iter()
+                    .filter(|value| !value.is_empty())
+                    .cloned()
+                    .collect();
+                match (values.as_slice(), context.prompts) {
+                    ([], _) => Ok(String::new()),
+                    ([only], _) => Ok(only.clone()),
+                    (_, Some(prompts)) => Ok(prompts.select(&values).unwrap_or_default()),
+                    (_, None) => Err(TemplateError::NeedsPrompt("select")),
                 }
             }
-            "inputbox" => Err(TemplateError::NeedsPrompt("inputbox")),
+            "inputbox" => {
+                let title = parameters.first().map_or("Input", String::as_str);
+                let default = parameters.get(1).map_or("", String::as_str);
+                context
+                    .prompts
+                    .map(|prompts| prompts.input(title, default).unwrap_or_default())
+                    .ok_or(TemplateError::NeedsPrompt("inputbox"))
+            }
+            "outputbox" => {
+                let (title, text) = match parameters {
+                    [title, text, ..] => (title.as_str(), text.as_str()),
+                    _ => ("", first),
+                };
+                let title = if title.is_empty() { "Output" } else { title };
+                if let Some(prompts) = context.prompts.filter(|_| !text.is_empty()) {
+                    prompts.output(title, text);
+                }
+                Ok(String::new())
+            }
             _ => Ok(String::new()),
         }
     }
@@ -396,6 +419,7 @@ mod tests {
             }),
             url_encode: false,
             names: None,
+            prompts: None,
         }
     }
 
@@ -518,5 +542,41 @@ mod tests {
         assert_eq!(migrate_legacy("a{b}$filename$"), r"a\{b\}{filename}");
         assert!(has_legacy_token("$json:url$"));
         assert!(!has_legacy_token("$.data.url"));
+    }
+
+    #[derive(Debug, Default)]
+    struct Answers(std::sync::Mutex<Vec<String>>);
+
+    impl Prompter for Answers {
+        fn select(&self, values: &[String]) -> Option<String> {
+            values.last().cloned()
+        }
+
+        fn input(&self, title: &str, default: &str) -> Option<String> {
+            (title != "cancel").then(|| format!("{title}={default}"))
+        }
+
+        fn output(&self, title: &str, text: &str) {
+            if let Ok(mut shown) = self.0.lock() {
+                shown.push(format!("{title}:{text}"));
+            }
+        }
+    }
+
+    #[test]
+    fn pop_ups_supply_their_answers() {
+        let answers = Answers::default();
+        let context = Context {
+            prompts: Some(&answers),
+            ..with_response("done", &[])
+        };
+        assert_eq!(
+            expand(
+                "{select:a|b}/{inputbox:T|d}/{prompt:cancel}/{outputbox:{response}}",
+                &context
+            ),
+            Ok("b/T=d//".into())
+        );
+        assert_eq!(answers.0.lock().expect("shown").as_slice(), ["Output:done"]);
     }
 }

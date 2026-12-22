@@ -340,3 +340,39 @@ fn a_balloon_grows_around_its_text_and_fills_its_tail() {
     let output = document.render().expect("render");
     assert_ne!(output.pixel(76, 74).expect("pixel")[0], 243);
 }
+
+#[test]
+fn cut_out_joins_the_image_and_moves_annotations() {
+    let mut image = solid(100, 40);
+    image.set_pixel(70, 5, [0, 0, 0, 255]).expect("pixel");
+    let mut document = Document::new(image);
+    let id = document
+        .add(Shape::redact(Rect::new(Px(80), Px(10), Px(10), Px(10))))
+        .expect("add");
+    document
+        .cut_out(Rect::new(Px(20), Px(0), Px(30), Px(1)))
+        .expect("cut");
+    assert_eq!(document.image().width(), 70);
+    assert_eq!(
+        document.image().pixel(40, 5).expect("pixel"),
+        [0, 0, 0, 255]
+    );
+    let bounds = document.annotation(id).expect("shape").shape.bounds();
+    assert_eq!(bounds.x, Px(50));
+    document.undo().expect("undo");
+    assert_eq!(document.image().width(), 100);
+}
+
+#[test]
+fn smooth_blur_spreads_a_dark_pixel() {
+    let mut image = solid(40, 40);
+    image.set_pixel(20, 20, [0, 0, 0, 255]).expect("pixel");
+    let mut document = Document::new(image);
+    document
+        .add(Shape::smooth_blur(Rect::new(Px(8), Px(8), Px(24), Px(24))))
+        .expect("add");
+    let output = document.render().expect("render");
+    let centre = output.pixel(20, 20).expect("pixel")[0];
+    assert!(centre > 200 && centre < 243);
+    assert_eq!(output.pixel(2, 2).expect("pixel"), [243, 243, 243, 255]);
+}

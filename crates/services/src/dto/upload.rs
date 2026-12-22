@@ -75,6 +75,12 @@ pub enum UploadReq {
     UploadPaths {
         paths: Vec<String>,
     },
+    UploadText {
+        text: String,
+    },
+    UploadUrl {
+        url: String,
+    },
     CopyLink {
         link: String,
     },
@@ -114,6 +120,7 @@ pub enum DestinationKindDto {
     S3,
     Gist,
     Sftp,
+    Ftp,
     Custom,
 }
 
@@ -178,6 +185,7 @@ pub struct DestinationViewDto {
     pub remote_folder: Option<String>,
     pub password_saved: bool,
     pub passphrase_saved: bool,
+    pub security: Option<String>,
     pub warnings: Vec<String>,
 }
 
@@ -221,6 +229,7 @@ pub struct DestinationInput {
     pub remote_folder: Option<String>,
     pub password: Option<String>,
     pub passphrase: Option<String>,
+    pub security: Option<String>,
 }
 
 impl std::fmt::Debug for DestinationInput {

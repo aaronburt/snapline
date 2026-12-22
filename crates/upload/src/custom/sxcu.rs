@@ -19,7 +19,6 @@ const LINK_FIELD: &str = "Link from response";
 const THUMBNAIL_FIELD: &str = "Thumbnail from response";
 const DELETION_FIELD: &str = "Deletion link from response";
 const ERROR_MESSAGE_FIELD: &str = "Error message from response";
-const DATA_FIELD: &str = "Request data";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BodyType {
@@ -206,29 +205,23 @@ impl fmt::Debug for HeaderValues {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SxcuWarning {
     InsecureHttp(&'static str),
-    NeedsPrompt(&'static str),
 }
 
 impl SxcuWarning {
     pub fn field(&self) -> &'static str {
         match self {
-            Self::InsecureHttp(field) | Self::NeedsPrompt(field) => field,
+            Self::InsecureHttp(field) => field,
         }
     }
 }
 
 impl fmt::Display for SxcuWarning {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InsecureHttp(field) => write!(
-                formatter,
-                "The {field} uses http://, so the connection is not encrypted."
-            ),
-            Self::NeedsPrompt(field) => write!(
-                formatter,
-                "The {field} asks for a choice or some text, which Snapline cannot do yet."
-            ),
-        }
+        write!(
+            formatter,
+            "The {} uses http://, so the connection is not encrypted.",
+            self.field()
+        )
     }
 }
 
@@ -512,12 +505,6 @@ pub fn validate_config(config: &CustomUploaderConfig) -> Result<Vec<SxcuWarning>
     ] {
         let Some(value) = value else { continue };
         validate_template(field, value)?;
-        if syntax::needs_prompt(value) {
-            warnings.push(SxcuWarning::NeedsPrompt(field));
-        }
-    }
-    if config.data.as_deref().is_some_and(syntax::needs_prompt) {
-        warnings.push(SxcuWarning::NeedsPrompt(DATA_FIELD));
     }
     for header in &config.headers {
         if !valid_header_name(&header.name) {
@@ -589,7 +576,7 @@ fn from_raw(mut raw: RawSxcu) -> Result<ImportedSxcu, SxcuError> {
         arguments,
         data: optional_template(&raw.data),
     };
-    let mut warnings = validate_config(&config)?;
+    let warnings = validate_config(&config)?;
     for (field, group) in [
         ("URL parameters", &values.parameters),
         ("headers", &values.headers),
@@ -597,13 +584,6 @@ fn from_raw(mut raw: RawSxcu) -> Result<ImportedSxcu, SxcuError> {
     ] {
         for value in group.values.values() {
             validate_template(field, value)?;
-        }
-        if group
-            .values
-            .values()
-            .any(|value| syntax::needs_prompt(value))
-        {
-            warnings.push(SxcuWarning::NeedsPrompt(field));
         }
     }
     Ok(ImportedSxcu {
@@ -1041,7 +1021,7 @@ mod tests {
     }
 
     #[test]
-    fn unknown_functions_are_rejected_and_pop_ups_are_warned_about() {
+    fn unknown_functions_are_rejected_and_pop_ups_are_accepted() {
         assert!(matches!(
             import_str(
                 r#"{"Name":"A","RequestURL":"https://example.test/u","Body":"Binary","URL":"{nope}"}"#
@@ -1051,9 +1031,6 @@ mod tests {
         let prompted = import_str(
             r#"{"Name":"A","RequestURL":"https://{select:a.test|b.test}/u","Body":"Binary"}"#,
         );
-        assert_eq!(
-            prompted.expect("import").warnings,
-            vec![SxcuWarning::NeedsPrompt(REQUEST_URL_FIELD)]
-        );
+        assert!(prompted.expect("import").warnings.is_empty());
     }
 }

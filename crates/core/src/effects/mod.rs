@@ -313,6 +313,13 @@ impl Effect {
     }
 }
 
+pub fn flatten(image: &Image, background: Color) -> Result<Image, EffectError> {
+    let mut output = pixels::blank(i64::from(image.width()), i64::from(image.height()))?;
+    pixels::fill(&mut output, background.bgra());
+    pixels::over(&mut output, image, 0, 0);
+    Ok(output)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Item {
     #[serde(default = "enabled", skip_serializing_if = "Clone::clone")]

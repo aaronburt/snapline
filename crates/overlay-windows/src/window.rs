@@ -28,8 +28,8 @@ use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
     VIRTUAL_KEY, VK_A, VK_B, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_E, VK_ESCAPE, VK_F, VK_G,
-    VK_H, VK_I, VK_J, VK_K, VK_L, VK_LEFT, VK_M, VK_MENU, VK_N, VK_O, VK_P, VK_R, VK_RETURN,
-    VK_RIGHT, VK_S, VK_SHIFT, VK_SPACE, VK_T, VK_TAB, VK_UP, VK_V, VK_X, VK_Y, VK_Z,
+    VK_H, VK_I, VK_J, VK_K, VK_L, VK_LEFT, VK_M, VK_MENU, VK_N, VK_O, VK_P, VK_Q, VK_R, VK_RETURN,
+    VK_RIGHT, VK_S, VK_SHIFT, VK_SPACE, VK_T, VK_TAB, VK_U, VK_UP, VK_V, VK_W, VK_X, VK_Y, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetForegroundWindow,
@@ -797,6 +797,39 @@ impl Context {
         changed
     }
 
+    fn sync_edit_image(&mut self) {
+        if !self.scene.editing {
+            return;
+        }
+        let Some(document) = &self.scene.document else {
+            return;
+        };
+        let image = document.shared_image();
+        let Some(window) = self.windows.first_mut() else {
+            return;
+        };
+        if std::sync::Arc::ptr_eq(&image, &window.source.image) {
+            return;
+        }
+        let Ok(frozen) = self.gpu.upload_image(&image) else {
+            return;
+        };
+        let size = Size::new(
+            Px(i32::try_from(image.width()).unwrap_or(i32::MAX)),
+            Px(i32::try_from(image.height()).unwrap_or(i32::MAX)),
+        );
+        window.frozen = frozen;
+        window.source.size = size;
+        window.source.image = image;
+        let rect = Rect::from_origin_size(window.source.origin, size);
+        self.scene.document_rect = rect;
+        if let State::Annotating { rect: shown, .. } | State::Adjusting { rect: shown, .. } =
+            &mut self.scene.overlay.state
+        {
+            *shown = rect;
+        }
+    }
+
     pub(crate) fn redraw(&mut self) {
         for index in 0..self.windows.len() {
             self.redraw_window(index);
@@ -901,6 +934,7 @@ impl Context {
 
     fn refresh(&mut self) {
         self.sync_document();
+        self.sync_edit_image();
         if self
             .pill
             .as_ref()
@@ -1405,6 +1439,9 @@ impl Context {
             VK_G => self.set_tool(Tool::Image),
             VK_J => self.set_tool(Tool::Sticker),
             VK_K => self.set_tool(Tool::Cursor),
+            VK_Q => self.set_tool(Tool::SmoothBlur),
+            VK_W => self.set_tool(Tool::Eraser),
+            VK_U if self.scene.editing => self.set_tool(Tool::CutOut),
             _ => {}
         }
     }
@@ -2091,7 +2128,10 @@ fn draw_window(
                 );
                 canvas.draw_shape(shape, document.image());
             }
-            if let Some(crop) = tools.crop_preview() {
+            let cropping = tools
+                .crop_preview()
+                .or_else(|| tools.strip_preview(document.crop()));
+            if let Some(crop) = cropping {
                 let area = local_rect(crop.translated(scene.document_rect.origin()), origin);
                 d2d_stroke(
                     context,

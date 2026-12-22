@@ -1,11 +1,14 @@
 mod auto_capture;
 pub mod backend;
 mod destination_form;
+mod directory_index;
 mod hash;
 mod history;
 pub mod host;
+mod image_tools;
 mod labels;
 mod preview;
+pub mod prompt;
 pub mod runner;
 pub mod secrets;
 mod tools;
@@ -77,6 +80,18 @@ const HOTKEY_ROWS: &[(&str, &str, &str, &str)] = &[
     ("recording", "record_video", "Record video", ""),
     ("recording", "record_gif", "Record GIF", ""),
     ("recording", "record_window", "Record active window", ""),
+    (
+        "recording",
+        "record_last_region",
+        "Record last region again",
+        "",
+    ),
+    (
+        "recording",
+        "record_last_region_gif",
+        "Record last region as GIF",
+        "",
+    ),
     ("recording", "record_pause", "Pause or resume recording", ""),
     ("recording", "record_stop", "Stop recording", ""),
     ("recording", "record_cancel", "Cancel recording", ""),
@@ -1174,6 +1189,8 @@ pub(crate) fn create_window_with_cache(
     tools::wire(&app, backend.clone(), history_handle.clone());
     auto_capture::wire(&app, backend.clone());
     hash::wire(&app, backend.clone());
+    image_tools::wire(&app, backend.clone());
+    directory_index::wire(&app, backend.clone());
 
     let w = app.global::<WorkflowState>();
     let (b, wk) = (backend.clone(), weak.clone());

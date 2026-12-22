@@ -2,6 +2,7 @@ use crate::geometry::{Point, Px, Rect};
 use crate::image::{Image, ImageError};
 
 use super::balloon::draw_balloon;
+use super::blur::smooth_blur;
 use super::canvas::{Canvas, Rgba};
 use super::cursor::draw_cursor;
 use super::layers::{arrow_wings, heading_origin, spotlight_dim};
@@ -120,6 +121,14 @@ impl Raster {
             Shape::Picture { rect, image } => self.image(image, *rect),
             Shape::Sticker { rect, sticker } => self.symbol(*rect, sticker.symbol()),
             Shape::Cursor { origin } => draw_cursor(self, *origin),
+            Shape::Smooth { rect } => {
+                if let Some((part, area)) = smooth_blur(frozen, *rect) {
+                    self.image(&part, area);
+                }
+            }
+            Shape::Eraser { rect, colour } => {
+                self.fill_rect(*rect, Px::ZERO, *colour);
+            }
             Shape::Redact { rect } => {
                 self.fill_rect(*rect, Px::ZERO, Rgba::BLACK);
             }

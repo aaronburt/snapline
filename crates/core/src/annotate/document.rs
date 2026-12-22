@@ -4,7 +4,7 @@ use crate::geometry::{Point, Px, Rect, Size};
 use crate::image::{Image, ImageError};
 
 use super::canvas::Canvas;
-use super::command::{Command, CommandError, History};
+use super::command::{Command, CommandError, History, Snapshot};
 use super::layers::layers;
 use super::raster::{crop_image, Raster};
 use super::shape::{Annotation, Shape, ShapeId, Style, SPOTLIGHT_SHADE};
@@ -173,6 +173,78 @@ impl Document {
         self.execute(command)
     }
 
+    pub fn shared_image(&self) -> Arc<Image> {
+        Arc::clone(&self.image)
+    }
+
+    pub fn cut_out(&mut self, strip: Rect) -> Result<(), CommandError> {
+        let columns = strip.width >= strip.height;
+        let (from, to, low, high) = if columns {
+            (
+                strip.left(),
+                strip.right(),
+                self.crop.left(),
+                self.crop.right(),
+            )
+        } else {
+            (
+                strip.top(),
+                strip.bottom(),
+                self.crop.top(),
+                self.crop.bottom(),
+            )
+        };
+        let start = from.0.max(low.0);
+        let length = to.0.min(high.0) - start;
+        let crop_length = high.0 - low.0;
+        if length <= 0 || length >= crop_length {
+            return Err(CommandError::EmptyCrop);
+        }
+        let image =
+            cut_image(&self.image, start, length, columns).map_err(|_| CommandError::EmptyCrop)?;
+        let mut crop = self.crop;
+        if columns {
+            crop.width = Px(crop.width.0 - length);
+        } else {
+            crop.height = Px(crop.height.0 - length);
+        }
+        let annotations = self
+            .annotations
+            .iter()
+            .map(|item| {
+                let centre = item.shape.bounds().center();
+                let position = if columns { centre.x.0 } else { centre.y.0 };
+                let shift = Px(-(position - start).clamp(0, length));
+                let delta = if columns {
+                    Point::new(shift, Px::ZERO)
+                } else {
+                    Point::new(Px::ZERO, shift)
+                };
+                Annotation::new(item.id, item.shape.clone().translated(delta))
+            })
+            .collect();
+        let before = Snapshot {
+            image: Arc::clone(&self.image),
+            crop: self.crop,
+            annotations: self.annotations.clone(),
+        };
+        let after = Snapshot {
+            image: Arc::new(image),
+            crop,
+            annotations,
+        };
+        self.execute(Command::CutOut {
+            before: Box::new(before),
+            after: Box::new(after),
+        })
+    }
+
+    pub(crate) fn restore(&mut self, snapshot: &Snapshot) {
+        self.image = Arc::clone(&snapshot.image);
+        self.crop = snapshot.crop;
+        self.annotations.clone_from(&snapshot.annotations);
+    }
+
     pub fn render(&self) -> Result<Image, ImageError> {
         let full = self.render_full()?;
         crop_image(&full, self.crop)
@@ -234,4 +306,24 @@ impl Document {
             }
         }
     }
+}
+
+fn cut_image(image: &Image, start: i32, length: i32, columns: bool) -> Result<Image, ImageError> {
+    let start = start.max(0) as u32;
+    let length = length.max(0) as u32;
+    let width = image.width() - if columns { length } else { 0 };
+    let height = image.height() - if columns { 0 } else { length };
+    let mut output = Image::bgra(width, height)?;
+    for y in 0..height {
+        for x in 0..width {
+            let source_x = if columns && x >= start { x + length } else { x };
+            let source_y = if !columns && y >= start {
+                y + length
+            } else {
+                y
+            };
+            output.set_pixel(x, y, image.pixel(source_x, source_y)?)?;
+        }
+    }
+    Ok(output)
 }

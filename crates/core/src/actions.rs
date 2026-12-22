@@ -101,6 +101,20 @@ pub const CATALOGUE: &[ActionDef] = &[
         available_from_milestone: 8,
     },
     ActionDef {
+        id: "record_last_region",
+        label: "Record last region again",
+        default_chord: None,
+        group: "recording",
+        available_from_milestone: 8,
+    },
+    ActionDef {
+        id: "record_last_region_gif",
+        label: "Record last region as GIF",
+        default_chord: None,
+        group: "recording",
+        available_from_milestone: 8,
+    },
+    ActionDef {
         id: "record_stop",
         label: "Stop recording",
         default_chord: None,
@@ -194,6 +208,27 @@ pub const CATALOGUE: &[ActionDef] = &[
     ActionDef {
         id: "tool_hash",
         label: "Hash checker",
+        default_chord: None,
+        group: "tools",
+        available_from_milestone: 9,
+    },
+    ActionDef {
+        id: "tool_split",
+        label: "Image splitter",
+        default_chord: None,
+        group: "tools",
+        available_from_milestone: 9,
+    },
+    ActionDef {
+        id: "tool_thumbnail",
+        label: "Image thumbnailer",
+        default_chord: None,
+        group: "tools",
+        available_from_milestone: 9,
+    },
+    ActionDef {
+        id: "tool_index",
+        label: "Directory indexer",
         default_chord: None,
         group: "tools",
         available_from_milestone: 9,

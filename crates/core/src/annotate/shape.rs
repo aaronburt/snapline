@@ -286,6 +286,13 @@ pub enum Shape {
     Cursor {
         origin: Point,
     },
+    Smooth {
+        rect: Rect,
+    },
+    Eraser {
+        rect: Rect,
+        colour: Rgba,
+    },
     Text {
         origin: Point,
         text: String,
@@ -368,6 +375,14 @@ impl Shape {
         Self::Cursor { origin }
     }
 
+    pub const fn smooth_blur(rect: Rect) -> Self {
+        Self::Smooth { rect }
+    }
+
+    pub const fn eraser(rect: Rect, colour: Rgba) -> Self {
+        Self::Eraser { rect, colour }
+    }
+
     pub fn text(origin: Point, text: impl Into<String>, colour: Colour) -> Self {
         Self::Text {
             origin,
@@ -407,7 +422,9 @@ impl Shape {
             | Self::Spotlight { .. }
             | Self::Picture { .. }
             | Self::Sticker { .. }
-            | Self::Cursor { .. } => None,
+            | Self::Cursor { .. }
+            | Self::Smooth { .. }
+            | Self::Eraser { .. } => None,
         }
     }
 
@@ -420,7 +437,9 @@ impl Shape {
             | Self::Spotlight { rect }
             | Self::Magnify { rect, .. }
             | Self::Picture { rect, .. }
-            | Self::Sticker { rect, .. } => *rect,
+            | Self::Sticker { rect, .. }
+            | Self::Smooth { rect }
+            | Self::Eraser { rect, .. } => *rect,
             Self::Cursor { origin } => cursor_rect(*origin),
             Self::Balloon {
                 rect, tail, text, ..
@@ -526,6 +545,13 @@ impl Shape {
             Self::Cursor { origin } => Self::Cursor {
                 origin: point(origin),
             },
+            Self::Smooth { rect } => Self::Smooth {
+                rect: rect.translated(delta),
+            },
+            Self::Eraser { rect, colour } => Self::Eraser {
+                rect: rect.translated(delta),
+                colour,
+            },
             Self::Text {
                 origin,
                 text,
@@ -625,6 +651,13 @@ impl Shape {
             Self::Cursor { origin } => Self::Cursor {
                 origin: scale_point(origin),
             },
+            Self::Smooth { rect } => Self::Smooth {
+                rect: scale_rect(rect),
+            },
+            Self::Eraser { rect, colour } => Self::Eraser {
+                rect: scale_rect(rect),
+                colour,
+            },
             Self::Text {
                 origin,
                 text,
@@ -690,6 +723,8 @@ impl Shape {
             Self::Picture { rect, image } => Self::Picture { rect, image },
             Self::Sticker { rect, sticker } => Self::Sticker { rect, sticker },
             Self::Cursor { origin } => Self::Cursor { origin },
+            Self::Smooth { rect } => Self::Smooth { rect },
+            Self::Eraser { rect, colour } => Self::Eraser { rect, colour },
         }
     }
 
