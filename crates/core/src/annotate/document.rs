@@ -3,9 +3,11 @@ use std::sync::Arc;
 use crate::geometry::{Point, Px, Rect, Size};
 use crate::image::{Image, ImageError};
 
+use super::canvas::Canvas;
 use super::command::{Command, CommandError, History};
+use super::layers::layers;
 use super::raster::{crop_image, Raster};
-use super::shape::{Annotation, Shape, ShapeId, Style};
+use super::shape::{Annotation, Shape, ShapeId, Style, SPOTLIGHT_SHADE};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Document {
@@ -178,8 +180,18 @@ impl Document {
 
     pub fn render_full(&self) -> Result<Image, ImageError> {
         let mut raster = Raster::from_image(Image::clone(&self.image));
-        for annotation in &self.annotations {
-            raster.draw(&annotation.shape, &self.image);
+        let layers = layers(
+            self.annotations.iter().map(|item| &item.shape),
+            self.full_rect(),
+        );
+        for shape in layers.under {
+            raster.draw(shape, &self.image);
+        }
+        for area in layers.dim {
+            raster.fill_rect(area, Px::ZERO, SPOTLIGHT_SHADE);
+        }
+        for shape in layers.over {
+            raster.draw(shape, &self.image);
         }
         Ok(raster.into_image())
     }

@@ -160,7 +160,15 @@ impl Session {
                 self.start_create(tool, point, style);
                 Press::Handled
             }
-            Tool::Rect | Tool::Ellipse | Tool::Pen | Tool::Highlighter | Tool::Blur => {
+            Tool::Rect
+            | Tool::Ellipse
+            | Tool::Line
+            | Tool::FreehandArrow
+            | Tool::Pen
+            | Tool::Highlighter
+            | Tool::Blur
+            | Tool::Redact
+            | Tool::Spotlight => {
                 self.start_create(tool, point, style);
                 Press::Handled
             }
@@ -179,7 +187,7 @@ impl Session {
         drag.square = shift;
         match drag.kind {
             DragKind::Create(tool) => {
-                if matches!(tool, Tool::Pen | Tool::Highlighter)
+                if matches!(tool, Tool::Pen | Tool::Highlighter | Tool::FreehandArrow)
                     && drag.points.last() != Some(&point)
                 {
                     drag.points.push(point);
@@ -240,8 +248,10 @@ impl Session {
         };
         drag.current = point;
         drag.square = shift;
-        if matches!(drag.kind, DragKind::Create(Tool::Pen | Tool::Highlighter))
-            && drag.points.last() != Some(&point)
+        if matches!(
+            drag.kind,
+            DragKind::Create(Tool::Pen | Tool::Highlighter | Tool::FreehandArrow)
+        ) && drag.points.last() != Some(&point)
         {
             drag.points.push(point);
         }
@@ -540,6 +550,21 @@ fn create_shape(tool: Tool, drag: &Drag) -> Option<Shape> {
                 Some(Shape::blur(rect))
             }
         }
+        Tool::Redact => (!rect.is_empty()).then(|| Shape::redact(rect)),
+        Tool::Spotlight => (!rect.is_empty()).then(|| Shape::spotlight(rect)),
+        Tool::Line => {
+            let end = if drag.square {
+                snap_angle(drag.start, drag.current)
+            } else {
+                drag.current
+            };
+            (drag.start != end).then(|| Shape::line(drag.start, end, drag.style))
+        }
+        Tool::FreehandArrow => drag
+            .points
+            .iter()
+            .any(|point| *point != drag.start)
+            .then(|| Shape::freehand_arrow(drag.points.clone(), drag.style)),
         Tool::Arrow => {
             if drag.start == drag.current {
                 None
@@ -563,6 +588,22 @@ fn create_shape(tool: Tool, drag: &Drag) -> Option<Shape> {
         }
         Tool::Move | Tool::Text | Tool::Step | Tool::Crop | Tool::Colour => None,
     }
+}
+
+fn snap_angle(start: Point, current: Point) -> Point {
+    let dx = current.x.0 - start.x.0;
+    let dy = current.y.0 - start.y.0;
+    let step = std::f64::consts::FRAC_PI_4;
+    let angle = (f64::from(dy).atan2(f64::from(dx)) / step).round() * step;
+    let reach = if dx != 0 && dy != 0 && (angle / step) as i32 % 2 != 0 {
+        f64::from(dx.abs().max(dy.abs())) * std::f64::consts::SQRT_2
+    } else {
+        f64::from(dx).hypot(f64::from(dy))
+    };
+    Point::new(
+        Px(start.x.0 + (reach * angle.cos()).round() as i32),
+        Px(start.y.0 + (reach * angle.sin()).round() as i32),
+    )
 }
 
 fn drag_rect(start: Point, current: Point, square: bool) -> Rect {
@@ -779,6 +820,42 @@ mod tests {
             document.annotations()[3].shape,
             Shape::blur(rect(100, 100, 60, 40))
         );
+    }
+
+    #[test]
+    fn line_redaction_spotlight_and_freehand_arrow_are_created() {
+        let mut document = blank(300, 200);
+        let mut session = Session::default();
+        for tool in [
+            Tool::Line,
+            Tool::Redact,
+            Tool::Spotlight,
+            Tool::FreehandArrow,
+        ] {
+            drag(
+                &mut session,
+                &mut document,
+                tool,
+                point(10, 20),
+                point(90, 60),
+            );
+        }
+        let shapes: Vec<&Shape> = document.annotations().iter().map(|a| &a.shape).collect();
+        assert_eq!(
+            shapes,
+            vec![
+                &Shape::line(point(10, 20), point(90, 60), red_style()),
+                &Shape::redact(rect(10, 20, 80, 40)),
+                &Shape::spotlight(rect(10, 20, 80, 40)),
+                &Shape::freehand_arrow(vec![point(10, 20), point(90, 60)], red_style()),
+            ]
+        );
+    }
+
+    #[test]
+    fn shift_snaps_a_line_to_forty_five_degrees() {
+        assert_eq!(snap_angle(point(0, 0), point(100, 8)), point(100, 0));
+        assert_eq!(snap_angle(point(0, 0), point(80, 100)), point(100, 100));
     }
 
     #[test]
