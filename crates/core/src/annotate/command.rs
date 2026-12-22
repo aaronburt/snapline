@@ -1,6 +1,9 @@
+use std::sync::Arc;
+
 use thiserror::Error;
 
 use crate::geometry::{Point, Rect};
+use crate::image::Image;
 
 use super::document::Document;
 use super::shape::{Annotation, ShapeId, Style};
@@ -45,6 +48,17 @@ pub enum Command {
         before: Annotation,
         after: Annotation,
     },
+    CutOut {
+        before: Box<Snapshot>,
+        after: Box<Snapshot>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Snapshot {
+    pub image: Arc<Image>,
+    pub crop: Rect,
+    pub annotations: Vec<Annotation>,
 }
 
 impl Command {
@@ -133,6 +147,10 @@ impl Command {
                 document.set_crop(*after);
                 Ok(())
             }
+            Self::CutOut { after, .. } => {
+                document.restore(after);
+                Ok(())
+            }
         }
     }
 
@@ -161,6 +179,10 @@ impl Command {
             }
             Self::Crop { before, .. } => {
                 document.set_crop(*before);
+                Ok(())
+            }
+            Self::CutOut { before, .. } => {
+                document.restore(before);
                 Ok(())
             }
         }
