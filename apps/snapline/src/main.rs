@@ -1300,13 +1300,12 @@ fn main() -> anyhow::Result<()> {
     )?;
 
     let shell = Shell::new();
-    let gatherer = Arc::new(Gatherer::start(gather::QUIET, {
+    gather::install(Gatherer::start(gather::QUIET, {
         let shell = shell.clone();
         move |paths| upload_gathered(&shell, paths)
-    })?);
+    })?)?;
     main_loop::init({
         let shell = shell.clone();
-        let gatherer = gatherer.clone();
         move |argv| {
             tracing::info!(?argv, "second instance started");
             let forwarded = Args::parse_forwarded(&argv);
@@ -1315,7 +1314,7 @@ fn main() -> anyhow::Result<()> {
                 return;
             }
             if !forwarded.files.is_empty() {
-                gatherer.offer(forwarded.files.into_iter().map(PathBuf::from).collect());
+                gather::offer(forwarded.files.into_iter().map(PathBuf::from).collect());
                 return;
             }
             tray::handle_second_instance(&shell, &argv);
@@ -1427,7 +1426,7 @@ fn main() -> anyhow::Result<()> {
             open_budget_window(&shell, window);
         }
     }
-    gatherer.offer(
+    gather::offer(
         Args::parse_forwarded(&argv)
             .files
             .into_iter()
