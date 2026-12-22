@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use snapline_core::annotate::{
-    label_rect, text_size, Annotation, Colour, Command, Document, Rgba, Shape, ShapeId, Sticker,
-    Style, TEXT_SIZE,
+    label_rect, text_size, Annotation, Colour, Command, Document, Font, Rgba, Shape, ShapeId,
+    Sticker, Style,
 };
 use snapline_core::geometry::{Grip, Point, Px, Rect};
 use snapline_core::image::Image;
@@ -16,6 +16,7 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 
+use crate::toolbar::DrawOptions;
 use crate::{AnnotationColour, StrokeSize};
 
 pub(crate) const PILL_DURATION_MS: u32 = 1500;
@@ -514,8 +515,13 @@ impl Session {
     }
 }
 
-pub(crate) fn style(colour: AnnotationColour, stroke: StrokeSize) -> Style {
-    Style::new(self::colour(colour), weight(stroke))
+pub(crate) fn style(colour: AnnotationColour, stroke: StrokeSize, options: DrawOptions) -> Style {
+    Style {
+        fill: options.fill.map(self::colour),
+        square: options.square,
+        font: options.font,
+        ..Style::new(self::colour(colour), weight(stroke))
+    }
 }
 
 pub(crate) fn colour(value: AnnotationColour) -> Colour {
@@ -542,17 +548,20 @@ pub(crate) fn add_text(
     origin: Point,
     text: impl Into<String>,
     colour: Colour,
+    font: Font,
 ) -> Option<ShapeId> {
     let text = text.into();
     if text.trim().is_empty() {
         return None;
     }
-    document.add(Shape::text(origin, text, colour)).ok()
+    document
+        .add(Shape::text(origin, text, colour).with_font(font))
+        .ok()
 }
 
-pub(crate) fn text_box(origin: Point, scale: f32) -> Rect {
-    let label = label_rect(origin, "");
-    let size = text_size("", TEXT_SIZE);
+pub(crate) fn text_box(origin: Point, scale: f32, font: Font) -> Rect {
+    let label = label_rect(origin, "", font.size.px());
+    let size = text_size("", font.size.px());
     let scale = if scale.is_finite() && scale > 0.0 {
         scale
     } else {
@@ -1287,11 +1296,13 @@ mod tests {
 
     #[test]
     fn text_box_is_at_least_the_label_size() {
-        let area = text_box(point(10, 20), 2.0);
+        let area = text_box(point(10, 20), 2.0, Font::DEFAULT);
         assert_eq!(area.x, Px(10));
         assert_eq!(area.y, Px(20));
         assert!(area.width >= Px(120));
-        assert!(area.width >= label_rect(point(0, 0), "").width);
+        assert!(
+            area.width >= label_rect(point(0, 0), "", snapline_core::annotate::TEXT_SIZE).width
+        );
     }
 
     #[test]

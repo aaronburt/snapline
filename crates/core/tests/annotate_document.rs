@@ -3,7 +3,7 @@
 use proptest::prelude::*;
 
 use snapline_core::annotate::{
-    spotlight_dim, Annotation, Colour, Document, Shape, ShapeId, Style, Weight,
+    spotlight_dim, Annotation, Colour, Document, Font, Shape, ShapeId, Style, TextSize, Weight,
 };
 use snapline_core::geometry::{Point, Px, Rect};
 use snapline_core::image::Image;
@@ -375,4 +375,33 @@ fn smooth_blur_spreads_a_dark_pixel() {
     let centre = output.pixel(20, 20).expect("pixel")[0];
     assert!(centre > 200 && centre < 243);
     assert_eq!(output.pixel(2, 2).expect("pixel"), [243, 243, 243, 255]);
+}
+
+#[test]
+fn a_fill_colours_the_inside_of_rectangles_and_ellipses() {
+    let blue = Style {
+        fill: Some(Colour::Blue),
+        ..Style::new(Colour::Red, Weight::Thin)
+    };
+    for shape in [
+        Shape::rect(Rect::new(Px(4), Px(4), Px(24), Px(24)), blue),
+        Shape::ellipse(Rect::new(Px(4), Px(4), Px(24), Px(24)), blue),
+    ] {
+        let mut document = Document::new(solid(32, 32));
+        document.add(shape).expect("add");
+        let output = document.render().expect("render");
+        assert_eq!(output.pixel(16, 16).expect("pixel"), [255, 144, 0, 255]);
+    }
+}
+
+#[test]
+fn larger_text_makes_a_larger_label() {
+    let large = Font {
+        size: TextSize::Large,
+        ..Font::DEFAULT
+    };
+    let small = Shape::text(Point::new(Px(0), Px(0)), "Hi", Colour::Red);
+    let big = small.clone().with_font(large);
+    assert!(big.bounds().height > small.bounds().height);
+    assert!(big.bounds().width > small.bounds().width);
 }

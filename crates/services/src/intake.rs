@@ -405,6 +405,7 @@ mod tests {
                 files: Arc::new(NoFiles),
                 destinations,
                 waiting: Arc::default(),
+                nudge: crossbeam_channel::bounded(1).0,
                 recovered: Arc::default(),
             };
             Self {
