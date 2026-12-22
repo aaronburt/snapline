@@ -147,10 +147,12 @@ export component GeneralPage inherits VerticalLayout {
     if watch-visible: Section {
         heading: "Watch folders";
         caption: "New files that appear in these folders are uploaded. Files already there are left alone.";
-        Row { icon: Icons.folder; title: "Folders"; description: SettingsState.watch-folders.length == 0 ? "No folders are watched" : "Subfolders are not watched";
+        Row { icon: Icons.folder; title: "Folders"; description: SettingsState.watch-folders.length == 0 ? "No folders are watched" : "Turn on Subfolders to include folders inside one";
             Button { label: "Add folder…"; clicked => { SettingsState.add-watch-folder(); } } }
-        for folder in SettingsState.watch-folders: Row { icon: Icons.folder; title: folder; description: "";
-            Button { label: "Remove"; clicked => { SettingsState.remove-watch-folder(folder); } } }
+        for folder in SettingsState.watch-folders: Row { icon: Icons.folder; title: folder.path; description: "";
+            Text { text: "Subfolders"; color: Tokens.text3; font-size: 12px; vertical-alignment: center; }
+            Toggle { label: "Watch subfolders of " + folder.path; checked: folder.subfolders; toggled(v) => { SettingsState.set-watch-subfolders(folder.path, v); } }
+            Button { label: "Remove"; clicked => { SettingsState.remove-watch-folder(folder.path); } } }
     }
 
     if naming-visible: Section {

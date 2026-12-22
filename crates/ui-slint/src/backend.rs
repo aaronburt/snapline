@@ -341,6 +341,14 @@ impl Backend {
         Ok(snapline_services::watch::remove(&self.services, folder)?)
     }
 
+    pub fn set_watch_subfolders(&self, folder: &str, enabled: bool) -> anyhow::Result<()> {
+        Ok(snapline_services::watch::set_subfolders(
+            &self.services,
+            folder,
+            enabled,
+        )?)
+    }
+
     pub fn run_action(&self, action: &str) -> anyhow::Result<()> {
         self.host.run_action(action).map_err(anyhow::Error::msg)
     }
