@@ -6,6 +6,7 @@ use snapline_core::ports::{Notice, SecretStore as CoreSecretStore};
 use snapline_core::secret::{Secret, SecretKey};
 use snapline_store::settings::uploads::{Destination, Proxy, Timeout};
 use snapline_store::settings::Settings;
+use snapline_upload::custom::syntax::Prompter;
 use snapline_upload::custom::{
     argument_secret_field, header_secret_field, parameter_secret_field, sxcu, CustomUploader,
 };
@@ -237,6 +238,7 @@ pub trait UploaderFactory: Send + Sync {
 struct LiveFactory {
     host_keys: Arc<dyn HostKeyStore>,
     confirmer: Arc<dyn HostKeyConfirmer>,
+    prompts: Option<Arc<dyn Prompter>>,
 }
 
 impl LiveFactory {
@@ -244,6 +246,7 @@ impl LiveFactory {
         Self {
             host_keys,
             confirmer,
+            prompts: None,
         }
     }
 }
@@ -278,11 +281,10 @@ impl UploaderFactory for LiveFactory {
             DestinationConfig::Custom { id, .. } => {
                 let (custom, _) = custom_config(config)?;
                 let http = HttpClient::new(timeout, proxy).map_err(upload_error)?;
-                Ok(Arc::new(CustomUploader::new(
-                    id.clone(),
-                    custom,
-                    Arc::new(http),
-                )))
+                Ok(Arc::new(
+                    CustomUploader::new(id.clone(), custom, Arc::new(http))
+                        .with_prompter(self.prompts.clone()),
+                ))
             }
         }
     }
@@ -311,6 +313,7 @@ pub struct Registry {
     host_keys: Arc<dyn HostKeyStore>,
     confirmer: Arc<dyn HostKeyConfirmer>,
     custom_factory: bool,
+    prompts: Option<Arc<dyn Prompter>>,
 }
 
 impl fmt::Debug for Registry {
@@ -331,6 +334,7 @@ impl Registry {
             host_keys,
             confirmer,
             custom_factory: false,
+            prompts: None,
         }
     }
 
@@ -353,7 +357,21 @@ impl Registry {
         self.host_keys = host_keys.clone();
         self.confirmer = confirmer.clone();
         if !self.custom_factory {
-            self.factory = Arc::new(LiveFactory::new(host_keys, confirmer));
+            self.factory = Arc::new(LiveFactory {
+                prompts: self.prompts.clone(),
+                ..LiveFactory::new(host_keys, confirmer)
+            });
+        }
+        self
+    }
+
+    pub fn with_prompter(mut self, prompts: Arc<dyn Prompter>) -> Self {
+        self.prompts = Some(prompts.clone());
+        if !self.custom_factory {
+            self.factory = Arc::new(LiveFactory {
+                prompts: Some(prompts),
+                ..LiveFactory::new(self.host_keys.clone(), self.confirmer.clone())
+            });
         }
         self
     }

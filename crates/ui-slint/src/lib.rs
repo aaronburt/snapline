@@ -4,6 +4,7 @@ mod history;
 pub mod host;
 mod labels;
 mod preview;
+pub mod prompt;
 pub mod runner;
 pub mod secrets;
 mod tools;
