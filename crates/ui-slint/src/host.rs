@@ -1,5 +1,6 @@
 use serde_json::Value;
 use snapline_core::image::Image;
+use snapline_core::scale::{ScaleRequest, ScaledImage};
 use snapline_services::dto::settings::{SettingsDto, SettingsReq, SettingsResp};
 use snapline_services::recording::DEFAULT_MICROPHONE;
 use snapline_services::Services;
@@ -63,6 +64,10 @@ pub trait Host: Send + Sync {
     fn configure_window(&self, _hwnd: isize, _light: bool) {}
 
     fn trim_memory(&self) {}
+
+    fn decode_scaled(&self, _bytes: &[u8], _request: ScaleRequest) -> Option<ScaledImage> {
+        None
+    }
 
     fn monitors(&self) -> Vec<MonitorInfo> {
         Vec::new()
