@@ -1,6 +1,7 @@
 use snapline_services::dto::upload::{
     DestinationActionDto, DestinationKindDto, DestinationViewDto,
 };
+use snapline_upload::shorten::Shortener;
 
 use crate::labels::Pairs;
 
@@ -75,7 +76,13 @@ pub fn accepts(kind: &str, target: &str) -> bool {
 
 pub fn options(target: &str, destinations: &[DestinationItem]) -> Vec<(String, String)> {
     if target == "shortener" {
-        return vec![(NONE.0.into(), NONE.1.into())];
+        return std::iter::once((NONE.0.into(), NONE.1.into()))
+            .chain(
+                Shortener::ALL
+                    .into_iter()
+                    .map(|s| (s.id().into(), s.name().into())),
+            )
+            .collect();
     }
     let mut out = vec![(SAVE_LOCALLY.0.into(), SAVE_LOCALLY.1.into())];
     out.extend(
@@ -93,6 +100,9 @@ pub fn label_for(stored: &str, destinations: &[DestinationItem]) -> String {
     }
     if stored == NONE.0 {
         return NONE.1.into();
+    }
+    if let Some(shortener) = Shortener::from_id(stored) {
+        return shortener.name().into();
     }
     destinations
         .iter()
@@ -160,8 +170,14 @@ mod tests {
         );
         assert_eq!(
             options("shortener", &dests),
-            vec![("none".into(), "None".into())]
+            vec![
+                ("none".into(), "None".into()),
+                ("is_gd".into(), "is.gd".into()),
+                ("v_gd".into(), "v.gd".into()),
+                ("tinyurl".into(), "TinyURL".into()),
+            ]
         );
+        assert_eq!(label_for("is_gd", &dests), "is.gd");
     }
 
     #[test]
