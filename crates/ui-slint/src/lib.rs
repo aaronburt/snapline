@@ -2,6 +2,8 @@ mod auto_capture;
 pub mod backend;
 mod destination_form;
 mod directory_index;
+mod effect_fields;
+mod effects_page;
 mod hash;
 mod history;
 pub mod host;
@@ -1239,6 +1241,7 @@ pub(crate) fn create_window_with_cache(
         .and_then(|v| v.parse::<i64>().ok());
     history_handle.start_initial(&backend, initial_select);
     tools::wire(&app, backend.clone(), history_handle.clone());
+    effects_page::wire(&app, backend.clone());
     auto_capture::wire(&app, backend.clone());
     hash::wire(&app, backend.clone());
     viewers::wire(&app, backend.clone());

@@ -1225,6 +1225,7 @@ fn main() -> anyhow::Result<()> {
 
     let services =
         Services::with_paths(Paths::discover()?)?.with_file_picker(Arc::new(UploadFileDialogImpl));
+    snapline_overlay::remembered::set_file(services.paths()?.data_dir.join("editor-style.json"));
     let settings = services.settings_snapshot()?;
     let secrets: Arc<dyn snapline_core::ports::SecretStore + Send + Sync> =
         Arc::new(snapline_win::credentials::CredentialStore::new());

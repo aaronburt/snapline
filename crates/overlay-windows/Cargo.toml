@@ -9,6 +9,7 @@ snapline-core = { path = "../core" }
 snapline-win = { path = "../platform-windows" }
 windows.workspace = true
 thiserror.workspace = true
+serde_json.workspace = true
 tracing.workspace = true
 
 [lints]

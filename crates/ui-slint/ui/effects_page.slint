@@ -1,0 +1,78 @@
+import { Tokens } from "tokens.slint";
+import { Toggle, Row, Section, Select, PageHeader, Field, Button } from "widgets.slint";
+import { EffectsState } from "state.slint";
+
+export component EffectsPage inherits VerticalLayout {
+    horizontal-stretch: 1;
+    spacing: 28px;
+    vertical-stretch: 0;
+
+    PageHeader { title: "Image effects"; intro: "Build presets, then use them with the Add effects workflow step or on a file."; }
+
+    Section {
+        heading: "Preset";
+        Row {
+            title: "Preset";
+            Select { model: EffectsState.presets; current-value: EffectsState.preset; selected(v) => { EffectsState.choose-preset(v); } }
+        }
+        Row {
+            title: "Name";
+            Field { width: 220px; text: EffectsState.preset-name; edited(v) => { EffectsState.preset-name = v; } }
+            Button { label: "Rename"; disabled: EffectsState.preset == ""; clicked => { EffectsState.rename-preset(EffectsState.preset-name); } }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Button { label: "New preset"; clicked => { EffectsState.add-preset(); } }
+            Button { label: "Duplicate"; disabled: EffectsState.preset == ""; clicked => { EffectsState.duplicate-preset(); } }
+            Button { label: "Delete"; kind: "danger"; disabled: EffectsState.preset == ""; clicked => { EffectsState.delete-preset(); } }
+            Button { label: "Apply to a file…"; disabled: EffectsState.preset == ""; clicked => { EffectsState.apply-file(); } }
+        }
+        if EffectsState.message != "": Text { text: EffectsState.message; color: Tokens.text2; font-size: 12px; wrap: word-wrap; }
+    }
+
+    Section {
+        heading: "Preview";
+        Rectangle {
+            height: 280px;
+            background: Tokens.subtle;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: Tokens.stroke;
+            Image { x: 8px; y: 8px; width: parent.width - 16px; height: parent.height - 16px; source: EffectsState.preview; image-fit: contain; }
+        }
+        HorizontalLayout {
+            alignment: start;
+            Button { label: "Preview with an image…"; clicked => { EffectsState.choose-sample(); } }
+        }
+    }
+
+    Section {
+        heading: "Effects";
+        caption: "Applied from top to bottom.";
+        for effect[index] in EffectsState.effects: Row {
+            title: effect.label;
+            description: index == EffectsState.selected ? "Selected" : "";
+            Toggle { label: effect.label; checked: effect.enabled; toggled(v) => { EffectsState.toggle-effect(index, v); } }
+            Button { label: "Edit"; clicked => { EffectsState.select-effect(index); } }
+            Button { label: "Up"; disabled: index == 0; clicked => { EffectsState.move-effect(index, -1); } }
+            Button { label: "Down"; disabled: index + 1 == EffectsState.effects.length; clicked => { EffectsState.move-effect(index, 1); } }
+            Button { label: "Remove"; clicked => { EffectsState.remove-effect(index); } }
+        }
+        Row {
+            title: "Add an effect";
+            Select { model: EffectsState.add-choices; current-value: "Choose…"; disabled: EffectsState.preset == ""; selected(v) => { EffectsState.add-effect(v); } }
+        }
+    }
+
+    if EffectsState.fields.length > 0: Section {
+        heading: EffectsState.selected-label;
+        for field in EffectsState.fields: Row {
+            title: field.label;
+            if field.kind == "toggle": Toggle { label: field.label; checked: field.checked; toggled(v) => { EffectsState.set-field(field.key, v ? "true" : "false"); } }
+            if field.kind == "choice": Select { model: field.choices; current-value: field.value; selected(v) => { EffectsState.set-field(field.key, v); } }
+            if field.kind == "text" || field.kind == "path": Field { width: 260px; text: field.value; edited(v) => { EffectsState.set-field(field.key, v); } }
+            if field.kind == "path": Button { label: "Browse…"; clicked => { EffectsState.browse(field.key); } }
+        }
+    }
+}

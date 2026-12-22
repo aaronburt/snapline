@@ -1,10 +1,12 @@
 use std::ffi::c_void;
 use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde_json::Value;
 use snapline_core::actions::ActionId;
 use snapline_core::colour::ColourFormat;
+use snapline_core::effects::TextRenderer;
 use snapline_core::geometry::{Point, Px, Rect};
 use snapline_core::image::Image;
 use snapline_core::ports::{
@@ -76,6 +78,20 @@ impl Host for WindowsHost {
                 None
             }
         }
+    }
+
+    fn pick_image(&self) -> Option<PathBuf> {
+        match snapline_win::image_dialog::pick_images() {
+            Ok(paths) => paths.into_iter().next(),
+            Err(error) => {
+                tracing::error!(%error, "image dialog failed");
+                None
+            }
+        }
+    }
+
+    fn text_renderer(&self) -> Option<Arc<dyn TextRenderer>> {
+        Some(Arc::new(snapline_win::text::GdiText))
     }
 
     fn clipboard_contents(&self) -> Result<ClipboardView, String> {
