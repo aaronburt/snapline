@@ -31,6 +31,17 @@ impl Host for LinuxHost {
         }
     }
 
+    fn pick_file(&self, title: &str) -> Result<Option<String>, String> {
+        snapline_linux::dialogs::pick_files(title, None)
+            .map(|mut chosen| {
+                chosen
+                    .drain(..)
+                    .next()
+                    .map(|path| path.to_string_lossy().into_owned())
+            })
+            .map_err(|error| error.to_string())
+    }
+
     fn copy_text(&self, text: &str) -> Result<(), String> {
         use snapline_core::ports::Clipboard as _;
         LinuxClipboard::new()

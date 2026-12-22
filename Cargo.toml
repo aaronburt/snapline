@@ -88,6 +88,8 @@ serde_json_path = "=0.7.2"
 ureq = { version = "=3.5.1", features = ["rustls", "platform-verifier"] }
 hmac = "=0.13.0"
 sha2 = "=0.11.1"
+sha1 = "=0.11.0"
+md-5 = "=0.11.0"
 ssh2 = "=0.9.7"
 img-parts = "=0.4.2"
 crossbeam-channel = "=0.5.17"
