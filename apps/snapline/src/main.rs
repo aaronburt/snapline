@@ -329,7 +329,10 @@ impl snapline_services::tools::pin::PinMenu for PinMenuImpl {
     }
 }
 
-struct DesktopImpl;
+#[derive(Default)]
+struct DesktopImpl {
+    pins: EditorPinImpl,
+}
 
 fn failed(error: impl std::fmt::Display) -> WorkflowError {
     WorkflowError::Failed(error.to_string())
@@ -375,6 +378,30 @@ impl DesktopPort for DesktopImpl {
 
     fn delete_file(&self, path: &std::path::Path) -> Result<(), WorkflowError> {
         snapline_win::shell::recycle(path).map_err(failed)
+    }
+
+    fn pin(&self, image: &snapline_core::image::Image) -> Result<(), WorkflowError> {
+        EditorPin::pin(&self.pins, image.clone()).map_err(failed)
+    }
+
+    fn print(
+        &self,
+        image: &snapline_core::image::Image,
+        file: Option<&std::path::Path>,
+    ) -> Result<(), WorkflowError> {
+        let path = match file {
+            Some(file) => file.to_path_buf(),
+            None => {
+                let bytes = snapline_win::wic::WicCodec::new()
+                    .map_err(failed)?
+                    .encode(image, snapline_core::image::ImageFormat::Png, 100)
+                    .map_err(failed)?;
+                let path = std::env::temp_dir().join("snapline-print.png");
+                std::fs::write(&path, bytes).map_err(failed)?;
+                path
+            }
+        };
+        snapline_win::shell::print_file(&path).map_err(failed)
     }
 }
 
@@ -1190,7 +1217,7 @@ fn main() -> anyhow::Result<()> {
             sound: Arc::new(SoundPlayer),
             ocr: None,
             annotate: None,
-            desktop: Arc::new(DesktopImpl),
+            desktop: Arc::new(DesktopImpl::default()),
         },
     );
     snapline_services::workflows::install_runner(

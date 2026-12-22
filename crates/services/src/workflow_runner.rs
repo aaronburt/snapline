@@ -114,6 +114,14 @@ impl DesktopPort for UnavailableDesktop {
     fn delete_file(&self, _path: &Path) -> Result<(), WorkflowError> {
         Err(WorkflowError::NotAvailableYet)
     }
+
+    fn pin(&self, _image: &Image) -> Result<(), WorkflowError> {
+        Err(WorkflowError::NotAvailableYet)
+    }
+
+    fn print(&self, _image: &Image, _file: Option<&Path>) -> Result<(), WorkflowError> {
+        Err(WorkflowError::NotAvailableYet)
+    }
 }
 
 struct SilentClipboard;
@@ -1193,6 +1201,16 @@ mod tests {
 
         fn delete_file(&self, path: &Path) -> Result<(), WorkflowError> {
             self.log(format!("delete:{}", path.display()));
+            Ok(())
+        }
+
+        fn pin(&self, _image: &Image) -> Result<(), WorkflowError> {
+            self.log("pin");
+            Ok(())
+        }
+
+        fn print(&self, _image: &Image, _file: Option<&Path>) -> Result<(), WorkflowError> {
+            self.log("print");
             Ok(())
         }
     }
