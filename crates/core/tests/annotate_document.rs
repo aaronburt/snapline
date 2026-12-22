@@ -2,7 +2,9 @@
 
 use proptest::prelude::*;
 
-use snapline_core::annotate::{Annotation, Colour, Document, Shape, ShapeId, Style, Weight};
+use snapline_core::annotate::{
+    spotlight_dim, Annotation, Colour, Document, Shape, ShapeId, Style, Weight,
+};
 use snapline_core::geometry::{Point, Px, Rect};
 use snapline_core::image::Image;
 
@@ -259,4 +261,43 @@ proptest! {
         prop_assert_eq!(document.annotations(), start.as_slice());
         prop_assert_eq!(document.crop(), start_crop);
     }
+}
+
+#[test]
+fn spotlight_dims_outside_every_hole_once() {
+    let area = Rect::new(Px(0), Px(0), Px(20), Px(20));
+    let holes = [
+        Rect::new(Px(2), Px(2), Px(8), Px(8)),
+        Rect::new(Px(6), Px(6), Px(8), Px(8)),
+    ];
+    let dim = spotlight_dim(area, &holes);
+    for y in 0..20 {
+        for x in 0..20 {
+            let point = Point::new(Px(x), Px(y));
+            let covered = dim.iter().filter(|rect| rect.contains(point)).count();
+            let lit = holes.iter().any(|rect| rect.contains(point));
+            assert_eq!(covered, usize::from(!lit), "{x},{y}");
+        }
+    }
+}
+
+#[test]
+fn redaction_is_opaque_and_stays_black_under_a_spotlight() {
+    let mut image = Image::bgra(32, 32).expect("image");
+    for y in 0..32 {
+        for x in 0..32 {
+            image.set_pixel(x, y, [200, 200, 200, 255]).expect("pixel");
+        }
+    }
+    let mut document = Document::new(image);
+    document
+        .add(Shape::spotlight(Rect::new(Px(0), Px(0), Px(16), Px(32))))
+        .expect("add");
+    document
+        .add(Shape::redact(Rect::new(Px(4), Px(4), Px(8), Px(8))))
+        .expect("add");
+    let output = document.render().expect("render");
+    assert_eq!(output.pixel(8, 8).expect("pixel"), [0, 0, 0, 255]);
+    assert_eq!(output.pixel(2, 20).expect("pixel"), [200, 200, 200, 255]);
+    assert!(output.pixel(24, 20).expect("pixel")[0] < 120);
 }

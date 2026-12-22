@@ -49,6 +49,10 @@ pub(crate) const fn tool_name(tool: Tool) -> &'static str {
         Tool::Step => "Step number",
         Tool::Blur => "Blur or pixelate",
         Tool::Crop => "Crop",
+        Tool::Line => "Line",
+        Tool::FreehandArrow => "Freehand arrow",
+        Tool::Redact => "Black out",
+        Tool::Spotlight => "Spotlight",
         Tool::Colour => "Pick colour from screen",
     }
 }
@@ -134,16 +138,20 @@ pub(crate) struct ToolbarState {
     pub focus: Option<usize>,
 }
 
-pub(crate) const TOOLS: [(Tool, Icon); 11] = [
+pub(crate) const TOOLS: [(Tool, Icon); 15] = [
     (Tool::Move, Icon::Move),
     (Tool::Rect, Icon::Rect),
     (Tool::Ellipse, Icon::Ellipse),
+    (Tool::Line, Icon::Line),
     (Tool::Arrow, Icon::Arrow),
+    (Tool::FreehandArrow, Icon::FreehandArrow),
     (Tool::Pen, Icon::Pen),
     (Tool::Highlighter, Icon::Highlighter),
     (Tool::Text, Icon::Text),
     (Tool::Step, Icon::Step),
     (Tool::Blur, Icon::Blur),
+    (Tool::Redact, Icon::Redact),
+    (Tool::Spotlight, Icon::Spotlight),
     (Tool::Crop, Icon::Crop),
     (Tool::Colour, Icon::Colour),
 ];
@@ -217,6 +225,7 @@ pub(crate) fn layout(
             &mut placed,
         );
     }
+    let tool_end = x;
     separator(&mut separators, &mut x, scale, gap, &mut placed);
     for colour in AnnotationColour::ALL {
         item(
@@ -324,24 +333,50 @@ pub(crate) fn layout(
         gap,
         &mut placed,
     );
-    let width = x + pad * 2.0;
+    let mut rows = 1.0_f32;
+    let mut wrapped = None;
+    if x + pad * 2.0 > bounds.width.get() as f32 {
+        let start = buttons
+            .get(TOOLS.len())
+            .map_or(tool_end, |&(_, offset, _)| offset);
+        rows = 2.0;
+        separators.remove(0);
+        wrapped = Some(start);
+    }
+    let shift = wrapped.map_or(0.0, |start| {
+        let second = x - start;
+        (second - tool_end) / 2.0
+    });
+    let width = match wrapped {
+        Some(start) => (x - start).max(tool_end) + pad * 2.0,
+        None => x + pad * 2.0,
+    };
+    let place = |offset: f32| match wrapped {
+        Some(start) if offset >= start => (offset - start + (-shift).max(0.0), height + gap),
+        Some(_) => (offset + shift.max(0.0), 0.0),
+        None => (offset, 0.0),
+    };
     let left = (bounds.x.get() as f32 + (bounds.width.get() as f32 - width) / 2.0)
         .max(bounds.x.get() as f32)
         .min((bounds.right().get() as f32 - width).max(bounds.x.get() as f32));
     let top = bounds.y.get() as f32 + TOOLBAR_TOP * scale;
     let buttons = buttons
         .into_iter()
-        .map(|(action, offset, button_width)| Button {
-            action,
-            rect: make_rect(left + pad + offset, top + pad, button_width, height),
+        .map(|(action, offset, button_width)| {
+            let (column, row) = place(offset);
+            Button {
+                action,
+                rect: make_rect(left + pad + column, top + pad + row, button_width, height),
+            }
         })
         .collect();
     let separators = separators
         .into_iter()
         .map(|offset| {
+            let (column, row) = place(offset);
             make_rect(
-                left + pad + offset,
-                top + pad + (height - SEPARATOR_HEIGHT * scale) / 2.0,
+                left + pad + column,
+                top + pad + row + (height - SEPARATOR_HEIGHT * scale) / 2.0,
                 scale.max(1.0),
                 SEPARATOR_HEIGHT * scale,
             )
@@ -349,7 +384,12 @@ pub(crate) fn layout(
         .collect();
     Toolbar {
         monitor,
-        rect: make_rect(left, top, width, height + pad * 2.0),
+        rect: make_rect(
+            left,
+            top,
+            width,
+            height * rows + gap * (rows - 1.0) + pad * 2.0,
+        ),
         buttons,
         separators,
     }
@@ -727,7 +767,7 @@ mod tests {
             ])
             .collect();
         assert_eq!(actions, expected);
-        assert_eq!(actions.len(), 11 + 6 + 3 + 2 + 3 + 2);
+        assert_eq!(actions.len(), 15 + 6 + 3 + 2 + 3 + 2);
         assert_eq!(toolbar.separators.len(), 4);
     }
 
@@ -830,6 +870,23 @@ mod tests {
                 assert_eq!(button.rect.intersection(other.rect), None);
             }
         }
+    }
+
+    #[test]
+    fn a_narrow_monitor_wraps_the_toolbar_onto_two_rows() {
+        let bounds = Rect::new(Px(0), Px(0), Px(1280), Px(720));
+        let toolbar = layout(0, bounds, 1.25, 59.0, true, true);
+        assert!(toolbar.rect.x.get() >= bounds.x.get());
+        assert!(toolbar.rect.right().get() <= bounds.right().get());
+        assert_eq!(toolbar.separators.len(), 3);
+        for (index, button) in toolbar.buttons.iter().enumerate() {
+            assert!(toolbar.rect.contains_rect(button.rect));
+            for other in toolbar.buttons.iter().skip(index + 1) {
+                assert_eq!(button.rect.intersection(other.rect), None);
+            }
+        }
+        let first_row = toolbar.buttons[0].rect.y;
+        assert!(toolbar.buttons[TOOLS.len()].rect.y > first_row);
     }
 
     #[test]

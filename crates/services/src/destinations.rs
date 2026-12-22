@@ -2,7 +2,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use snapline_core::ports::SecretStore as CoreSecretStore;
+use snapline_core::ports::{Notice, SecretStore as CoreSecretStore};
 use snapline_core::secret::{Secret, SecretKey};
 use snapline_store::settings::uploads::{Destination, Proxy, Timeout};
 use snapline_store::settings::Settings;
@@ -17,6 +17,7 @@ use snapline_upload::sftp::{
     HostKeyConfirmer, HostKeyPrompt, HostKeyState, HostKeyStore, SftpAuthMethod, SftpConfig,
     SftpUploader, PASSPHRASE_FIELD as SFTP_PASSPHRASE_FIELD, PASSWORD_FIELD as SFTP_PASSWORD_FIELD,
 };
+use snapline_upload::shorten::{Shortener, ShorteningUploader};
 
 use crate::dto::upload::{
     DestinationActionDto, DestinationHeaderDto, DestinationInput, DestinationKindDto,
@@ -397,6 +398,42 @@ impl Registry {
         configs.iter().find(|config| config.name() == dest).cloned()
     }
 
+    fn with_link_shortener(
+        &self,
+        uploader: Arc<dyn Uploader>,
+        timeout: HttpTimeout,
+        proxy: ProxySetting,
+    ) -> Arc<dyn Uploader> {
+        let Some(shortener) = self
+            .settings()
+            .ok()
+            .and_then(|settings| Shortener::from_id(settings.uploads.link_shortener.as_str()))
+        else {
+            return uploader;
+        };
+        let Ok(http) = HttpClient::new(timeout, proxy) else {
+            return uploader;
+        };
+        let services = self.services.clone();
+        Arc::new(ShorteningUploader::new(
+            uploader,
+            shortener,
+            Arc::new(http),
+            move |error| {
+                tracing::warn!(%error, "the link could not be shortened");
+                if let Some(notifier) = services.notifier() {
+                    notifier.toast(Notice::new(
+                        "Link not shortened",
+                        format!(
+                            "{} did not shorten the link, so the full link was kept.",
+                            shortener.name()
+                        ),
+                    ));
+                }
+            },
+        ))
+    }
+
     fn http_settings(&self) -> Result<(HttpTimeout, ProxySetting), ServiceError> {
         let settings = self.settings()?;
         Ok((
@@ -714,7 +751,8 @@ impl DestinationSource for Registry {
     fn uploader(&self, dest: &str) -> Option<Arc<dyn Uploader>> {
         let config = self.resolve(dest)?;
         let (timeout, proxy) = self.http_settings().ok()?;
-        self.factory.build(&config, timeout, proxy).ok()
+        let uploader = self.factory.build(&config, timeout, proxy.clone()).ok()?;
+        Some(self.with_link_shortener(uploader, timeout, proxy))
     }
 
     fn streams_files(&self, dest: &str) -> bool {

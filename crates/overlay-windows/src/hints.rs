@@ -41,6 +41,10 @@ pub(crate) fn hint_text(tool: Tool, next_step: u32) -> String {
         Tool::Text => "Text: click to type a label".to_string(),
         Tool::Step => format!("Step: click to place {next_step} next"),
         Tool::Blur => "Blur: drag over anything private".to_string(),
+        Tool::Line => "Line: drag from end to end · Shift to snap to 45°".to_string(),
+        Tool::FreehandArrow => "Freehand arrow: draw, the head follows your stroke".to_string(),
+        Tool::Redact => "Black out: drag over anything private".to_string(),
+        Tool::Spotlight => "Spotlight: drag around what should stay bright".to_string(),
         Tool::Crop => "Crop: drag the selection edges".to_string(),
         Tool::Colour => "Colour picker: click to copy a pixel’s hex value".to_string(),
     }

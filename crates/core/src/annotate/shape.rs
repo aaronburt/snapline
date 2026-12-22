@@ -19,6 +19,8 @@ pub const LABEL_RADIUS: Px = Px(4);
 pub const LABEL_PAD_X: Px = Px(6);
 pub const LABEL_PAD_Y: Px = Px(2);
 pub const BLUR_BLOCK: Px = Px(12);
+pub const LINE_REACH: Px = Px(5);
+pub const SPOTLIGHT_SHADE: Rgba = Rgba::new(0, 0, 0, 150);
 pub const GLYPH_ADVANCE: Px = Px(6);
 pub const GLYPH_HEIGHT: Px = Px(7);
 pub const LABEL_BACKGROUND: Rgba = Rgba::new(255, 255, 255, 255);
@@ -199,6 +201,21 @@ pub enum Shape {
         points: Vec<Point>,
         style: Style,
     },
+    Line {
+        tail: Point,
+        tip: Point,
+        style: Style,
+    },
+    FreehandArrow {
+        points: Vec<Point>,
+        style: Style,
+    },
+    Redact {
+        rect: Rect,
+    },
+    Spotlight {
+        rect: Rect,
+    },
     Text {
         origin: Point,
         text: String,
@@ -240,6 +257,22 @@ impl Shape {
         Self::Highlight { points, style }
     }
 
+    pub const fn line(tail: Point, tip: Point, style: Style) -> Self {
+        Self::Line { tail, tip, style }
+    }
+
+    pub const fn freehand_arrow(points: Vec<Point>, style: Style) -> Self {
+        Self::FreehandArrow { points, style }
+    }
+
+    pub const fn redact(rect: Rect) -> Self {
+        Self::Redact { rect }
+    }
+
+    pub const fn spotlight(rect: Rect) -> Self {
+        Self::Spotlight { rect }
+    }
+
     pub fn text(origin: Point, text: impl Into<String>, colour: Colour) -> Self {
         Self::Text {
             origin,
@@ -266,17 +299,31 @@ impl Shape {
             | Self::Ellipse { style, .. }
             | Self::Arrow { style, .. }
             | Self::Pen { style, .. }
-            | Self::Highlight { style, .. } => Some(*style),
+            | Self::Highlight { style, .. }
+            | Self::Line { style, .. }
+            | Self::FreehandArrow { style, .. } => Some(*style),
             Self::Text { colour, .. } | Self::Step { colour, .. } => {
                 Some(Style::new(*colour, Weight::Medium))
             }
-            Self::Blur { .. } => None,
+            Self::Blur { .. } | Self::Redact { .. } | Self::Spotlight { .. } => None,
         }
     }
 
     pub fn bounds(&self) -> Rect {
         match self {
-            Self::Rect { rect, .. } | Self::Ellipse { rect, .. } | Self::Blur { rect } => *rect,
+            Self::Rect { rect, .. }
+            | Self::Ellipse { rect, .. }
+            | Self::Blur { rect }
+            | Self::Redact { rect }
+            | Self::Spotlight { rect } => *rect,
+            Self::Line { tail, tip, style } => inflate(
+                Rect::from_points(*tail, *tip),
+                half(style.width()).max(LINE_REACH),
+            ),
+            Self::FreehandArrow { points, style } => {
+                let width = style.width();
+                points_bounds(points, Px(width.0 + 6 + width.0 / 2))
+            }
             Self::Arrow {
                 tail,
                 tip,
@@ -328,6 +375,21 @@ impl Shape {
             Self::Highlight { points, style } => Self::Highlight {
                 points: points.into_iter().map(point).collect(),
                 style,
+            },
+            Self::Line { tail, tip, style } => Self::Line {
+                tail: point(tail),
+                tip: point(tip),
+                style,
+            },
+            Self::FreehandArrow { points, style } => Self::FreehandArrow {
+                points: points.into_iter().map(point).collect(),
+                style,
+            },
+            Self::Redact { rect } => Self::Redact {
+                rect: rect.translated(delta),
+            },
+            Self::Spotlight { rect } => Self::Spotlight {
+                rect: rect.translated(delta),
             },
             Self::Text {
                 origin,
@@ -387,6 +449,21 @@ impl Shape {
                 points: points.into_iter().map(scale_point).collect(),
                 style,
             },
+            Self::Line { tail, tip, style } => Self::Line {
+                tail: scale_point(tail),
+                tip: scale_point(tip),
+                style,
+            },
+            Self::FreehandArrow { points, style } => Self::FreehandArrow {
+                points: points.into_iter().map(scale_point).collect(),
+                style,
+            },
+            Self::Redact { rect } => Self::Redact {
+                rect: scale_rect(rect),
+            },
+            Self::Spotlight { rect } => Self::Spotlight {
+                rect: scale_rect(rect),
+            },
             Self::Text {
                 origin,
                 text,
@@ -436,6 +513,10 @@ impl Shape {
                 colour: style.colour,
             },
             Self::Blur { rect } => Self::Blur { rect },
+            Self::Line { tail, tip, .. } => Self::Line { tail, tip, style },
+            Self::FreehandArrow { points, .. } => Self::FreehandArrow { points, style },
+            Self::Redact { rect } => Self::Redact { rect },
+            Self::Spotlight { rect } => Self::Spotlight { rect },
         }
     }
 

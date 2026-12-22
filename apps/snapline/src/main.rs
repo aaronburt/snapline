@@ -1116,6 +1116,7 @@ fn main() -> anyhow::Result<()> {
     })?;
     let worker_handle = worker.handle.clone();
     let worker_events = worker.events;
+    snapline_services::tools::auto_capture::install(Arc::new(worker_handle.clone()));
     snapline_services::tools::combine::install_host(Arc::new(CombineHostImpl {
         worker: worker_handle.clone(),
     }));

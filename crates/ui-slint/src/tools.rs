@@ -109,6 +109,14 @@ pub(crate) const TOOL_CATALOGUE: &[ToolCatalogEntry] = &[
         action: "panel:convert",
         keywords: "convert gif webm mp4 encode ffmpeg",
     },
+    ToolCatalogEntry {
+        id: "tool_auto_capture",
+        name: "Auto capture",
+        description: "Take a screenshot again and again at a set interval.",
+        icon: "auto",
+        action: "panel:auto",
+        keywords: "automatic interval timer repeat periodic screenshot",
+    },
 ];
 
 pub(crate) fn matches_tool_query(entry: &ToolCatalogEntry, query: &str) -> bool {
@@ -1409,6 +1417,9 @@ fn open_panel_inner(
             ts.set_active_panel("convert".into());
             ts.set_convert_error("".into());
             refresh_history_choices(app, backend);
+        }
+        "auto" => {
+            ts.set_active_panel("auto".into());
         }
         _ => {
             ts.set_active_panel("".into());
