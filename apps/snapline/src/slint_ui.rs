@@ -15,7 +15,7 @@ use snapline_services::recording::DEFAULT_MICROPHONE;
 use snapline_services::tools::ocr::{OcrRequest, OcrTool};
 use snapline_services::tools::ruler::{RulerHost, RulerHostError, RulerSelection, RulerToolError};
 use snapline_services::{ServiceError, Services};
-use snapline_ui::{Host, MonitorInfo, UiHandle};
+use snapline_ui::{ClipboardView, Host, MonitorInfo, UiHandle};
 use windows::Win32::Foundation::HWND;
 
 use crate::settings_update::apply_update;
@@ -76,6 +76,23 @@ impl Host for WindowsHost {
                 None
             }
         }
+    }
+
+    fn clipboard_contents(&self) -> Result<ClipboardView, String> {
+        let clipboard = snapline_win::clipboard::Clipboard::new();
+        Ok(ClipboardView {
+            image: clipboard.get_image().map_err(|error| error.to_string())?,
+            files: crate::clipboard_files()
+                .map_err(|error| error.to_string())?
+                .into_iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect(),
+            text: clipboard.get_text().map_err(|error| error.to_string())?,
+        })
+    }
+
+    fn file_properties(&self, path: &str) -> Result<Vec<(String, String)>, String> {
+        snapline_win::properties::read(Path::new(path)).map_err(|error| error.to_string())
     }
 
     fn pick_file(&self, title: &str) -> Result<Option<String>, String> {
@@ -237,6 +254,17 @@ impl Host for WindowsHost {
         use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
         use windows::Win32::System::Threading::GetCurrentProcess;
         let _ = unsafe { EmptyWorkingSet(GetCurrentProcess()) };
+    }
+
+    fn decode_scaled(
+        &self,
+        bytes: &[u8],
+        request: snapline_core::scale::ScaleRequest,
+    ) -> Option<snapline_core::scale::ScaledImage> {
+        snapline_win::wic::WicCodec::new()
+            .ok()?
+            .decode_scaled(bytes, request)
+            .ok()
     }
 
     fn is_light(&self) -> bool {

@@ -30,8 +30,8 @@ use snapline_upload::sftp::{
 use snapline_upload::shorten::{Service, Shorten, Shortener, ShortenerTest, ShorteningUploader};
 
 use crate::dto::upload::{
-    DestinationActionDto, DestinationHeaderDto, DestinationInput, DestinationKindDto,
-    DestinationStatusDto, DestinationViewDto,
+    DestinationActionDto, DestinationHeaderDto, DestinationHeaderInput, DestinationInput,
+    DestinationKindDto, DestinationStatusDto, DestinationViewDto,
 };
 use crate::uploads::DestinationSource;
 use crate::{ServiceError, Services};
@@ -486,6 +486,37 @@ impl Registry {
         self.confirmer.clone()
     }
 
+    fn entry_views(
+        &self,
+        id: &str,
+        entries: &[HeaderConfig],
+        field: fn(&str) -> String,
+    ) -> Vec<DestinationHeaderDto> {
+        entries
+            .iter()
+            .map(|entry| DestinationHeaderDto {
+                name: entry.name.clone(),
+                saved: self.secret_saved(id, &field(&entry.name)),
+            })
+            .collect()
+    }
+
+    fn put_entries(
+        &self,
+        id: &str,
+        entries: Option<&[DestinationHeaderInput]>,
+        field: fn(&str) -> String,
+    ) -> Result<(), ServiceError> {
+        for entry in entries.unwrap_or_default() {
+            let name = entry.name.trim();
+            let value = entry.value.as_deref().filter(|value| !value.is_empty());
+            if let (false, Some(value)) = (name.is_empty(), value) {
+                self.put_secret(id, &field(name), value)?;
+            }
+        }
+        Ok(())
+    }
+
     fn settings(&self) -> Result<Settings, ServiceError> {
         self.services.settings_snapshot()
     }
@@ -708,6 +739,9 @@ impl Registry {
                     deletion: None,
                     error_message: None,
                     headers: Vec::new(),
+                    parameters: Vec::new(),
+                    arguments: Vec::new(),
+                    data: None,
                     imported_from_sxcu: false,
                     uploads_files: true,
                     shortens_links: false,
@@ -757,6 +791,9 @@ impl Registry {
                     deletion: None,
                     error_message: None,
                     headers: Vec::new(),
+                    parameters: Vec::new(),
+                    arguments: Vec::new(),
+                    data: None,
                     imported_from_sxcu: false,
                     uploads_files: true,
                     shortens_links: false,
@@ -830,6 +867,9 @@ impl Registry {
                     deletion: None,
                     error_message: None,
                     headers: Vec::new(),
+                    parameters: Vec::new(),
+                    arguments: Vec::new(),
+                    data: None,
                     imported_from_sxcu: false,
                     uploads_files: true,
                     shortens_links: false,
@@ -893,6 +933,9 @@ impl Registry {
                     deletion: None,
                     error_message: None,
                     headers: Vec::new(),
+                    parameters: Vec::new(),
+                    arguments: Vec::new(),
+                    data: None,
                     imported_from_sxcu: false,
                     host: Some(host.clone()),
                     port: Some(*port),
@@ -950,6 +993,9 @@ impl Registry {
                     deletion: None,
                     error_message: None,
                     headers: Vec::new(),
+                    parameters: Vec::new(),
+                    arguments: Vec::new(),
+                    data: None,
                     imported_from_sxcu: false,
                     host: None,
                     port: None,
@@ -980,6 +1026,9 @@ impl Registry {
                 error_message,
                 headers,
                 imported_from_sxcu,
+                parameters,
+                arguments,
+                data,
                 ..
             } => {
                 let custom = custom_config(config);
@@ -1034,6 +1083,9 @@ impl Registry {
                             saved: self.secret_saved(id, &header_secret_field(&header.name)),
                         })
                         .collect(),
+                    parameters: self.entry_views(id, parameters, parameter_secret_field),
+                    arguments: self.entry_views(id, arguments, argument_secret_field),
+                    data: data.clone(),
                     imported_from_sxcu: *imported_from_sxcu,
                     uploads_files,
                     shortens_links,
@@ -1511,9 +1563,9 @@ impl DestinationOperations for Registry {
                 headers: old_headers,
                 imported_from_sxcu,
                 destination_type,
-                parameters,
-                arguments,
-                data,
+                parameters: old_parameters,
+                arguments: old_arguments,
+                data: old_data,
                 ..
             } => {
                 let name = input
@@ -1563,6 +1615,12 @@ impl DestinationOperations for Registry {
                         "A header name is required.".to_owned(),
                     ));
                 }
+                let parameters = saved_names(input.parameters.as_deref(), &old_parameters)?;
+                let arguments = saved_names(input.arguments.as_deref(), &old_arguments)?;
+                let data = match input.data.as_deref() {
+                    Some(value) => optional_text(Some(value)),
+                    None => old_data,
+                };
                 let config = DestinationConfig::Custom {
                     id: id.clone(),
                     name,
@@ -1596,13 +1654,27 @@ impl DestinationOperations for Registry {
                         self.put_secret(&id, &header_secret_field(name), value)?;
                     }
                 }
+                self.put_entries(&id, input.parameters.as_deref(), parameter_secret_field)?;
+                self.put_entries(&id, input.arguments.as_deref(), argument_secret_field)?;
                 let kept: Vec<String> = config
                     .secret_fields()
                     .into_iter()
                     .map(|field| field.to_ascii_lowercase())
                     .collect();
-                for header in old_headers {
-                    let field = header_secret_field(&header.name);
+                let old_fields = old_headers
+                    .iter()
+                    .map(|entry| header_secret_field(&entry.name))
+                    .chain(
+                        old_parameters
+                            .iter()
+                            .map(|entry| parameter_secret_field(&entry.name)),
+                    )
+                    .chain(
+                        old_arguments
+                            .iter()
+                            .map(|entry| argument_secret_field(&entry.name)),
+                    );
+                for field in old_fields {
                     if !kept.contains(&field.to_ascii_lowercase()) {
                         self.delete_secret(&id, &field);
                     }
@@ -2061,6 +2133,34 @@ fn secret_entries(entries: &[HeaderConfig]) -> Vec<sxcu::Header> {
         .collect()
 }
 
+fn saved_names(
+    input: Option<&[DestinationHeaderInput]>,
+    old: &[HeaderConfig],
+) -> Result<Vec<HeaderConfig>, ServiceError> {
+    let Some(input) = input else {
+        return Ok(old.to_vec());
+    };
+    if input.iter().any(|entry| {
+        entry.name.trim().is_empty()
+            && entry
+                .value
+                .as_deref()
+                .is_some_and(|value| !value.is_empty())
+    }) {
+        return Err(ServiceError::Invalid(
+            "A parameter or argument name is required.".to_owned(),
+        ));
+    }
+    Ok(input
+        .iter()
+        .map(|entry| entry.name.trim())
+        .filter(|name| !name.is_empty())
+        .map(|name| HeaderConfig {
+            name: name.to_owned(),
+        })
+        .collect())
+}
+
 fn custom_warnings(config: &DestinationConfig) -> Vec<String> {
     match custom_config(config) {
         Ok((_, warnings)) => warnings,
@@ -2333,6 +2433,9 @@ mod tests {
                 name: "Authorization".to_owned(),
                 value: Some("Bearer top-secret".to_owned()),
             }],
+            parameters: None,
+            arguments: None,
+            data: None,
             imported_from_sxcu: Some(false),
             host: None,
             port: None,
@@ -2415,6 +2518,9 @@ mod tests {
             deletion: None,
             error_message: None,
             headers: Vec::new(),
+            parameters: None,
+            arguments: None,
+            data: None,
             imported_from_sxcu: None,
             host: None,
             port: None,
@@ -2482,6 +2588,9 @@ mod tests {
             deletion: None,
             error_message: None,
             headers: Vec::new(),
+            parameters: None,
+            arguments: None,
+            data: None,
             imported_from_sxcu: None,
             host: None,
             port: None,
@@ -2746,6 +2855,9 @@ mod tests {
                 deletion: None,
                 error_message: None,
                 headers: Vec::new(),
+                parameters: None,
+                arguments: None,
+                data: None,
                 imported_from_sxcu: None,
                 host: None,
                 port: None,
@@ -2812,6 +2924,9 @@ mod tests {
             deletion: None,
             error_message: None,
             headers: Vec::new(),
+            parameters: None,
+            arguments: None,
+            data: None,
             imported_from_sxcu: None,
             host: None,
             port: None,
@@ -2849,6 +2964,9 @@ mod tests {
             deletion: None,
             error_message: None,
             headers: Vec::new(),
+            parameters: None,
+            arguments: None,
+            data: None,
             imported_from_sxcu: None,
             host: Some("sftp.example.test".to_owned()),
             port: Some(2222),
@@ -3290,5 +3408,38 @@ mod tests {
         let settings = fixture.settings_text();
         assert!(!settings.contains("p-secret") && !settings.contains("a-secret"));
         assert!(settings.contains("FileUploader"));
+    }
+
+    #[test]
+    fn the_form_edits_parameters_arguments_and_data() {
+        let fixture = fixture();
+        let registry = fixture.registry();
+        registry.add(DestinationKindDto::Custom).expect("add");
+        let entry = |name: &str, value: Option<&str>| DestinationHeaderInput {
+            name: name.to_owned(),
+            value: value.map(str::to_owned),
+        };
+        let mut input = custom_input("custom");
+        input.parameters = Some(vec![entry("token", Some("p-secret"))]);
+        input.arguments = Some(vec![entry("key", Some("a-secret"))]);
+        input.data = Some(r#"{"u":"{input}"}"#.to_owned());
+        let view = registry.save(input).expect("save");
+        assert!(view.parameters[0].saved && view.arguments[0].saved);
+        assert_eq!(view.data.as_deref(), Some(r#"{"u":"{input}"}"#));
+        assert!(!fixture.settings_text().contains("p-secret"));
+
+        let kept = registry.save(custom_input("custom")).expect("save");
+        assert_eq!(kept.parameters.len(), 1);
+        assert!(kept.data.is_some());
+
+        let mut input = custom_input("custom");
+        input.parameters = Some(vec![entry("token", None)]);
+        input.arguments = Some(Vec::new());
+        input.data = Some(String::new());
+        let view = registry.save(input).expect("save");
+        assert!(view.parameters[0].saved);
+        assert!(view.arguments.is_empty() && view.data.is_none());
+        assert!(fixture.secrets.has("custom", "param_token"));
+        assert!(!fixture.secrets.has("custom", "arg_key"));
     }
 }

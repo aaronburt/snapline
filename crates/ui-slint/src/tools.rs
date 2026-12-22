@@ -190,6 +190,22 @@ pub(crate) const TOOL_CATALOGUE: &[ToolCatalogEntry] = &[
         action: "panel:index",
         keywords: "folder tree listing files",
     },
+    ToolCatalogEntry {
+        id: "tool_metadata",
+        name: "Image metadata",
+        description: "See what an image says about itself, or save a copy without it.",
+        icon: "metadata",
+        action: "panel:metadata",
+        keywords: "exif gps strip remove privacy camera",
+    },
+    ToolCatalogEntry {
+        id: "tool_clipboard",
+        name: "Clipboard viewer",
+        description: "See what is on the clipboard now.",
+        icon: "clipboard",
+        action: "panel:clipboard",
+        keywords: "paste contents text image files",
+    },
 ];
 
 pub(crate) fn matches_tool_query(entry: &ToolCatalogEntry, query: &str) -> bool {
@@ -1568,6 +1584,13 @@ fn open_panel_inner(
         }
         "index" => {
             ts.set_active_panel("index".into());
+        }
+        "metadata" => {
+            ts.set_active_panel("metadata".into());
+        }
+        "clipboard" => {
+            ts.set_active_panel("clipboard".into());
+            ts.invoke_clipboard_refresh();
         }
         _ => {
             ts.set_active_panel("".into());

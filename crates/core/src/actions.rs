@@ -241,6 +241,20 @@ pub const CATALOGUE: &[ActionDef] = &[
         available_from_milestone: 9,
     },
     ActionDef {
+        id: "tool_metadata",
+        label: "Image metadata",
+        default_chord: None,
+        group: "tools",
+        available_from_milestone: 9,
+    },
+    ActionDef {
+        id: "tool_clipboard",
+        label: "Clipboard viewer",
+        default_chord: None,
+        group: "tools",
+        available_from_milestone: 9,
+    },
+    ActionDef {
         id: "upload_clipboard",
         label: "Upload from clipboard",
         default_chord: Some("Ctrl+Shift+V"),
