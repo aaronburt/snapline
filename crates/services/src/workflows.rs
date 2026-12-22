@@ -13,8 +13,8 @@ use crate::{ServiceError, Services};
 
 pub use crate::workflow_runner::{
     install_runner, installed_runner, CaptureServicePort, HotkeyGate, QueueUploadHandOff,
-    QueueUploadPort, RunOutcome, RunnerPorts, ServiceTextPort, ServiceWorkflowOptions,
-    WorkerSavePort, WorkflowGate, WorkflowRunner, WorkflowUploadHandOff,
+    QueueUploadPort, RunOutcome, RunnerPorts, ServiceEffects, ServiceTextPort,
+    ServiceWorkflowOptions, WorkerSavePort, WorkflowGate, WorkflowRunner, WorkflowUploadHandOff,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
