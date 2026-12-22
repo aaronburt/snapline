@@ -1,6 +1,6 @@
 use std::fs::File;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -72,10 +72,16 @@ impl Intake {
         if request.items.is_empty() {
             return Ok(Vec::new());
         }
+        let paths = expand_folders(
+            request
+                .items
+                .into_iter()
+                .map(|IntakeItem::File(path)| path)
+                .collect(),
+        )?;
         let settings = self.services.settings_snapshot()?;
-        let mut files = Vec::with_capacity(request.items.len());
-        for item in request.items {
-            let IntakeItem::File(path) = item;
+        let mut files = Vec::with_capacity(paths.len());
+        for path in paths {
             let mut file =
                 File::open(&path).map_err(|error| ServiceError::Io(error.to_string()))?;
             let metadata = file
@@ -197,6 +203,47 @@ impl Intake {
             })
             .collect())
     }
+}
+
+pub fn expand_folders(paths: Vec<PathBuf>) -> Result<Vec<PathBuf>, ServiceError> {
+    let mut files = Vec::new();
+    for path in paths {
+        let metadata = std::fs::metadata(&path).map_err(|_| unreadable(&path))?;
+        if metadata.is_dir() {
+            let found = files.len();
+            collect_folder(&path, &mut files)?;
+            if files.len() == found {
+                return Err(ServiceError::Invalid(format!(
+                    "There are no files to upload in {}.",
+                    path.display()
+                )));
+            }
+        } else {
+            files.push(path);
+        }
+    }
+    Ok(files)
+}
+
+fn collect_folder(folder: &Path, files: &mut Vec<PathBuf>) -> Result<(), ServiceError> {
+    let mut entries = std::fs::read_dir(folder)
+        .and_then(|entries| entries.collect::<Result<Vec<_>, _>>())
+        .map_err(|_| unreadable(folder))?;
+    entries.sort_by_key(std::fs::DirEntry::file_name);
+    for entry in entries {
+        let path = entry.path();
+        let kind = entry.file_type().map_err(|_| unreadable(&path))?;
+        if kind.is_dir() {
+            collect_folder(&path, files)?;
+        } else if path.is_file() {
+            files.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn unreadable(path: &Path) -> ServiceError {
+    ServiceError::Io(format!("{} could not be opened.", path.display()))
 }
 
 fn capture_kind(media: MediaKind) -> CaptureKind {
@@ -478,6 +525,48 @@ mod tests {
             .collect();
         expected_types.sort();
         assert_eq!(uploaded, expected_types);
+    }
+
+    #[test]
+    fn a_folder_uploads_every_file_inside_it_in_name_order() {
+        let fixture = Fixture::new(true, false);
+        let folder = fixture.directory.path().join("album");
+        std::fs::create_dir_all(folder.join("nested")).expect("folders");
+        std::fs::write(folder.join("b.png"), b"b").expect("file");
+        std::fs::write(folder.join("a.txt"), b"a").expect("file");
+        std::fs::write(folder.join("nested").join("c.zip"), b"c").expect("file");
+
+        let expanded = expand_folders(vec![folder.clone()]).expect("expanded");
+
+        assert_eq!(
+            expanded,
+            vec![
+                folder.join("a.txt"),
+                folder.join("b.png"),
+                folder.join("nested").join("c.zip"),
+            ]
+        );
+        let queued = Intake::new(&fixture.services, &fixture.runtime)
+            .upload(IntakeRequest {
+                items: vec![IntakeItem::File(folder)],
+                origin: Origin::File,
+                dest: None,
+            })
+            .expect("folder queued");
+        assert_eq!(queued.len(), 3);
+    }
+
+    #[test]
+    fn empty_folders_and_missing_paths_are_reported() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+
+        let empty = expand_folders(vec![directory.path().to_path_buf()]);
+        let missing = expand_folders(vec![directory.path().join("gone.png")]);
+
+        assert!(
+            matches!(empty, Err(ServiceError::Invalid(message)) if message.contains("no files"))
+        );
+        assert!(matches!(missing, Err(ServiceError::Io(message)) if message.contains("gone.png")));
     }
 
     #[test]

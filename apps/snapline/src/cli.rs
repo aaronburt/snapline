@@ -31,6 +31,7 @@ pub struct Args {
     pub autostart: bool,
     pub uninstall_cleanup: bool,
     pub shortcut_app_id: Option<String>,
+    pub files: Vec<String>,
 }
 
 impl Args {
@@ -72,6 +73,7 @@ impl Args {
                     index += 1;
                     args.shortcut_app_id = values.get(index).cloned();
                 }
+                value if is_path(value) => args.files.push(value.to_owned()),
                 _ => {}
             }
             index += 1;
@@ -88,6 +90,33 @@ impl Args {
         };
         Self::parse(argv.iter().skip(skip))
     }
+}
+
+fn is_path(argument: &str) -> bool {
+    !argument.is_empty() && !argument.starts_with('-')
+}
+
+#[must_use]
+pub fn absolute_arguments(argv: Vec<String>) -> Vec<String> {
+    let mut takes_value = false;
+    argv.into_iter()
+        .enumerate()
+        .map(|(index, argument)| {
+            let value = std::mem::replace(
+                &mut takes_value,
+                matches!(
+                    argument.as_str(),
+                    "--budget-open" | "--action" | "--set-shortcut-app-id"
+                ),
+            );
+            if index == 0 || value || !is_path(&argument) {
+                return argument;
+            }
+            std::path::absolute(&argument)
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or(argument)
+        })
+        .collect()
 }
 
 pub fn run_uninstall_cleanup() -> i32 {
@@ -218,7 +247,7 @@ impl Drop for CredentialList {
 
 #[cfg(test)]
 mod tests {
-    use super::{Args, BudgetWindow};
+    use super::{absolute_arguments, Args, BudgetWindow};
 
     fn parse(arguments: &[&str]) -> Args {
         Args::parse(arguments.iter().copied())
@@ -278,12 +307,38 @@ mod tests {
 
     #[test]
     fn ignores_unknown_arguments() {
-        let args = parse(&["--colour", "blue", "--budget-run", "extra"]);
+        let args = parse(&["--colour", "--budget-run"]);
         assert!(args.budget_run);
         assert_eq!(args.action, None);
         assert_eq!(args.budget_open, None);
         assert!(!args.autostart);
         assert!(!args.uninstall_cleanup);
+    }
+
+    #[test]
+    fn bare_arguments_are_files_to_upload() {
+        let args = parse(&["one.png", "--action", "app_open", "two folders"]);
+        assert_eq!(args.files, vec!["one.png", "two folders"]);
+        assert_eq!(args.action.as_deref(), Some("app_open"));
+    }
+
+    #[test]
+    fn only_file_arguments_are_made_absolute() {
+        let argv: Vec<String> = [
+            "snapline",
+            "--action",
+            "app_open",
+            "shot.png",
+            "--autostart",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        let absolute = absolute_arguments(argv.clone());
+        assert_eq!(absolute[..3], argv[..3]);
+        assert!(std::path::Path::new(&absolute[3]).is_absolute());
+        assert!(absolute[3].ends_with("shot.png"));
+        assert_eq!(absolute[4], argv[4]);
     }
 
     #[test]
