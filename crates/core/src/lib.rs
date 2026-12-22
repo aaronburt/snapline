@@ -11,6 +11,7 @@ pub mod effects;
 pub mod ffmpeg_args;
 pub mod geometry;
 pub mod hash;
+pub mod highlight;
 pub mod hotkey_plan;
 pub mod ids;
 pub mod image;

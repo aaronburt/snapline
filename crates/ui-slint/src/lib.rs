@@ -97,6 +97,7 @@ const HOTKEY_ROWS: &[(&str, &str, &str, &str)] = &[
     ("tools", "tool_ocr", "Text capture (OCR)", ""),
     ("tools", "tool_colour", "Colour picker", ""),
     ("tools", "tool_ruler", "Screen ruler", ""),
+    ("tools", "tool_highlighter", "Mouse highlighter", ""),
     ("tools", "upload_clipboard", "Upload from clipboard", ""),
 ];
 

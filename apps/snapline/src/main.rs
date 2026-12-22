@@ -1133,6 +1133,23 @@ impl snapline_services::clipboard_upload::ConfirmHost for ClipboardConfirm {
     }
 }
 
+#[derive(Default)]
+struct HighlighterImpl(Mutex<Option<snapline_overlay::mouse_highlighter::MouseHighlighter>>);
+
+impl snapline_services::tools::highlighter::HighlighterPort for HighlighterImpl {
+    fn toggle(&self) -> Result<bool, String> {
+        let mut running = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        if running.take().is_some() {
+            return Ok(false);
+        }
+        *running = Some(
+            snapline_overlay::mouse_highlighter::MouseHighlighter::start()
+                .map_err(|error| error.to_string())?,
+        );
+        Ok(true)
+    }
+}
+
 fn forward_input(shell: &Shell, event: InputEvent) {
     match event {
         InputEvent::Action(action) => {
@@ -1280,6 +1297,7 @@ fn main() -> anyhow::Result<()> {
         pin: Arc::new(EditorPinImpl::default()),
     })?;
     snapline_services::tools::pin::install_menu(Arc::new(PinMenuImpl))?;
+    snapline_services::tools::highlighter::install(Arc::new(HighlighterImpl::default()))?;
     snapline_services::shell_actions::install_host(Arc::new(ShellHostImpl))?;
     snapline_services::tools::convert::install_backend(Arc::new(FfmpegBackendImpl));
     snapline_services::tools::convert::install_file_picker(Arc::new(VideoPickerImpl));
