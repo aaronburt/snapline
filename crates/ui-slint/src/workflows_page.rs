@@ -45,6 +45,7 @@ const CAPTURE_KINDS: &[(CaptureStepKindDto, &str)] = &[
     (CaptureStepKindDto::Window, "Capture window"),
     (CaptureStepKindDto::Screen, "Capture screen"),
     (CaptureStepKindDto::LastRegion, "Capture last region"),
+    (CaptureStepKindDto::MultiRegion, "Capture multiple regions"),
 ];
 
 const RECORD_KINDS: &[(RecordStepKindDto, &str)] = &[
@@ -97,6 +98,7 @@ pub fn step_label(step: &StepDto) -> &'static str {
             CaptureStepKindDto::Window => "Capture window",
             CaptureStepKindDto::Screen => "Capture screen",
             CaptureStepKindDto::LastRegion => "Capture last region",
+            CaptureStepKindDto::MultiRegion => "Capture multiple regions",
         },
         StepDto::Record { kind } => match kind {
             RecordStepKindDto::Video => "Record video",
@@ -131,7 +133,7 @@ pub fn step_icon(step: &StepDto) -> &'static str {
             CaptureStepKindDto::LastRegion => "stop",
             CaptureStepKindDto::Window => "window",
             CaptureStepKindDto::Screen => "screen",
-            CaptureStepKindDto::Region => "region",
+            CaptureStepKindDto::Region | CaptureStepKindDto::MultiRegion => "region",
         },
         StepDto::Record { kind } => match kind {
             RecordStepKindDto::Gif => "gif-mark",

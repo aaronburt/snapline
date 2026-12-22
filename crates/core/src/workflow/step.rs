@@ -11,6 +11,7 @@ pub enum CaptureKind {
     Window,
     Screen,
     LastRegion,
+    MultiRegion,
 }
 
 impl CaptureKind {
@@ -20,6 +21,7 @@ impl CaptureKind {
             Self::Window => "Window",
             Self::Screen => "Screen",
             Self::LastRegion => "Last region",
+            Self::MultiRegion => "Multiple regions",
         }
     }
 }
