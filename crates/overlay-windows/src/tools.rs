@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use snapline_core::annotate::{
     label_rect, text_size, Annotation, Colour, Command, Document, Font, Rgba, Shape, ShapeId,
-    Sticker, Style,
+    Sticker, Style, Weight,
 };
 use snapline_core::geometry::{Grip, Point, Px, Rect};
 use snapline_core::image::Image;
@@ -16,7 +16,7 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 
-use crate::toolbar::DrawOptions;
+use crate::toolbar::{DrawOptions, ToolbarAction};
 use crate::{AnnotationColour, StrokeSize};
 
 pub(crate) const PILL_DURATION_MS: u32 = 1500;
@@ -116,6 +116,20 @@ impl Session {
 
     pub(crate) fn selected(&self) -> Option<ShapeId> {
         self.selected
+    }
+
+    pub(crate) fn restyle_selected(
+        &self,
+        document: &mut Document,
+        action: ToolbarAction,
+    ) -> Option<Style> {
+        let id = self.selected?;
+        let before = document.annotation(id)?.shape.style()?;
+        let after = restyled(before, action);
+        if after != before {
+            document.restyle(id, after).ok()?;
+        }
+        Some(after)
     }
 
     pub(crate) fn is_active(&self) -> bool {
@@ -535,11 +549,76 @@ pub(crate) fn colour(value: AnnotationColour) -> Colour {
     }
 }
 
-pub(crate) fn weight(value: StrokeSize) -> snapline_core::annotate::Weight {
+pub(crate) fn weight(value: StrokeSize) -> Weight {
     match value {
-        StrokeSize::Thin => snapline_core::annotate::Weight::Thin,
-        StrokeSize::Medium => snapline_core::annotate::Weight::Medium,
-        StrokeSize::Thick => snapline_core::annotate::Weight::Thick,
+        StrokeSize::Thin => Weight::Thin,
+        StrokeSize::Medium => Weight::Medium,
+        StrokeSize::Thick => Weight::Thick,
+    }
+}
+
+pub(crate) fn restyled(mut style: Style, action: ToolbarAction) -> Style {
+    match action {
+        ToolbarAction::Colour(value) => style.colour = colour(value),
+        ToolbarAction::Stroke(value) => style.weight = weight(value),
+        ToolbarAction::Fill(value) => style.fill = value.map(colour),
+        ToolbarAction::Square(value) => style.square = value,
+        ToolbarAction::Size(value) => style.font.size = value,
+        ToolbarAction::Bold => style.font.bold = !style.font.bold,
+        ToolbarAction::Italic => style.font.italic = !style.font.italic,
+        _ => {}
+    }
+    style
+}
+
+pub(crate) fn with_property(mut into: Style, from: Style, action: ToolbarAction) -> Style {
+    match action {
+        ToolbarAction::Colour(_) => into.colour = from.colour,
+        ToolbarAction::Stroke(_) => into.weight = from.weight,
+        ToolbarAction::Fill(_) => into.fill = from.fill,
+        ToolbarAction::Square(_) => into.square = from.square,
+        ToolbarAction::Size(_) => into.font.size = from.font.size,
+        ToolbarAction::Bold => into.font.bold = from.font.bold,
+        ToolbarAction::Italic => into.font.italic = from.font.italic,
+        _ => {}
+    }
+    into
+}
+
+pub(crate) fn options_tool(shape: &Shape) -> Tool {
+    match shape {
+        Shape::Rect { .. } => Tool::Rect,
+        Shape::Ellipse { .. } => Tool::Ellipse,
+        Shape::Balloon { .. } => Tool::Balloon,
+        Shape::Text { .. } => Tool::Text,
+        _ => Tool::Move,
+    }
+}
+
+pub(crate) fn toolbar_colour(value: Colour) -> AnnotationColour {
+    match value {
+        Colour::Red => AnnotationColour::Red,
+        Colour::Orange => AnnotationColour::Orange,
+        Colour::Yellow => AnnotationColour::Yellow,
+        Colour::Green => AnnotationColour::Green,
+        Colour::Blue => AnnotationColour::Blue,
+        Colour::White => AnnotationColour::White,
+    }
+}
+
+pub(crate) fn toolbar_stroke(value: Weight) -> StrokeSize {
+    match value {
+        Weight::Thin => StrokeSize::Thin,
+        Weight::Medium => StrokeSize::Medium,
+        Weight::Thick => StrokeSize::Thick,
+    }
+}
+
+pub(crate) fn toolbar_options(style: Style) -> DrawOptions {
+    DrawOptions {
+        fill: style.fill.map(toolbar_colour),
+        square: style.square,
+        font: style.font,
     }
 }
 
@@ -851,7 +930,6 @@ fn with_curve(shape: &Shape, point: Point) -> Option<Shape> {
 
 #[cfg(test)]
 mod tests {
-    use snapline_core::annotate::Weight;
     use snapline_core::image::Image;
 
     use super::*;
@@ -1309,5 +1387,28 @@ mod tests {
     #[ignore = "desktop"]
     fn copies_text_to_the_clipboard() {
         assert!(copy_text("#E5484D"));
+    }
+
+    #[test]
+    fn a_toolbar_change_restyles_only_that_property_of_the_selected_shape() {
+        let mut document = blank(300, 200);
+        let mut session = Session::default();
+        drag(
+            &mut session,
+            &mut document,
+            Tool::Rect,
+            point(10, 10),
+            point(110, 70),
+        );
+        let steps = document.undo_len();
+        let style =
+            session.restyle_selected(&mut document, ToolbarAction::Colour(AnnotationColour::Blue));
+        assert_eq!(style, Some(Style::new(Colour::Blue, Weight::Medium)));
+        assert_eq!(document.undo_len(), steps + 1);
+        let _ =
+            session.restyle_selected(&mut document, ToolbarAction::Colour(AnnotationColour::Blue));
+        assert_eq!(document.undo_len(), steps + 1);
+        let _ = document.undo();
+        assert_eq!(document.annotations()[0].shape.style(), Some(red_style()));
     }
 }

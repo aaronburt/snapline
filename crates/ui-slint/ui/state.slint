@@ -239,6 +239,8 @@ export global DestinationForm {
     in-out property <[FormHeaderData]> parameters;
     in-out property <[FormHeaderData]> arguments;
     in-out property <string> request-data;
+    in-out property <bool> text-only: false;
+    in-out property <bool> shortener-only: false;
 
     callback save-destination();
     callback test-destination();
@@ -689,4 +691,45 @@ export global ToolsState {
     callback convert-cancel();
     callback convert-open-result();
     callback convert-show-in-history();
+}
+
+export struct EffectRowData {
+    label: string,
+    enabled: bool,
+}
+
+export struct EffectFieldData {
+    key: string,
+    label: string,
+    kind: string,
+    value: string,
+    checked: bool,
+    choices: [string],
+}
+
+export global EffectsState {
+    in-out property <[string]> presets;
+    in-out property <string> preset;
+    in-out property <string> preset-name;
+    in-out property <[EffectRowData]> effects;
+    in-out property <int> selected: -1;
+    in-out property <string> selected-label;
+    in-out property <[EffectFieldData]> fields;
+    in-out property <[string]> add-choices;
+    in-out property <image> preview;
+    in-out property <string> message;
+    callback choose-preset(string);
+    callback add-preset();
+    callback duplicate-preset();
+    callback delete-preset();
+    callback rename-preset(string);
+    callback add-effect(string);
+    callback toggle-effect(int, bool);
+    callback move-effect(int, int);
+    callback remove-effect(int);
+    callback select-effect(int);
+    callback set-field(string, string);
+    callback browse(string);
+    callback apply-file();
+    callback choose-sample();
 }

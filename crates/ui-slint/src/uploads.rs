@@ -37,6 +37,7 @@ pub struct DestinationItem {
     pub action: String,
     pub uploads_files: bool,
     pub shortens_links: bool,
+    pub text_only: bool,
 }
 
 impl From<&DestinationViewDto> for DestinationItem {
@@ -70,6 +71,7 @@ impl From<&DestinationViewDto> for DestinationItem {
             action: action.to_string(),
             uploads_files: view.uploads_files,
             shortens_links: view.shortens_links,
+            text_only: view.text_only,
         }
     }
 }
@@ -106,6 +108,7 @@ pub fn options(target: &str, destinations: &[DestinationItem]) -> Vec<(String, S
         destinations
             .iter()
             .filter(|item| item.configured && item.uploads_files && accepts(&item.kind, target))
+            .filter(|item| !item.text_only || target == "text")
             .map(|item| (item.id.clone(), item.name.clone())),
     );
     out
@@ -159,6 +162,7 @@ mod tests {
             action: String::new(),
             uploads_files: true,
             shortens_links: false,
+            text_only: false,
         }
     }
 
@@ -205,6 +209,17 @@ mod tests {
             ]
         );
         assert_eq!(label_for("is_gd", &dests), "is.gd");
+    }
+
+    #[test]
+    fn a_text_uploader_is_offered_for_text_only() {
+        let mut paste = dest("custom", "Paste", "custom", true);
+        paste.text_only = true;
+        let dests = vec![paste];
+
+        assert_eq!(options("images", &dests).len(), 1);
+        assert_eq!(options("videos", &dests).len(), 1);
+        assert_eq!(options("text", &dests).len(), 2);
     }
 
     #[test]
