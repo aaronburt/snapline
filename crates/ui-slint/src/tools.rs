@@ -125,6 +125,30 @@ pub(crate) const TOOL_CATALOGUE: &[ToolCatalogEntry] = &[
         action: "panel:hash",
         keywords: "checksum verify md5 sha1 sha256 sha512 crc32",
     },
+    ToolCatalogEntry {
+        id: "tool_split",
+        name: "Image splitter",
+        description: "Cut an image into rows and columns.",
+        icon: "split",
+        action: "panel:split",
+        keywords: "slice cut tile grid pieces",
+    },
+    ToolCatalogEntry {
+        id: "tool_thumbnail",
+        name: "Image thumbnailer",
+        description: "Save a smaller copy of an image.",
+        icon: "thumbnail",
+        action: "panel:thumbnail",
+        keywords: "resize small preview shrink",
+    },
+    ToolCatalogEntry {
+        id: "tool_index",
+        name: "Directory indexer",
+        description: "List a folder as text, HTML or JSON.",
+        icon: "index",
+        action: "panel:index",
+        keywords: "folder tree listing files",
+    },
 ];
 
 pub(crate) fn matches_tool_query(entry: &ToolCatalogEntry, query: &str) -> bool {
@@ -1433,6 +1457,15 @@ fn open_panel_inner(
             ts.set_active_panel("hash".into());
             ts.set_hash_error("".into());
             ts.set_hash_notice("".into());
+        }
+        "split" => {
+            ts.set_active_panel("split".into());
+        }
+        "thumbnail" => {
+            ts.set_active_panel("thumbnail".into());
+        }
+        "index" => {
+            ts.set_active_panel("index".into());
         }
         _ => {
             ts.set_active_panel("".into());
