@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 pub use snapline_core::effects::Preset;
-use snapline_core::effects::{Color, Effect, Offset, RoundedCorners, Shadow, TornEdge};
+use snapline_core::effects::{Beautify, Color, Effect, Offset, RoundedCorners, Shadow, TornEdge};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -53,6 +53,7 @@ fn default_presets() -> Vec<Preset> {
             ],
         ),
         preset("Torn edge", vec![Effect::TornEdge(TornEdge::default())]),
+        preset("Beautify", vec![Effect::Beautify(Beautify::default())]),
     ]
 }
 
