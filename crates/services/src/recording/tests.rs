@@ -268,6 +268,17 @@ impl MediaPort for FakeMedia {
     }
 }
 
+struct FakeCountdown {
+    calls: Mutex<Vec<u8>>,
+}
+
+impl Countdown for FakeCountdown {
+    fn run(&self, seconds: u8) -> Result<(), ServiceError> {
+        self.calls.lock().expect("countdown").push(seconds);
+        Ok(())
+    }
+}
+
 struct FakeStore {
     files: Mutex<Vec<RecordedFile>>,
 }
@@ -340,6 +351,7 @@ struct Fixture {
     runner: Arc<FakeRunner>,
     media: Arc<FakeMedia>,
     store: Arc<FakeStore>,
+    countdown: Arc<FakeCountdown>,
     publisher: Arc<FakePublisher>,
     sender: Sender<AppEvent>,
     events: Receiver<AppEvent>,
@@ -388,6 +400,9 @@ impl Fixture {
             media: Arc::new(FakeMedia {
                 calls: AtomicUsize::new(0),
             }),
+            countdown: Arc::new(FakeCountdown {
+                calls: Mutex::new(Vec::new()),
+            }),
             store: Arc::new(FakeStore {
                 files: Mutex::new(Vec::new()),
             }),
@@ -418,6 +433,7 @@ impl Fixture {
             audio: Arc::clone(&self.audio) as Arc<dyn AudioPort>,
             media: Arc::clone(&self.media) as Arc<dyn MediaPort>,
             store: Arc::clone(&self.store) as Arc<dyn RecordingStore>,
+            countdown: Arc::clone(&self.countdown) as Arc<dyn Countdown>,
             events: self.sink() as Arc<dyn EventSink>,
             publisher: Arc::clone(&self.publisher) as Arc<dyn RecordingPublisher>,
         }
@@ -448,6 +464,9 @@ impl Fixture {
                 format: VideoFormat::Mp4H264,
                 gif: GifSettings::default(),
                 border,
+                cursor: true,
+                delay_seconds: 0,
+                limit_ms: None,
                 audio: AudioOptions {
                     system: audio,
                     microphone: audio,
@@ -1342,4 +1361,31 @@ fn cancelling_after_a_resume_removes_every_part() {
     assert_eq!(session.wait(), Err(RecordError::Cancelled));
     assert!(!output.exists());
     assert!(!output.with_extension("part1.mp4").exists());
+}
+
+#[test]
+fn a_start_delay_counts_down_before_ffmpeg_and_the_cursor_can_be_hidden() {
+    let fixture = Fixture::new(Ok(target()), false, false);
+    let mut plan = fixture.plan(RecordedKind::Video, SessionMode::Temporary, false, false);
+    plan.settings.delay_seconds = 3;
+    plan.settings.cursor = false;
+    let session = Session::start(plan, fixture.ports()).expect("session");
+    let control = session.control();
+    wait_for_state(&fixture.events, RecordStateDto::Recording);
+    control.stop();
+    session.wait().expect("outcome");
+    assert_eq!(*fixture.countdown.calls.lock().expect("countdown"), vec![3]);
+    assert!(commands(&fixture.runner)[0]
+        .iter()
+        .any(|argument| argument.ends_with(":draw_mouse=0")));
+}
+
+#[test]
+fn a_recording_stops_itself_at_the_time_limit() {
+    let fixture = Fixture::new(Ok(target()), false, false);
+    let mut plan = fixture.plan(RecordedKind::Video, SessionMode::Temporary, false, false);
+    plan.settings.limit_ms = Some(50);
+    let session = Session::start(plan, fixture.ports()).expect("session");
+    session.wait().expect("outcome");
+    assert_eq!(fixture.runner.stops.load(Ordering::SeqCst), 1);
 }

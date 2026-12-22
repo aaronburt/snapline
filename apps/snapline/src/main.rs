@@ -958,6 +958,7 @@ fn recording_ports(shell: Shell, worker: worker::Handle) -> RecordingPorts {
         audio: Arc::new(RecordingAudioImpl),
         media: Arc::new(RecordingMediaImpl),
         store: Arc::new(WorkerRecordingStore::new(worker)),
+        countdown: Arc::new(CountdownAdapter),
         events: Arc::new(RecordingEventsImpl { shell }),
         publisher: Arc::new(recording::RunnerPublisher),
     }
