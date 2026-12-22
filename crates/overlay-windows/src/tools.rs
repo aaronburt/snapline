@@ -17,6 +17,8 @@ use windows::Win32::System::Ole::CF_UNICODETEXT;
 use crate::{AnnotationColour, StrokeSize};
 
 pub(crate) const PILL_DURATION_MS: u32 = 1500;
+const BALLOON_TAIL: Px = Px(28);
+const TAIL_GRAB: Px = Px(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Press {
@@ -83,6 +85,7 @@ pub(crate) struct Session {
     selected: Option<ShapeId>,
     drag: Option<Drag>,
     crop: Option<CropDrag>,
+    awaiting_text: Option<ShapeId>,
 }
 
 impl Session {
@@ -98,6 +101,11 @@ impl Session {
         self.selected = None;
         self.drag = None;
         self.crop = None;
+        self.awaiting_text = None;
+    }
+
+    pub(crate) fn take_awaiting_text(&mut self) -> Option<ShapeId> {
+        self.awaiting_text.take()
     }
 
     pub(crate) fn sanitize(&mut self, document: &Document) {
@@ -160,6 +168,17 @@ impl Session {
                 self.start_create(tool, point, style);
                 Press::Handled
             }
+            Tool::Balloon => {
+                if let Some(original) =
+                    tail_at(document, point).and_then(|id| document.annotation(id).cloned())
+                {
+                    self.selected = Some(original.id);
+                    self.start_drag(DragKind::Curve(original.id), point, Some(original), style);
+                } else {
+                    self.start_create(tool, point, style);
+                }
+                Press::Handled
+            }
             Tool::Rect
             | Tool::Ellipse
             | Tool::Line
@@ -168,7 +187,8 @@ impl Session {
             | Tool::Highlighter
             | Tool::Blur
             | Tool::Redact
-            | Tool::Spotlight => {
+            | Tool::Spotlight
+            | Tool::Magnify => {
                 self.start_create(tool, point, style);
                 Press::Handled
             }
@@ -265,6 +285,9 @@ impl Session {
                 if let Some(shape) = create_shape(tool, &drag) {
                     if let Ok(id) = document.add(shape) {
                         self.selected = Some(id);
+                        if tool == Tool::Balloon {
+                            self.awaiting_text = Some(id);
+                        }
                     }
                 }
             }
@@ -552,6 +575,14 @@ fn create_shape(tool: Tool, drag: &Drag) -> Option<Shape> {
         }
         Tool::Redact => (!rect.is_empty()).then(|| Shape::redact(rect)),
         Tool::Spotlight => (!rect.is_empty()).then(|| Shape::spotlight(rect)),
+        Tool::Magnify => (!rect.is_empty()).then(|| Shape::magnify(rect, drag.style)),
+        Tool::Balloon => (!rect.is_empty()).then(|| {
+            let tail = Point::new(
+                Px(rect.left().0 + rect.width.0 / 4),
+                Px(rect.bottom().0 + BALLOON_TAIL.0),
+            );
+            Shape::balloon(rect, tail, drag.style)
+        }),
         Tool::Line => {
             let end = if drag.square {
                 snap_angle(drag.start, drag.current)
@@ -676,6 +707,17 @@ fn arrow_at(document: &Document, point: Point) -> Option<ShapeId> {
     })
 }
 
+fn tail_at(document: &Document, point: Point) -> Option<ShapeId> {
+    document.annotations().iter().rev().find_map(|annotation| {
+        let Shape::Balloon { tail, .. } = &annotation.shape else {
+            return None;
+        };
+        let near = (point.x.0 - tail.x.0).abs() <= TAIL_GRAB.0
+            && (point.y.0 - tail.y.0).abs() <= TAIL_GRAB.0;
+        near.then_some(annotation.id)
+    })
+}
+
 fn with_curve(shape: &Shape, point: Point) -> Option<Shape> {
     match shape {
         Shape::Arrow {
@@ -684,6 +726,14 @@ fn with_curve(shape: &Shape, point: Point) -> Option<Shape> {
             tail: *tail,
             tip: *tip,
             curve: Some(point),
+            style: *style,
+        }),
+        Shape::Balloon {
+            rect, text, style, ..
+        } => Some(Shape::Balloon {
+            rect: *rect,
+            tail: point,
+            text: text.clone(),
             style: *style,
         }),
         _ => None,
@@ -850,6 +900,35 @@ mod tests {
                 &Shape::freehand_arrow(vec![point(10, 20), point(90, 60)], red_style()),
             ]
         );
+    }
+
+    #[test]
+    fn a_balloon_asks_for_text_and_its_tail_can_be_dragged() {
+        let mut document = blank(300, 200);
+        let mut session = Session::default();
+        drag(
+            &mut session,
+            &mut document,
+            Tool::Balloon,
+            point(20, 20),
+            point(120, 80),
+        );
+        let Some(id) = session.take_awaiting_text() else {
+            panic!()
+        };
+        assert_eq!(session.take_awaiting_text(), None);
+        drag(
+            &mut session,
+            &mut document,
+            Tool::Balloon,
+            point(45, 108),
+            point(200, 150),
+        );
+        assert_eq!(document.annotations().len(), 1);
+        let Some(Shape::Balloon { tail, .. }) = document.annotation(id).map(|a| &a.shape) else {
+            panic!()
+        };
+        assert_eq!(*tail, point(200, 150));
     }
 
     #[test]

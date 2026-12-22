@@ -35,6 +35,9 @@ pub const STEP_CHOICES: &[(&str, &str)] = &[
     ("copy_folder_path", "Copy folder path"),
     ("show_in_folder", "Show in folder"),
     ("delete_file", "Delete file"),
+    ("pin", "Pin to screen"),
+    ("print", "Print"),
+    ("scan_qr", "Scan QR code"),
 ];
 
 const CAPTURE_KINDS: &[(CaptureStepKindDto, &str)] = &[
@@ -42,6 +45,7 @@ const CAPTURE_KINDS: &[(CaptureStepKindDto, &str)] = &[
     (CaptureStepKindDto::Window, "Capture window"),
     (CaptureStepKindDto::Screen, "Capture screen"),
     (CaptureStepKindDto::LastRegion, "Capture last region"),
+    (CaptureStepKindDto::MultiRegion, "Capture multiple regions"),
 ];
 
 const RECORD_KINDS: &[(RecordStepKindDto, &str)] = &[
@@ -94,6 +98,7 @@ pub fn step_label(step: &StepDto) -> &'static str {
             CaptureStepKindDto::Window => "Capture window",
             CaptureStepKindDto::Screen => "Capture screen",
             CaptureStepKindDto::LastRegion => "Capture last region",
+            CaptureStepKindDto::MultiRegion => "Capture multiple regions",
         },
         StepDto::Record { kind } => match kind {
             RecordStepKindDto::Video => "Record video",
@@ -116,6 +121,9 @@ pub fn step_label(step: &StepDto) -> &'static str {
         StepDto::CopyFolderPath => "Copy folder path",
         StepDto::ShowInFolder => "Show in folder",
         StepDto::DeleteFile => "Delete file",
+        StepDto::Pin => "Pin to screen",
+        StepDto::Print => "Print",
+        StepDto::ScanQr => "Scan QR code",
     }
 }
 
@@ -125,7 +133,7 @@ pub fn step_icon(step: &StepDto) -> &'static str {
             CaptureStepKindDto::LastRegion => "stop",
             CaptureStepKindDto::Window => "window",
             CaptureStepKindDto::Screen => "screen",
-            CaptureStepKindDto::Region => "region",
+            CaptureStepKindDto::Region | CaptureStepKindDto::MultiRegion => "region",
         },
         StepDto::Record { kind } => match kind {
             RecordStepKindDto::Gif => "gif-mark",
@@ -148,6 +156,9 @@ pub fn step_icon(step: &StepDto) -> &'static str {
         StepDto::CopyFolderPath => "clip",
         StepDto::ShowInFolder => "folder",
         StepDto::DeleteFile => "trash",
+        StepDto::Pin => "pin",
+        StepDto::Print => "print",
+        StepDto::ScanQr => "qr",
     }
 }
 
@@ -177,6 +188,9 @@ fn new_step(choice: &str) -> Option<StepDto> {
         "copy_folder_path" => StepDto::CopyFolderPath,
         "show_in_folder" => StepDto::ShowInFolder,
         "delete_file" => StepDto::DeleteFile,
+        "pin" => StepDto::Pin,
+        "print" => StepDto::Print,
+        "scan_qr" => StepDto::ScanQr,
         _ => return None,
     })
 }

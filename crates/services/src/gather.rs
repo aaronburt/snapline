@@ -54,6 +54,10 @@ pub fn upload_paths(
     if !confirmed(confirm, files.len())? {
         return Ok(());
     }
+    upload_now(services, files)
+}
+
+pub fn upload_now(services: &Services, files: Vec<PathBuf>) -> Result<(), ServiceError> {
     services
         .upload()
         .handle(UploadReq::UploadPaths {

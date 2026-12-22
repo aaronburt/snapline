@@ -20,7 +20,7 @@ use snapline_upload::sftp::{
     HostKeyConfirmer, HostKeyPrompt, HostKeyState, HostKeyStore, SftpAuthMethod, SftpConfig,
     SftpUploader, PASSPHRASE_FIELD as SFTP_PASSPHRASE_FIELD, PASSWORD_FIELD as SFTP_PASSWORD_FIELD,
 };
-use snapline_upload::shorten::{Shortener, ShorteningUploader};
+use snapline_upload::shorten::{Service, Shorten, Shortener, ShortenerTest, ShorteningUploader};
 
 use crate::dto::upload::{
     DestinationActionDto, DestinationHeaderDto, DestinationInput, DestinationKindDto,
@@ -447,34 +447,46 @@ impl Registry {
         timeout: HttpTimeout,
         proxy: ProxySetting,
     ) -> Arc<dyn Uploader> {
-        let Some(shortener) = self
-            .settings()
-            .ok()
-            .and_then(|settings| Shortener::from_id(settings.uploads.link_shortener.as_str()))
+        let Ok(settings) = self.settings() else {
+            return uploader;
+        };
+        let Some((name, shortener)) =
+            self.shortener(settings.uploads.link_shortener.as_str(), timeout, proxy)
         else {
             return uploader;
         };
-        let Ok(http) = HttpClient::new(timeout, proxy) else {
-            return uploader;
-        };
         let services = self.services.clone();
-        Arc::new(ShorteningUploader::new(
-            uploader,
-            shortener,
-            Arc::new(http),
-            move |error| {
-                tracing::warn!(%error, "the link could not be shortened");
-                if let Some(notifier) = services.notifier() {
-                    notifier.toast(Notice::new(
-                        "Link not shortened",
-                        format!(
-                            "{} did not shorten the link, so the full link was kept.",
-                            shortener.name()
-                        ),
-                    ));
-                }
-            },
-        ))
+        Arc::new(ShorteningUploader::new(uploader, shortener, move |error| {
+            tracing::warn!(%error, "the link could not be shortened");
+            if let Some(notifier) = services.notifier() {
+                notifier.toast(Notice::new(
+                    "Link not shortened",
+                    format!("{name} did not shorten the link, so the full link was kept."),
+                ));
+            }
+        }))
+    }
+
+    fn shortener(
+        &self,
+        id: &str,
+        timeout: HttpTimeout,
+        proxy: ProxySetting,
+    ) -> Option<(String, Box<dyn Shorten>)> {
+        if let Some(shortener) = Shortener::from_id(id) {
+            let http = HttpClient::new(timeout, proxy).ok()?;
+            let service = Service::new(shortener, Arc::new(http));
+            return Some((shortener.name().to_owned(), Box::new(service)));
+        }
+        let config = self.resolve(id)?;
+        let (custom, _) = custom_config(&config).ok()?;
+        if !custom.shortens_links() {
+            return None;
+        }
+        let http = HttpClient::new(timeout, proxy).ok()?;
+        let name = config.name().to_owned();
+        let uploader = CustomUploader::new(config.id(), custom, Arc::new(http));
+        Some((name, Box::new(uploader)))
     }
 
     fn http_settings(&self) -> Result<(HttpTimeout, ProxySetting), ServiceError> {
@@ -590,6 +602,8 @@ impl Registry {
                     error_message: None,
                     headers: Vec::new(),
                     imported_from_sxcu: false,
+                    uploads_files: true,
+                    shortens_links: false,
                     host: None,
                     port: None,
                     username: None,
@@ -634,6 +648,8 @@ impl Registry {
                     error_message: None,
                     headers: Vec::new(),
                     imported_from_sxcu: false,
+                    uploads_files: true,
+                    shortens_links: false,
                     host: None,
                     port: None,
                     username: None,
@@ -702,6 +718,8 @@ impl Registry {
                     error_message: None,
                     headers: Vec::new(),
                     imported_from_sxcu: false,
+                    uploads_files: true,
+                    shortens_links: false,
                     host: Some(host.clone()),
                     port: Some(*port),
                     username: Some(username.clone()),
@@ -728,7 +746,12 @@ impl Registry {
                 imported_from_sxcu,
                 ..
             } => {
-                let configured = custom_config(config).is_ok();
+                let custom = custom_config(config);
+                let configured = custom.is_ok();
+                let (uploads_files, shortens_links) = custom
+                    .map_or((false, false), |(custom, _)| {
+                        (custom.uploads_files(), custom.shortens_links())
+                    });
                 DestinationViewDto {
                     id: id.clone(),
                     kind: DestinationKindDto::Custom,
@@ -776,6 +799,8 @@ impl Registry {
                         })
                         .collect(),
                     imported_from_sxcu: *imported_from_sxcu,
+                    uploads_files,
+                    shortens_links,
                     host: None,
                     port: None,
                     username: None,
@@ -1209,7 +1234,13 @@ impl DestinationOperations for Registry {
         for field in removed.secret_fields() {
             self.delete_secret(removed.id(), &field);
         }
-        self.store_configs(&configs)
+        self.store_configs(&configs)?;
+        if self.settings()?.uploads.link_shortener.as_str() == id {
+            self.services.update_settings(&serde_json::json!({
+                "uploads": { "link_shortener": "none" }
+            }))?;
+        }
+        Ok(())
     }
 
     fn test_uploader(&self, id: &str) -> Result<(Arc<dyn Uploader>, UploadFile), ServiceError> {
@@ -1220,6 +1251,13 @@ impl DestinationOperations for Registry {
             ));
         }
         let (timeout, proxy) = self.http_settings()?;
+        if let Ok((custom, _)) = custom_config(&config) {
+            if custom.shortens_links() && !custom.uploads_files() {
+                let http = HttpClient::new(timeout, proxy).map_err(upload_error)?;
+                let uploader = CustomUploader::new(config.id(), custom, Arc::new(http));
+                return Ok((Arc::new(ShortenerTest(uploader)), test_file_for(&config)));
+            }
+        }
         let uploader = self.factory.build(&config, timeout, proxy)?;
         Ok((uploader, test_file_for(&config)))
     }
@@ -2098,6 +2136,29 @@ mod tests {
         registry.remove("gist").expect("remove");
         assert!(!fixture.secrets.has("gist", GIST_TOKEN_FIELD));
         assert!(list(&registry).is_empty());
+    }
+
+    #[test]
+    fn an_imported_shortener_is_flagged_and_removing_it_turns_shortening_off() {
+        let fixture = fixture();
+        let sxcu = br#"{"Name":"My server","DestinationType":"URLShortener","RequestMethod":"GET","RequestURL":"https://s.example.test/new","Parameters":{"url":"{input}"},"URL":"{response}"}"#;
+        let registry = fixture
+            .registry()
+            .with_dialog(Arc::new(FakeDialog::with_file(sxcu.to_vec())));
+        registry.import_sxcu().expect("import");
+        let view = list(&registry).remove(0);
+        assert!(view.configured && view.shortens_links && !view.uploads_files);
+
+        fixture
+            .services
+            .update_settings(&serde_json::json!({ "uploads": { "link_shortener": view.id } }))
+            .expect("choose");
+        let chosen = fixture.services.settings_snapshot().expect("settings");
+        assert_eq!(chosen.uploads.link_shortener.as_str(), view.id);
+
+        registry.remove(&view.id).expect("remove");
+        let settings = fixture.services.settings_snapshot().expect("settings");
+        assert_eq!(settings.uploads.link_shortener.as_str(), "none");
     }
 
     #[test]

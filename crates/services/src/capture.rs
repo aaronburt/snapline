@@ -23,6 +23,9 @@ use snapline_store::settings::Settings;
 
 use crate::{ServiceError, Services};
 
+const REGION_LIMIT: usize = 32;
+const OUTLINE: [u8; 4] = [0xD4, 0x78, 0x00, 0xFF];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LastRegion {
     pub monitor: u32,
@@ -293,6 +296,59 @@ impl CaptureService {
         }))
     }
 
+    pub fn capture_multi_region(&self) -> Result<CaptureOutcome, ServiceError> {
+        match self.multi_region_result()? {
+            Some(shot) => self.copy(shot.image),
+            None => Ok(CaptureOutcome::Cancelled),
+        }
+    }
+
+    pub(crate) fn multi_region_result(&self) -> Result<Option<Shot>, ServiceError> {
+        let settings = self.inner.context.capture_settings()?;
+        self.wait(settings.capture.capture_delay)?;
+        let desktop = self.freeze()?;
+        let mut marked = desktop.clone();
+        let mut pieces: Vec<(Image, Rect)> = Vec::new();
+        let mut source_app = None;
+        while pieces.len() < REGION_LIMIT {
+            let request = OverlayRequest {
+                desktop: marked.clone(),
+                annotate: false,
+                upload_on_finish: false,
+                snap: SnapSet::default(),
+                magnifier: magnifier(&settings),
+                full_screen_crosshair: settings.capture.fullscreen_crosshair,
+                theme: self.inner.context.overlay_theme(),
+            };
+            let result = match self.inner.overlay.select_region(request) {
+                Ok(result) => result,
+                Err(OverlayError::Cancelled) => break,
+                Err(error) => return Err(ServiceError::Invalid(error.to_string())),
+            };
+            let frozen = monitor_for(&desktop, result.monitor, result.selection.center())
+                .or_else(|| desktop.monitors.first())
+                .ok_or_else(no_monitor)?;
+            let (image, rect) = crop_to_monitor(frozen, result.selection)?;
+            if pieces.is_empty() {
+                source_app = self.app_at(rect.center());
+            }
+            outline(&mut marked, rect);
+            pieces.push((image, rect));
+        }
+        if pieces.is_empty() {
+            return Ok(None);
+        }
+        let image = compose_regions(&pieces)?;
+        self.inner
+            .context
+            .capture_complete(&image, settings.capture.shutter_sound);
+        Ok(Some(Shot {
+            image,
+            source_app,
+            action: None,
+        }))
+    }
+
     pub fn capture_window(&self) -> Result<CaptureOutcome, ServiceError> {
         match self.window_image()? {
             Some(shot) => self.copy(shot.image),
@@ -553,6 +609,7 @@ pub enum CaptureRequestKind {
 }
 
 enum Routed {
+    MultiRegion,
     Region,
     Window,
     Screen,
@@ -565,6 +622,7 @@ pub fn run(action: &ActionId, _services: &Services) -> Result<(), ServiceError> 
         "capture_window" => Routed::Window,
         "capture_screen" => Routed::Screen,
         "capture_last_region" => Routed::LastRegion,
+        "capture_multi_region" => Routed::MultiRegion,
         _ => return Err(ServiceError::NotYet),
     };
     let service = installed()?;
@@ -573,6 +631,7 @@ pub fn run(action: &ActionId, _services: &Services) -> Result<(), ServiceError> 
         Routed::Window => service.capture_window()?,
         Routed::Screen => service.capture_screen()?,
         Routed::LastRegion => service.capture_last_region()?,
+        Routed::MultiRegion => service.capture_multi_region()?,
     };
     match outcome {
         CaptureOutcome::Cancelled | CaptureOutcome::Copied { .. } => Ok(()),
@@ -642,6 +701,48 @@ fn compose_all(desktop: &FrozenDesktop) -> Result<Image, ServiceError> {
         blit(&mut output, &item.image, x, y)?;
     }
     Ok(output)
+}
+
+fn compose_regions(pieces: &[(Image, Rect)]) -> Result<Image, ServiceError> {
+    let bounds = pieces
+        .iter()
+        .map(|(_, rect)| *rect)
+        .reduce(Rect::union)
+        .ok_or_else(empty_area)?;
+    let width = u32::try_from(bounds.width.0).map_err(|_| empty_area())?;
+    let height = u32::try_from(bounds.height.0).map_err(|_| empty_area())?;
+    let mut output = Image::bgra(width, height).map_err(image_error)?;
+    for (image, rect) in pieces {
+        blit(
+            &mut output,
+            image,
+            rect.x.0 - bounds.x.0,
+            rect.y.0 - bounds.y.0,
+        )?;
+    }
+    Ok(output)
+}
+
+fn outline(desktop: &mut FrozenDesktop, rect: Rect) {
+    for item in &mut desktop.monitors {
+        let Some(visible) = rect.intersection(item.monitor.bounds) else {
+            continue;
+        };
+        let left = (visible.x.0 - item.monitor.bounds.x.0).max(0) as u32;
+        let top = (visible.y.0 - item.monitor.bounds.y.0).max(0) as u32;
+        let width = visible.width.0.max(0) as u32;
+        let height = visible.height.0.max(0) as u32;
+        let image = Arc::make_mut(&mut item.image);
+        for y in top..top.saturating_add(height) {
+            for x in left..left.saturating_add(width) {
+                let edge =
+                    x < left + 2 || y < top + 2 || x + 2 >= left + width || y + 2 >= top + height;
+                if edge {
+                    let _ = image.set_pixel(x, y, OUTLINE);
+                }
+            }
+        }
+    }
 }
 
 fn blit(dest: &mut Image, source: &Image, x: i32, y: i32) -> Result<(), ServiceError> {
@@ -737,6 +838,7 @@ fn image_error(error: snapline_core::image::ImageError) -> ServiceError {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    use std::collections::VecDeque;
     use std::path::Path;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -870,6 +972,7 @@ mod tests {
     struct FakeOverlay {
         result: Mutex<Result<PortOverlayResult, PortOverlayError>>,
         requests: Mutex<Vec<OverlayRequest>>,
+        queued: Mutex<VecDeque<Result<PortOverlayResult, PortOverlayError>>>,
     }
 
     impl OverlayHost for FakeOverlay {
@@ -878,6 +981,9 @@ mod tests {
             request: OverlayRequest,
         ) -> Result<PortOverlayResult, PortOverlayError> {
             self.requests.lock().expect("requests").push(request);
+            if let Some(next) = self.queued.lock().expect("queued").pop_front() {
+                return next;
+            }
             self.result.lock().expect("result").clone()
         }
     }
@@ -1029,6 +1135,7 @@ mod tests {
         let overlay = Arc::new(FakeOverlay {
             result: Mutex::new(result),
             requests: Mutex::new(Vec::new()),
+            queued: Mutex::new(VecDeque::new()),
         });
         let clipboard = Arc::new(FakeClipboard {
             images: Mutex::new(Vec::new()),
@@ -1783,6 +1890,7 @@ mod tests {
         let overlay = Arc::new(FakeOverlay {
             result: Mutex::new(Err(PortOverlayError::Cancelled)),
             requests: Mutex::new(Vec::new()),
+            queued: Mutex::new(VecDeque::new()),
         });
         let clipboard = Arc::new(FakeClipboard {
             images: Mutex::new(Vec::new()),
@@ -1823,6 +1931,54 @@ mod tests {
             .expect_err("no region");
         assert_eq!(error.to_string(), "There is no last region to capture yet.");
         assert_eq!(harness.capture.freezes.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn several_regions_are_placed_in_their_bounding_box() {
+        let directory = tempfile::tempdir().expect("directory");
+        let desktop = FrozenDesktop {
+            monitors: vec![FrozenMonitor {
+                monitor: monitor(1, 0, 0, 100, 100, true),
+                image: Arc::new(solid(100, 100, [9, 9, 9, 255])),
+            }],
+        };
+        let harness = harness(directory.path(), desktop, Err(PortOverlayError::Cancelled));
+        harness.overlay.queued.lock().expect("queued").extend([
+            selected(Rect::new(Px(10), Px(10), Px(20), Px(20)), 1),
+            selected(Rect::new(Px(50), Px(40), Px(10), Px(10)), 1),
+        ]);
+
+        let shot = harness
+            .service
+            .multi_region_result()
+            .expect("capture")
+            .expect("shot");
+
+        assert_eq!((shot.image.width(), shot.image.height()), (50, 40));
+        assert_eq!(shot.image.pixel(0, 0).expect("first"), [9, 9, 9, 255]);
+        assert_eq!(shot.image.pixel(45, 35).expect("second"), [9, 9, 9, 255]);
+        assert_eq!(shot.image.pixel(45, 0).expect("gap"), [0, 0, 0, 0]);
+        let requests = harness.overlay.requests.lock().expect("requests");
+        assert_eq!(requests.len(), 3);
+        let shown = &requests[1].desktop.monitors[0].image;
+        assert_eq!(shown.pixel(10, 10).expect("outline"), OUTLINE);
+    }
+
+    #[test]
+    fn selecting_no_region_is_a_cancel() {
+        let directory = tempfile::tempdir().expect("directory");
+        let desktop = FrozenDesktop {
+            monitors: vec![FrozenMonitor {
+                monitor: monitor(1, 0, 0, 10, 10, true),
+                image: Arc::new(solid(10, 10, [1, 1, 1, 255])),
+            }],
+        };
+        let harness = harness(directory.path(), desktop, Err(PortOverlayError::Cancelled));
+        assert!(harness
+            .service
+            .multi_region_result()
+            .expect("capture")
+            .is_none());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use snapline_core::annotate::{
-    arrow_wings, crop_image, heading_origin, label_rect, label_text_origin, layers, smooth,
-    spotlight_dim, step_rect, text_size, Canvas, Document, Rgba, Shape, BLUR_BLOCK, CORNER_RADIUS,
-    LABEL_RADIUS, SPOTLIGHT_SHADE, STEP_RADIUS, STEP_SIZE, TEXT_SIZE,
+    arrow_wings, crop_image, draw_balloon, heading_origin, label_rect, label_text_origin, layers,
+    magnify_source, smooth, spotlight_dim, step_rect, text_size, Canvas, Document, Rgba, Shape,
+    BLUR_BLOCK, CORNER_RADIUS, LABEL_RADIUS, SPOTLIGHT_SHADE, STEP_RADIUS, STEP_SIZE, TEXT_SIZE,
 };
 use snapline_core::geometry::{Point, Px, Rect};
 use snapline_core::image::Image;
@@ -235,6 +235,18 @@ impl<'a> D2dCanvas<'a> {
             }
             Shape::FreehandArrow { points, style } => {
                 self.draw_freehand_arrow(points, self.width(style.width()), style.rgba());
+            }
+            Shape::Balloon {
+                rect,
+                tail,
+                text,
+                style,
+            } => draw_balloon(self, *rect, *tail, text, *style),
+            Shape::Magnify { rect, style } => {
+                if let Ok(part) = crop_image(frozen, magnify_source(*rect)) {
+                    self.image(&part, *rect);
+                    self.stroke_rect(*rect, Px::ZERO, style.width(), style.rgba());
+                }
             }
             Shape::Redact { rect } => {
                 self.fill_rect(*rect, Px::ZERO, Rgba::BLACK);

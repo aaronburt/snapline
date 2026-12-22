@@ -67,6 +67,12 @@ const HOTKEY_ROWS: &[(&str, &str, &str, &str)] = &[
     ("capture", "capture_window", "Capture window", ""),
     ("capture", "capture_screen", "Capture full screen", ""),
     ("capture", "capture_last_region", "Last region again", ""),
+    (
+        "capture",
+        "capture_multi_region",
+        "Capture multiple regions",
+        "Drag each area, then press Esc",
+    ),
     ("recording", "record_video", "Record video", ""),
     ("recording", "record_gif", "Record GIF", ""),
     ("recording", "record_window", "Record active window", ""),
@@ -336,6 +342,7 @@ fn apply_settings(s: &SettingsState, v: &Value, mics: Vec<String>, monitors: &[M
     let hotkeys = &v["hotkeys"];
 
     s.set_launch_at_sign_in(bool_of(&general["launchAtSignin"]));
+    s.set_explorer_menu(bool_of(&general["explorerMenu"]));
     s.set_start_minimised(bool_of(&general["startMinimised"]));
     s.set_tray_click_capture(bool_of(&general["trayClickCapture"]));
     s.set_click_to_preview(bool_of(&general["clickToPreview"]));
@@ -658,7 +665,7 @@ fn apply_uploads(u: &UploadsState, settings: &Value, destinations: &[Destination
     for (target, key, _) in targets {
         let stored = string_of(&up[camel(key)]);
         let options = uploads::options(target, destinations);
-        let shown = uploads::label_for(&stored, destinations);
+        let shown = uploads::shown(target, &stored, destinations);
         let labels_only: Vec<String> = options.iter().map(|(_, label)| label.clone()).collect();
         match target {
             "images" => {

@@ -59,7 +59,11 @@ pub fn dispatch(action: &ActionId, services: &Services) -> Result<(), ServiceErr
 fn routes_through_workflow(id: &str) -> bool {
     matches!(
         id,
-        "capture_region" | "capture_window" | "capture_screen" | "capture_last_region"
+        "capture_region"
+            | "capture_window"
+            | "capture_screen"
+            | "capture_last_region"
+            | "capture_multi_region"
     )
 }
 

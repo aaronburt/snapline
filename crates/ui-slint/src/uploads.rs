@@ -35,6 +35,8 @@ pub struct DestinationItem {
     pub configured: bool,
     pub kind: String,
     pub action: String,
+    pub uploads_files: bool,
+    pub shortens_links: bool,
 }
 
 impl From<&DestinationViewDto> for DestinationItem {
@@ -62,6 +64,8 @@ impl From<&DestinationViewDto> for DestinationItem {
             configured: view.configured,
             kind: kind.to_string(),
             action: action.to_string(),
+            uploads_files: view.uploads_files,
+            shortens_links: view.shortens_links,
         }
     }
 }
@@ -82,13 +86,19 @@ pub fn options(target: &str, destinations: &[DestinationItem]) -> Vec<(String, S
                     .into_iter()
                     .map(|s| (s.id().into(), s.name().into())),
             )
+            .chain(
+                destinations
+                    .iter()
+                    .filter(|item| item.configured && item.shortens_links)
+                    .map(|item| (item.id.clone(), format!("Custom: {}", item.name))),
+            )
             .collect();
     }
     let mut out = vec![(SAVE_LOCALLY.0.into(), SAVE_LOCALLY.1.into())];
     out.extend(
         destinations
             .iter()
-            .filter(|item| item.configured && accepts(&item.kind, target))
+            .filter(|item| item.configured && item.uploads_files && accepts(&item.kind, target))
             .map(|item| (item.id.clone(), item.name.clone())),
     );
     out
@@ -109,6 +119,14 @@ pub fn label_for(stored: &str, destinations: &[DestinationItem]) -> String {
         .find(|item| item.id == stored || item.name == stored)
         .map(|item| item.name.clone())
         .unwrap_or_else(|| stored.to_string())
+}
+
+pub fn shown(target: &str, stored: &str, destinations: &[DestinationItem]) -> String {
+    options(target, destinations)
+        .into_iter()
+        .find(|(id, _)| id == stored)
+        .map(|(_, label)| label)
+        .unwrap_or_else(|| label_for(stored, destinations))
 }
 
 pub fn value_for(label: &str, options: &[(String, String)]) -> String {
@@ -132,6 +150,8 @@ mod tests {
             configured,
             kind: kind.to_owned(),
             action: String::new(),
+            uploads_files: true,
+            shortens_links: false,
         }
     }
 
@@ -178,6 +198,23 @@ mod tests {
             ]
         );
         assert_eq!(label_for("is_gd", &dests), "is.gd");
+    }
+
+    #[test]
+    fn a_link_only_uploader_is_offered_as_a_shortener_and_not_for_files() {
+        let mut short = dest("custom", "My server", "custom", true);
+        short.uploads_files = false;
+        short.shortens_links = true;
+        let dests = vec![short];
+
+        assert_eq!(options("images", &dests).len(), 1);
+        let shortener = options("shortener", &dests);
+        assert_eq!(
+            shortener.last(),
+            Some(&("custom".into(), "Custom: My server".into()))
+        );
+        assert_eq!(shown("shortener", "custom", &dests), "Custom: My server");
+        assert_eq!(value_for("Custom: My server", &shortener), "custom");
     }
 
     #[test]

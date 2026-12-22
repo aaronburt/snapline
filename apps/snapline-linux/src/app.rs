@@ -377,6 +377,26 @@ impl DesktopPort for LinuxDesktop {
     fn delete_file(&self, path: &Path) -> Result<(), WorkflowError> {
         snapline_linux::trash::recycle(path).map_err(failed)
     }
+
+    fn pin(&self, _image: &Image) -> Result<(), WorkflowError> {
+        Err(WorkflowError::NotAvailableYet)
+    }
+
+    fn print(&self, image: &Image, file: Option<&Path>) -> Result<(), WorkflowError> {
+        let path = match file {
+            Some(file) => file.to_path_buf(),
+            None => {
+                use snapline_core::ports::ImageCodec as _;
+                let bytes = LinuxCodec::new()
+                    .encode(image, snapline_core::image::ImageFormat::Png, 100)
+                    .map_err(failed)?;
+                let path = std::env::temp_dir().join("snapline-print.png");
+                std::fs::write(&path, bytes).map_err(failed)?;
+                path
+            }
+        };
+        snapline_linux::shell::print_file(&path).map_err(failed)
+    }
 }
 
 struct ShellHost;
