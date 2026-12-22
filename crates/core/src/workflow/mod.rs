@@ -17,7 +17,7 @@ pub use run::{
     resume_after_upload, run, Recorded, RecordingDetails, RunContext, RunError, RunErrorKind,
     RunReport, SaveRequest, StepOutcome, StepStatus, UploadRequest, Uploaded,
 };
-pub use step::{CaptureKind, RecordKind, Step};
+pub use step::{CaptureKind, RecordKind, ShareService, Step};
 
 pub const DEFAULT_WORKFLOW_ID: &str = "default";
 pub const DEFAULT_WORKFLOW_NAME: &str = "Screenshot to link";
@@ -38,6 +38,19 @@ pub struct Workflow {
 
 fn default_enabled() -> bool {
     true
+}
+
+impl Step {
+    pub const fn needs_link(&self) -> bool {
+        matches!(
+            self,
+            Self::CopyLink { .. } | Self::OpenLink | Self::ShowQrCode | Self::ShareLink { .. }
+        )
+    }
+
+    pub const fn follows_upload(&self) -> bool {
+        self.needs_link() || matches!(self, Self::DeleteFile)
+    }
 }
 
 impl Workflow {
@@ -112,6 +125,12 @@ impl Workflow {
                     step: Some(index),
                     error: ValidationError::CopyLinkWithoutUpload,
                 }),
+                Step::OpenLink | Step::ShowQrCode | Step::ShareLink { .. } if !uploaded => {
+                    violations.push(Violation {
+                        step: Some(index),
+                        error: ValidationError::LinkStepWithoutUpload,
+                    });
+                }
                 Step::CopyText if !extracted => violations.push(Violation {
                     step: Some(index),
                     error: ValidationError::CopyTextWithoutExtractText,
@@ -145,6 +164,8 @@ pub enum ValidationError {
     ConvertToGifWithoutRecord,
     #[error("This step requires an earlier Save or Save as step.")]
     FileStepWithoutSave,
+    #[error("This step requires an earlier Upload step.")]
+    LinkStepWithoutUpload,
     #[error("Delete file requires earlier Save and Upload steps.")]
     DeleteWithoutSaveAndUpload,
 }
@@ -249,6 +270,7 @@ pub trait DesktopPort {
     fn delete_file(&self, path: &Path) -> Result<(), WorkflowError>;
     fn pin(&self, image: &Image) -> Result<(), WorkflowError>;
     fn print(&self, image: &Image, file: Option<&Path>) -> Result<(), WorkflowError>;
+    fn open_url(&self, url: &str) -> Result<(), WorkflowError>;
 }
 
 pub struct WorkflowPorts<'a> {

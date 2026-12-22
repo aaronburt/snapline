@@ -7,8 +7,8 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};
 use snapline_services::dto::hotkeys::{BlockedReasonDto, HotkeysResp, PreviewDto};
 use snapline_services::dto::settings::LinkFormatDto;
 use snapline_services::dto::workflow::{
-    CaptureStepKindDto, DestinationOption, RecordStepKindDto, StepDto, WorkflowInfo, WorkflowInput,
-    WorkflowReq, WorkflowResp,
+    CaptureStepKindDto, DestinationOption, RecordStepKindDto, ShareService, StepDto, WorkflowInfo,
+    WorkflowInput, WorkflowReq, WorkflowResp,
 };
 
 use crate::backend::Backend;
@@ -38,6 +38,9 @@ pub const STEP_CHOICES: &[(&str, &str)] = &[
     ("pin", "Pin to screen"),
     ("print", "Print"),
     ("scan_qr", "Scan QR code"),
+    ("open_link", "Open link"),
+    ("show_qr_code", "Show QR code"),
+    ("share_link", "Share link"),
 ];
 
 const CAPTURE_KINDS: &[(CaptureStepKindDto, &str)] = &[
@@ -122,6 +125,9 @@ pub fn step_label(step: &StepDto) -> &'static str {
         StepDto::Pin => "Pin to screen",
         StepDto::Print => "Print",
         StepDto::ScanQr => "Scan QR code",
+        StepDto::OpenLink => "Open link",
+        StepDto::ShowQrCode => "Show QR code",
+        StepDto::ShareLink { .. } => "Share link",
     }
 }
 
@@ -157,6 +163,9 @@ pub fn step_icon(step: &StepDto) -> &'static str {
         StepDto::Pin => "pin",
         StepDto::Print => "print",
         StepDto::ScanQr => "qr",
+        StepDto::OpenLink => "open",
+        StepDto::ShowQrCode => "qr",
+        StepDto::ShareLink { .. } => "link",
     }
 }
 
@@ -189,6 +198,11 @@ fn new_step(choice: &str) -> Option<StepDto> {
         "pin" => StepDto::Pin,
         "print" => StepDto::Print,
         "scan_qr" => StepDto::ScanQr,
+        "open_link" => StepDto::OpenLink,
+        "show_qr_code" => StepDto::ShowQrCode,
+        "share_link" => StepDto::ShareLink {
+            service: ShareService::Email,
+        },
         _ => return None,
     })
 }
@@ -462,6 +476,13 @@ fn step_choices(step: &StepDto, destinations: &[DestinationOption]) -> (Vec<Stri
             LINK_FORMATS.iter().map(|(_, l)| (*l).to_string()).collect(),
             find_label(LINK_FORMATS, *format),
         ),
+        StepDto::ShareLink { service } => (
+            ShareService::ALL
+                .iter()
+                .map(|service| service.label().to_string())
+                .collect(),
+            service.label().to_string(),
+        ),
         StepDto::Upload { dest } => {
             let mut labels = vec!["Default destination".to_string()];
             labels.extend(destinations.iter().map(|d| d.name.clone()));
@@ -497,6 +518,14 @@ fn set_choice(editor: &mut Editor, index: usize, label: &str) {
         StepDto::CopyLink { format } => {
             if let Some(next) = find_value(LINK_FORMATS, label) {
                 *format = next;
+            }
+        }
+        StepDto::ShareLink { service } => {
+            if let Some(next) = ShareService::ALL
+                .into_iter()
+                .find(|service| service.label() == label)
+            {
+                *service = next;
             }
         }
         StepDto::Upload { dest } => {

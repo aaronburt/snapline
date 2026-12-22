@@ -67,6 +67,13 @@ pub fn open_url(url: &str) -> Result<(), ShellError> {
     launch(w!("open"), &HSTRING::from(url), ShellError::OpenUrl)
 }
 
+pub fn open_mail(url: &str) -> Result<(), ShellError> {
+    if !url.starts_with("mailto:?") || url.chars().any(char::is_whitespace) {
+        return Err(ShellError::InvalidUrl);
+    }
+    launch(w!("open"), &HSTRING::from(url), ShellError::OpenUrl)
+}
+
 pub fn print_file(path: &Path) -> Result<(), ShellError> {
     launch(w!("print"), &HSTRING::from(path), ShellError::Print)
 }

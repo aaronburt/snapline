@@ -319,7 +319,7 @@ pub fn resume_after_upload(
     }
     let mut outcomes = Vec::new();
     for (index, step) in workflow.steps.iter().enumerate() {
-        if !matches!(step, Step::CopyLink { .. } | Step::DeleteFile) {
+        if !step.follows_upload() {
             continue;
         }
         match execute_step(index, step, workflow, ports, context) {
@@ -614,6 +614,26 @@ fn execute_step(
             }
             Ok(StepStatus::Done)
         }
+        Step::OpenLink => with_link(index, step, context, |link, _| {
+            ports
+                .desktop
+                .open_url(link)
+                .map_err(|error| port_error(index, step, error))
+        }),
+        Step::ShareLink { service } => with_link(index, step, context, |link, _| {
+            ports
+                .desktop
+                .open_url(&service.url(link))
+                .map_err(|error| port_error(index, step, error))
+        }),
+        Step::ShowQrCode => with_link(index, step, context, |link, _| {
+            let image = crate::qr::make_image(link)
+                .map_err(|error| failure(index, step, error.to_string()))?;
+            ports
+                .desktop
+                .pin(&image)
+                .map_err(|error| port_error(index, step, error))
+        }),
         Step::DeleteFile => {
             if context.upload_id.is_none() {
                 return Ok(StepStatus::Done);
@@ -629,6 +649,25 @@ fn execute_step(
             })
         }
     }
+}
+
+fn with_link(
+    index: usize,
+    step: &Step,
+    context: &mut RunContext,
+    action: impl FnOnce(&str, &mut RunContext) -> Result<(), RunErrorKind>,
+) -> Result<StepStatus, RunErrorKind> {
+    let Some(link) = context.link.clone() else {
+        if context.upload_id.is_some() {
+            return Ok(StepStatus::Deferred);
+        }
+        if context.explicit_capture_output {
+            return Ok(StepStatus::Done);
+        }
+        return Err(missing(index, step, "There is no link yet."));
+    };
+    action(&link, context)?;
+    Ok(StepStatus::Done)
 }
 
 fn with_saved_file(
@@ -1006,6 +1045,11 @@ mod tests {
 
         fn print(&self, _image: &Image, _file: Option<&Path>) -> Result<(), WorkflowError> {
             self.desktop_log.borrow_mut().push("print".to_string());
+            Ok(())
+        }
+
+        fn open_url(&self, url: &str) -> Result<(), WorkflowError> {
+            self.desktop_log.borrow_mut().push(format!("open {url}"));
             Ok(())
         }
     }
@@ -1819,5 +1863,37 @@ mod tests {
         run(&workflow, &fake.ports(), &mut RunContext::default()).expect("run");
         assert!(fake.clipboard_texts.borrow().is_empty());
         assert_eq!(fake.sounds.borrow().len(), 1);
+    }
+
+    #[test]
+    fn link_steps_run_once_the_upload_has_a_link() {
+        let fake = Fake::new();
+        let workflow = flow(
+            "Upload and share",
+            vec![
+                capture(CaptureKind::Region),
+                Step::Upload { dest: None },
+                Step::OpenLink,
+                Step::ShowQrCode,
+                Step::ShareLink {
+                    service: crate::workflow::ShareService::X,
+                },
+            ],
+        );
+        let mut context = RunContext::default();
+        let report = run(&workflow, &fake.ports(), &mut context).expect("run");
+        assert_eq!(report.deferred, vec![2, 3, 4]);
+        assert!(fake.desktop_log.borrow().is_empty());
+        let upload_id = report.upload_id.expect("upload").get();
+        resume_after_upload(&workflow, &fake.ports(), &mut context, uploaded(upload_id))
+            .expect("resume");
+        assert_eq!(
+            *fake.desktop_log.borrow(),
+            vec![
+                "open https://example.com/a.png",
+                "pin",
+                "open https://x.com/intent/tweet?url=https%3A%2F%2Fexample.com%2Fa.png",
+            ]
+        );
     }
 }

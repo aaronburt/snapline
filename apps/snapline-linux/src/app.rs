@@ -393,6 +393,10 @@ impl DesktopPort for LinuxDesktop {
         };
         snapline_linux::shell::print_file(&path).map_err(failed)
     }
+
+    fn open_url(&self, url: &str) -> Result<(), WorkflowError> {
+        snapline_linux::shell::open_url(url).map_err(failed)
+    }
 }
 
 struct ShellHost;

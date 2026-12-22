@@ -403,6 +403,14 @@ impl DesktopPort for DesktopImpl {
         };
         snapline_win::shell::print_file(&path).map_err(failed)
     }
+
+    fn open_url(&self, url: &str) -> Result<(), WorkflowError> {
+        if url.starts_with("mailto:") {
+            snapline_win::shell::open_mail(url).map_err(failed)
+        } else {
+            snapline_win::shell::open_url(url).map_err(failed)
+        }
+    }
 }
 
 struct ShellHostImpl;

@@ -5,6 +5,7 @@ use snapline_core::link_format::LinkFormat;
 use snapline_core::workflow::{CaptureKind, RecordKind, Step, Violation, Workflow};
 
 use crate::dto::settings::LinkFormatDto;
+pub use snapline_core::workflow::ShareService;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "data", rename_all = "camelCase")]
@@ -136,6 +137,12 @@ pub enum StepDto {
     Pin,
     Print,
     ScanQr,
+    OpenLink,
+    ShowQrCode,
+    ShareLink {
+        #[serde(default)]
+        service: ShareService,
+    },
 }
 
 impl From<CaptureKind> for CaptureStepKindDto {
@@ -232,6 +239,9 @@ impl From<Step> for StepDto {
             Step::Pin => Self::Pin,
             Step::Print => Self::Print,
             Step::ScanQr => Self::ScanQr,
+            Step::OpenLink => Self::OpenLink,
+            Step::ShowQrCode => Self::ShowQrCode,
+            Step::ShareLink { service } => Self::ShareLink { service },
         }
     }
 }
@@ -264,6 +274,9 @@ impl From<StepDto> for Step {
             StepDto::Pin => Self::Pin,
             StepDto::Print => Self::Print,
             StepDto::ScanQr => Self::ScanQr,
+            StepDto::OpenLink => Self::OpenLink,
+            StepDto::ShowQrCode => Self::ShowQrCode,
+            StepDto::ShareLink { service } => Self::ShareLink { service },
         }
     }
 }
@@ -375,6 +388,11 @@ mod tests {
             Step::Pin,
             Step::Print,
             Step::ScanQr,
+            Step::OpenLink,
+            Step::ShowQrCode,
+            Step::ShareLink {
+                service: ShareService::LinkedIn,
+            },
         ];
         for step in steps {
             let dto = StepDto::from(step.clone());

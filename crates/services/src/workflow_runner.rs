@@ -122,6 +122,10 @@ impl DesktopPort for UnavailableDesktop {
     fn print(&self, _image: &Image, _file: Option<&Path>) -> Result<(), WorkflowError> {
         Err(WorkflowError::NotAvailableYet)
     }
+
+    fn open_url(&self, _url: &str) -> Result<(), WorkflowError> {
+        Err(WorkflowError::NotAvailableYet)
+    }
 }
 
 struct SilentClipboard;
@@ -739,7 +743,7 @@ impl WorkflowRunner {
             .unwrap_or_else(|| default_from_general(&settings.general.default_workflow))
             .steps
             .into_iter()
-            .filter(|step| matches!(step, Step::CopyLink { .. }))
+            .filter(Step::needs_link)
             .collect();
         match self.hand_off_recording(saved, copy_link) {
             Ok(()) => Ok(()),
@@ -869,7 +873,7 @@ impl WorkflowRunner {
                     skipped_upload = false;
                     true
                 }
-                Step::CopyLink { .. } | Step::DeleteFile if skipped_upload => false,
+                step if step.follows_upload() && skipped_upload => false,
                 _ => true,
             });
         }
@@ -879,7 +883,7 @@ impl WorkflowRunner {
                 has_upload = true;
                 true
             }
-            Step::CopyLink { .. } | Step::DeleteFile => has_upload,
+            step if step.follows_upload() => has_upload,
             _ => true,
         });
         match workflow.steps.first_mut() {
@@ -1211,6 +1215,11 @@ mod tests {
 
         fn print(&self, _image: &Image, _file: Option<&Path>) -> Result<(), WorkflowError> {
             self.log("print");
+            Ok(())
+        }
+
+        fn open_url(&self, url: &str) -> Result<(), WorkflowError> {
+            self.log(format!("open:{url}"));
             Ok(())
         }
     }
