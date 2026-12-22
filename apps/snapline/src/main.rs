@@ -967,6 +967,15 @@ static FRAME_ID: AtomicU64 = AtomicU64::new(1);
 struct RecordingMediaImpl;
 
 impl MediaPort for RecordingMediaImpl {
+    fn camera_device(&self, wanted: &str) -> Option<String> {
+        let mut cameras = snapline_win::camera::cameras().into_iter();
+        if wanted == recording::DEFAULT_CAMERA {
+            cameras.next()
+        } else {
+            cameras.find(|name| name == wanted)
+        }
+    }
+
     fn first_frame(
         &self,
         video: &std::path::Path,
@@ -1637,6 +1646,7 @@ mod recording_desktop_tests {
             quality: VideoQuality::High,
             audio: Vec::new(),
             cursor: true,
+            camera: None,
         })
         .expect("recording command");
         let mut running = RunningFfmpeg::start(command).expect("start FFmpeg");

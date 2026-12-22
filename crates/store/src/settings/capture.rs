@@ -29,6 +29,11 @@ pub struct Capture {
     pub microphone_volume: AudioVolume,
     pub recording_border: bool,
     pub record_cursor: bool,
+    pub record_camera: bool,
+    pub camera_device: String,
+    pub camera_position: CameraPosition,
+    pub camera_shape: CameraShape,
+    pub camera_size: CameraSize,
     pub record_delay: CaptureDelay,
     pub record_limit: RecordLimit,
     pub ffmpeg_path: Option<PathBuf>,
@@ -64,6 +69,11 @@ impl Default for Capture {
             microphone_volume: AudioVolume::Full,
             recording_border: true,
             record_cursor: true,
+            record_camera: false,
+            camera_device: "Default camera".to_owned(),
+            camera_position: CameraPosition::BottomRight,
+            camera_shape: CameraShape::Rectangle,
+            camera_size: CameraSize::Medium,
             record_delay: CaptureDelay::Off,
             record_limit: RecordLimit::Off,
             ffmpeg_path: None,
@@ -98,6 +108,49 @@ pub enum CaptureDelay {
 impl Default for CaptureDelay {
     fn default() -> Self {
         Self::Off
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CameraPosition {
+    #[serde(rename = "top_left")]
+    TopLeft,
+    #[serde(rename = "top_right")]
+    TopRight,
+    #[serde(rename = "bottom_left")]
+    BottomLeft,
+    #[default]
+    #[serde(rename = "bottom_right")]
+    BottomRight,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CameraShape {
+    #[default]
+    #[serde(rename = "rectangle")]
+    Rectangle,
+    #[serde(rename = "circle")]
+    Circle,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CameraSize {
+    #[serde(rename = "10")]
+    Small,
+    #[default]
+    #[serde(rename = "20")]
+    Medium,
+    #[serde(rename = "30")]
+    Large,
+}
+
+impl CameraSize {
+    pub const fn percent(self) -> u32 {
+        match self {
+            Self::Small => 10,
+            Self::Medium => 20,
+            Self::Large => 30,
+        }
     }
 }
 
