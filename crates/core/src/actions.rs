@@ -101,6 +101,20 @@ pub const CATALOGUE: &[ActionDef] = &[
         available_from_milestone: 8,
     },
     ActionDef {
+        id: "record_last_region",
+        label: "Record last region again",
+        default_chord: None,
+        group: "recording",
+        available_from_milestone: 8,
+    },
+    ActionDef {
+        id: "record_last_region_gif",
+        label: "Record last region as GIF",
+        default_chord: None,
+        group: "recording",
+        available_from_milestone: 8,
+    },
+    ActionDef {
         id: "record_stop",
         label: "Stop recording",
         default_chord: None,
