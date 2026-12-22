@@ -1,6 +1,7 @@
 use snapline_core::annotate::{
-    crop_image, label_rect, label_text_origin, smooth, step_rect, text_size, Canvas, Document,
-    Rgba, Shape, BLUR_BLOCK, CORNER_RADIUS, LABEL_RADIUS, STEP_RADIUS, STEP_SIZE, TEXT_SIZE,
+    arrow_wings, crop_image, heading_origin, label_rect, label_text_origin, layers, smooth,
+    spotlight_dim, step_rect, text_size, Canvas, Document, Rgba, Shape, BLUR_BLOCK, CORNER_RADIUS,
+    LABEL_RADIUS, SPOTLIGHT_SHADE, STEP_RADIUS, STEP_SIZE, TEXT_SIZE,
 };
 use snapline_core::geometry::{Point, Px, Rect};
 use snapline_core::image::Image;
@@ -149,6 +150,29 @@ impl<'a> D2dCanvas<'a> {
         self.antialias(D2D1_ANTIALIAS_MODE_ALIASED);
     }
 
+    pub(crate) fn draw_shapes<'s>(
+        &mut self,
+        shapes: impl Iterator<Item = &'s Shape>,
+        frozen: &Image,
+    ) {
+        let area = Rect::new(
+            Px::ZERO,
+            Px::ZERO,
+            Px(frozen.width() as i32),
+            Px(frozen.height() as i32),
+        );
+        let layers = layers(shapes, area);
+        for shape in layers.under {
+            self.draw_shape(shape, frozen);
+        }
+        for dim in layers.dim {
+            self.fill_rect(dim, Px::ZERO, SPOTLIGHT_SHADE);
+        }
+        for shape in layers.over {
+            self.draw_shape(shape, frozen);
+        }
+    }
+
     pub(crate) fn draw_shape(&mut self, shape: &Shape, frozen: &Image) {
         match shape {
             Shape::Rect { rect, style } => {
@@ -206,6 +230,26 @@ impl<'a> D2dCanvas<'a> {
             Shape::Blur { rect } => {
                 self.pixelate(*rect, BLUR_BLOCK, frozen);
             }
+            Shape::Line { tail, tip, style } => {
+                self.line(*tail, *tip, style.width(), style.rgba());
+            }
+            Shape::FreehandArrow { points, style } => {
+                self.draw_freehand_arrow(points, self.width(style.width()), style.rgba());
+            }
+            Shape::Redact { rect } => {
+                self.fill_rect(*rect, Px::ZERO, Rgba::BLACK);
+            }
+            Shape::Spotlight { rect } => {
+                let area = Rect::new(
+                    Px::ZERO,
+                    Px::ZERO,
+                    Px(frozen.width() as i32),
+                    Px(frozen.height() as i32),
+                );
+                for dim in spotlight_dim(area, &[*rect]) {
+                    self.fill_rect(dim, Px::ZERO, SPOTLIGHT_SHADE);
+                }
+            }
         }
     }
 
@@ -221,28 +265,28 @@ impl<'a> D2dCanvas<'a> {
             Some(control) => quadratic(tail, control, tip),
             None => vec![tail, tip],
         };
-        let direction = match curve {
-            Some(control) => (
-                f64::from(tip.x.0 - control.x.0),
-                f64::from(tip.y.0 - control.y.0),
-            ),
-            None => (f64::from(tip.x.0 - tail.x.0), f64::from(tip.y.0 - tail.y.0)),
-        };
-        let length = direction.0.hypot(direction.1);
-        if length == 0.0 {
-            return;
-        }
-        let ux = direction.0 / length;
-        let uy = direction.1 / length;
+        let from = curve.unwrap_or(tail);
         let head = (f64::from(width) * 2.0 + 12.0).max(14.0);
-        let back_x = f64::from(tip.x.0) - ux * head;
-        let back_y = f64::from(tip.y.0) - uy * head;
-        let wing = head * 0.5;
-        let first = Point::new(Px(round(back_x - uy * wing)), Px(round(back_y + ux * wing)));
-        let second = Point::new(Px(round(back_x + uy * wing)), Px(round(back_y - ux * wing)));
+        let Some([first, second]) = arrow_wings(from, tip, head) else {
+            return;
+        };
         self.polyline_with(&shaft, width, colour);
         self.polyline_with(&[tip, first], width, colour);
         self.polyline_with(&[tip, second], width, colour);
+    }
+
+    fn draw_freehand_arrow(&mut self, points: &[Point], width: f32, colour: Rgba) {
+        let Some(&tip) = points.last() else {
+            return;
+        };
+        self.polyline_with(&smooth(points), width, colour);
+        let head = (f64::from(width) * 2.0 + 12.0).max(14.0);
+        if let Some([first, second]) =
+            heading_origin(points).and_then(|from| arrow_wings(from, tip, head))
+        {
+            self.polyline_with(&[tip, first], width, colour);
+            self.polyline_with(&[tip, second], width, colour);
+        }
     }
 
     fn polyline_with(&mut self, points: &[Point], width: f32, colour: Rgba) {
@@ -453,12 +497,18 @@ pub(crate) fn draw_document(
     origin: Point,
     scale: f32,
     stroke: Option<&ID2D1StrokeStyle>,
+    preview: Option<&Shape>,
 ) {
     let context = &gpu.context;
     let mut canvas = D2dCanvas::new(context, &gpu.write, origin, scale, stroke);
-    for annotation in document.annotations() {
-        canvas.draw_shape(&annotation.shape, document.image());
-    }
+    canvas.draw_shapes(
+        document
+            .annotations()
+            .iter()
+            .map(|annotation| &annotation.shape)
+            .chain(preview),
+        document.image(),
+    );
 }
 
 #[cfg(test)]
@@ -538,9 +588,13 @@ pub(crate) fn render_document_region(
             scale,
             stroke,
         );
-        for annotation in document.annotations() {
-            canvas.draw_shape(&annotation.shape, document.image());
-        }
+        canvas.draw_shapes(
+            document
+                .annotations()
+                .iter()
+                .map(|annotation| &annotation.shape),
+            document.image(),
+        );
     }
     let drawn = unsafe { context.EndDraw(None, None) };
     // SAFETY: restores the target that was active before this render pass.
