@@ -169,6 +169,7 @@ pub(crate) fn target(route: &str) -> (i32, Option<&str>) {
         "/history" | "" => (3, None),
         "/workflows" => (4, None),
         "/settings/uploads" => (5, None),
+        "/settings/effects" => (7, None),
         "/tools" => (6, None),
         other => match other.strip_prefix("/workflows/") {
             Some(id) => (4, Some(id)),
@@ -360,6 +361,7 @@ mod tests {
         assert_eq!(target("/workflows/new"), (4, Some("new")));
         assert_eq!(target("/workflows/wf-1?x=2#frag"), (4, Some("wf-1")));
         assert_eq!(target("/settings/uploads"), (5, None));
+        assert_eq!(target("/settings/effects"), (7, None));
         assert_eq!(target("/tools?qr=hello#top"), (6, None));
         assert_eq!(target("/tools/"), (6, None));
         assert_eq!(target("/unknown"), (0, None));

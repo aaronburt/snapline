@@ -1,4 +1,8 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
 use serde_json::Value;
+use snapline_core::effects::TextRenderer;
 use snapline_core::image::Image;
 use snapline_core::scale::{ScaleRequest, ScaledImage};
 use snapline_services::dto::settings::{SettingsDto, SettingsReq, SettingsResp};
@@ -34,6 +38,12 @@ pub trait Host: Send + Sync {
         None
     }
 
+    fn pick_image(&self) -> Option<PathBuf> {
+        None
+    }
+    fn text_renderer(&self) -> Option<Arc<dyn TextRenderer>> {
+        None
+    }
     fn copy_text(&self, _text: &str) -> Result<(), String> {
         Err("Copying is not available here.".to_owned())
     }
