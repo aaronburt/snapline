@@ -754,6 +754,8 @@ fn body_label(value: Option<&str>) -> &'static str {
         Some("Binary") => "Binary",
         Some("FormURLEncoded") => "Form URL-encoded",
         Some("JSON") => "JSON",
+        Some("XML") => "XML",
+        Some("None") => "No body",
         _ => "Multipart form data",
     }
 }
@@ -763,6 +765,8 @@ fn body_value(label: &str) -> &'static str {
         "Binary" => "Binary",
         "Form URL-encoded" => "FormURLEncoded",
         "JSON" => "JSON",
+        "XML" => "XML",
+        "No body" => "None",
         _ => "MultipartFormData",
     }
 }
@@ -774,6 +778,7 @@ fn path_display(value: Option<&str>) -> String {
     if let Some(path) = value
         .strip_prefix("{json:")
         .and_then(|rest| rest.strip_suffix('}'))
+        .filter(|path| !path.contains(['{', '}', '|']))
     {
         return if path.starts_with('$') {
             path.to_string()
