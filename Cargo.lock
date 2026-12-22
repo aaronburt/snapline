@@ -5725,6 +5725,7 @@ dependencies = [
 name = "snapline-overlay"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "snapline-core",
  "snapline-win",
  "thiserror 2.0.21",
