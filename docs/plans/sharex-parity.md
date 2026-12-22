@@ -31,7 +31,7 @@ Read from the repository on 2026-11-10. "Wired" means reachable by a user; "back
 | Open a history item or file in the editor; pin to screen | Wired from History | `services/src/editor.rs`, `HistoryPage.svelte` |
 | Re-upload a history item elsewhere | Wired | `UploadReq::UploadElsewhere` |
 | Per-type destinations | Five settings; only `images` and `videos_and_gifs` are read | `store/src/settings/uploads.rs`, `services/src/workflow_runner.rs:424` |
-| Link shortener | is.gd, v.gd, TinyURL; no custom shorteners yet | `upload/src/shorten.rs` |
+| Link shortener | is.gd, v.gd, TinyURL, custom `.sxcu` | `upload/src/shorten.rs` |
 | Video converter, image combiner, QR | Backend only since the Tools pages were removed | `services/src/tools/` |
 
 Facts that constrain the design:
