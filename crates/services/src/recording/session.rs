@@ -10,7 +10,7 @@ use snapline_core::ffmpeg_args::{
 };
 use snapline_core::ports::OverlayTheme;
 use snapline_core::record_place;
-use snapline_core::recording::{RecordingEvent, RecordingMachine, RecordingState};
+use snapline_core::recording::{RecordingEvent, RecordingMachine, RecordingState, RecordingTarget};
 
 use crate::AppEvent;
 
@@ -51,6 +51,7 @@ pub(super) struct SessionPlan {
 
 pub(super) enum Command {
     Stop,
+    TogglePause,
     Cancel,
 }
 
@@ -68,6 +69,10 @@ pub(super) struct SessionControl {
 impl SessionControl {
     pub(super) fn stop(&self) {
         let _ = self.stop.try_send(Command::Stop);
+    }
+
+    pub(super) fn toggle_pause(&self) {
+        let _ = self.stop.try_send(Command::TogglePause);
     }
 
     pub(super) fn cancel(&self) {
@@ -125,6 +130,10 @@ impl Session {
         let cancel: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
             let _ = cancel_commands.try_send(Command::Cancel);
         });
+        let pause_commands = commands.clone();
+        let pause: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            let _ = pause_commands.try_send(Command::TogglePause);
+        });
         let thread = thread::Builder::new()
             .name("snapline-recorder".to_owned())
             .spawn(move || {
@@ -134,8 +143,11 @@ impl Session {
                     &mut machine,
                     &thread_status,
                     &inbox,
-                    stop,
-                    cancel,
+                    Callbacks {
+                        stop,
+                        cancel,
+                        pause,
+                    },
                 );
                 let outcome = match outcome {
                     Err(error) => Err(finish_failed_session(
@@ -177,6 +189,154 @@ impl Session {
     }
 }
 
+struct Callbacks {
+    stop: Arc<dyn Fn() + Send + Sync>,
+    cancel: Arc<dyn Fn() + Send + Sync>,
+    pause: Arc<dyn Fn() + Send + Sync>,
+}
+
+struct Segments<'a> {
+    plan: &'a SessionPlan,
+    ports: &'a RecordingPorts,
+    target: RecordingTarget,
+    output_index: u32,
+    paths: Vec<PathBuf>,
+}
+
+impl Segments<'_> {
+    fn next_path(&self) -> PathBuf {
+        match self.paths.len() {
+            0 => self.plan.output.clone(),
+            count => sibling(&self.plan.output, &format!("part{count}")),
+        }
+    }
+
+    fn start(&mut self, resources: &mut SessionResources) -> Result<(), RecordError> {
+        let pipes = if self.plan.settings.audio.enabled() && self.plan.kind == RecordedKind::Video {
+            let session = self
+                .ports
+                .audio
+                .start(&self.plan.settings.audio)
+                .map_err(|error| RecordError::Audio(error.to_string()))?;
+            let pipes = session.pipes();
+            resources.audio = Some(session);
+            pipes
+        } else {
+            Vec::new()
+        };
+        let output = self.next_path();
+        let settings = &self.plan.settings;
+        let command = match self.plan.kind {
+            RecordedKind::Video => ffmpeg_args::video_command(&VideoRequest {
+                ffmpeg: settings.ffmpeg.clone(),
+                target: self.target,
+                output: output.clone(),
+                output_index: self.output_index,
+                format: settings.format,
+                encoder: self
+                    .ports
+                    .ffmpeg
+                    .best_encoder(&settings.ffmpeg, settings.format),
+                frame_rate: settings.frame_rate,
+                quality: settings.quality,
+                audio: pipes,
+            })
+            .map_err(|error| RecordError::Invalid(error.to_string()))?,
+            RecordedKind::Gif => ffmpeg_args::gif_capture_command(&GifCaptureRequest {
+                ffmpeg: settings.ffmpeg.clone(),
+                target: self.target,
+                output: output.clone(),
+                output_index: self.output_index,
+                frame_rate: settings.gif.frame_rate,
+            })
+            .map_err(|error| RecordError::Invalid(error.to_string()))?,
+        };
+        let process = self
+            .ports
+            .ffmpeg
+            .start(command)
+            .map_err(|error| RecordError::FfmpegStart(error.to_string()))?;
+        resources.ffmpeg = Some(process);
+        self.paths.push(output);
+        Ok(())
+    }
+
+    fn join(&self) -> Result<(), RecordError> {
+        if self.paths.len() < 2 {
+            return Ok(());
+        }
+        let output = &self.plan.output;
+        let written: Vec<&PathBuf> = self
+            .paths
+            .iter()
+            .filter(|path| std::fs::metadata(path).is_ok_and(|meta| meta.len() > 0))
+            .collect();
+        let failed = |detail: String| {
+            RecordError::Join(format!(
+                "{detail} The parts were kept next to {}.",
+                output.display()
+            ))
+        };
+        match written.as_slice() {
+            [] => return Err(failed("Nothing was written.".to_owned())),
+            [only] => {
+                if *only != output {
+                    std::fs::rename(only, output).map_err(|error| failed(error.to_string()))?;
+                }
+            }
+            parts => {
+                let list = output.with_extension("txt");
+                let entries: String = parts
+                    .iter()
+                    .filter_map(|path| path.file_name())
+                    .map(|name| format!("file '{}'\n", name.to_string_lossy()))
+                    .collect();
+                std::fs::write(&list, entries).map_err(|error| failed(error.to_string()))?;
+                let joined = sibling(output, "joined");
+                let container = match self.plan.kind {
+                    RecordedKind::Video => self.plan.settings.format.container(),
+                    RecordedKind::Gif => "mp4",
+                };
+                let command = ffmpeg_args::concat_command(
+                    &self.plan.settings.ffmpeg,
+                    &list,
+                    &joined,
+                    container,
+                )
+                .map_err(|error| failed(error.to_string()))?;
+                let exit = self
+                    .ports
+                    .ffmpeg
+                    .start(command)
+                    .and_then(|mut process| process.wait());
+                remove_file(&list);
+                let exit = exit.map_err(|error| failed(error.to_string()))?;
+                if !exit.success {
+                    remove_file(&joined);
+                    return Err(failed(ffmpeg_reason(&exit.message)));
+                }
+                std::fs::rename(&joined, output).map_err(|error| failed(error.to_string()))?;
+            }
+        }
+        self.remove_parts();
+        Ok(())
+    }
+
+    fn remove_parts(&self) {
+        for path in self.paths.iter().skip(1) {
+            remove_file(path);
+        }
+    }
+}
+
+fn sibling(path: &Path, label: &str) -> PathBuf {
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or("mp4");
+    path.with_extension(format!("{label}.{extension}"))
+}
+
 #[derive(Default)]
 struct SessionResources {
     border: Option<Box<dyn BorderHandle>>,
@@ -196,6 +356,19 @@ impl SessionResources {
         if let Some(mut audio) = self.audio.take() {
             audio.stop();
         }
+    }
+
+    fn set_paused(&mut self, paused: bool) {
+        if let Some(controls) = self.controls.as_mut() {
+            controls.set_paused(paused);
+        }
+    }
+
+    fn pause_capture(&mut self) -> Result<FfmpegExit, RecordError> {
+        if let Some(mut audio) = self.audio.take() {
+            audio.stop();
+        }
+        self.stop_ffmpeg()
     }
 
     fn abort(&mut self) {
@@ -239,7 +412,9 @@ pub(super) fn finish_failed_session(
             plan.output.display()
         ))
     } else {
-        remove_file(&plan.output);
+        if !matches!(error, RecordError::Join(_)) {
+            remove_file(&plan.output);
+        }
         error
     };
     if let Some(converted) = &plan.converted {
@@ -265,8 +440,7 @@ fn run_session(
     machine: &mut RecordingMachine,
     status: &Arc<Mutex<RecordStatus>>,
     inbox: &Receiver<Command>,
-    stop: Arc<dyn Fn() + Send + Sync>,
-    cancel: Arc<dyn Fn() + Send + Sync>,
+    callbacks: Callbacks,
 ) -> Result<SessionOutcome, RecordError> {
     let mut resources = SessionResources::default();
     let outputs = ports.ffmpeg.outputs();
@@ -295,52 +469,21 @@ fn run_session(
         rect: plan.target.rect,
         monitor: plan.target.monitor,
         theme: plan.settings.theme,
-        stop,
-        cancel,
+        stop: callbacks.stop,
+        cancel: callbacks.cancel,
+        pause: callbacks.pause,
     }) {
         Ok(controls) => resources.controls = Some(controls),
         Err(error) => tracing::warn!(%error, "could not show the recording controls"),
     }
-    let pipes = if plan.settings.audio.enabled() {
-        let session = ports
-            .audio
-            .start(&plan.settings.audio)
-            .map_err(|error| RecordError::Audio(error.to_string()))?;
-        let pipes = session.pipes();
-        resources.audio = Some(session);
-        pipes
-    } else {
-        Vec::new()
+    let mut segments = Segments {
+        plan,
+        ports,
+        target,
+        output_index,
+        paths: Vec::new(),
     };
-    let command = match plan.kind {
-        RecordedKind::Video => ffmpeg_args::video_command(&VideoRequest {
-            ffmpeg: plan.settings.ffmpeg.clone(),
-            target,
-            output: plan.output.clone(),
-            output_index,
-            format: plan.settings.format,
-            encoder: ports
-                .ffmpeg
-                .best_encoder(&plan.settings.ffmpeg, plan.settings.format),
-            frame_rate: plan.settings.frame_rate,
-            quality: plan.settings.quality,
-            audio: pipes,
-        })
-        .map_err(|error| RecordError::Invalid(error.to_string()))?,
-        RecordedKind::Gif => ffmpeg_args::gif_capture_command(&GifCaptureRequest {
-            ffmpeg: plan.settings.ffmpeg.clone(),
-            target,
-            output: plan.output.clone(),
-            output_index,
-            frame_rate: plan.settings.gif.frame_rate,
-        })
-        .map_err(|error| RecordError::Invalid(error.to_string()))?,
-    };
-    let process = ports
-        .ffmpeg
-        .start(command)
-        .map_err(|error| RecordError::FfmpegStart(error.to_string()))?;
-    resources.ffmpeg = Some(process);
+    segments.start(&mut resources)?;
     transition(
         machine,
         status,
@@ -348,15 +491,28 @@ fn run_session(
         RecordingEvent::Started,
     )?;
 
-    let duration_ms = match record_until_stop(
+    let ended = record_until_stop(
         machine,
         status,
         ports.events.as_ref(),
         &mut resources,
+        &mut segments,
         inbox,
-    )? {
-        Ended::Stopped(duration_ms) => duration_ms,
-        Ended::Cancelled => return discard(plan, ports, machine, status, &mut resources),
+    );
+    let duration_ms = match ended {
+        Ok(Ended::Stopped(duration_ms)) => duration_ms,
+        Ok(Ended::Cancelled) => {
+            resources.abort();
+            segments.remove_parts();
+            return discard(plan, ports, machine, status, &mut resources);
+        }
+        Err(error) => {
+            resources.abort();
+            if let Err(join) = segments.join() {
+                tracing::warn!(%join, "the recorded parts could not be joined");
+            }
+            return Err(error);
+        }
     };
 
     transition(machine, status, ports.events.as_ref(), RecordingEvent::Stop)?;
@@ -372,11 +528,13 @@ fn run_session(
         return Err(RecordError::Ffmpeg(exit.message));
     }
     if cancel_requested(inbox) {
+        segments.remove_parts();
         return discard(plan, ports, machine, status, &mut resources);
     }
     update_status(status, |current| {
         current.duration_ms = duration_ms;
     });
+    segments.join()?;
 
     let media = if plan.kind == RecordedKind::Gif {
         convert_capture(plan, ports)?
@@ -489,19 +647,51 @@ fn record_until_stop(
     status: &Arc<Mutex<RecordStatus>>,
     events: &dyn EventSink,
     resources: &mut SessionResources,
+    segments: &mut Segments<'_>,
     inbox: &Receiver<Command>,
 ) -> Result<Ended, RecordError> {
-    let started = Instant::now();
+    let mut banked = 0;
+    let mut since = Some(Instant::now());
     loop {
-        let elapsed = elapsed_millis(started);
-        match inbox.recv_timeout(TICK) {
+        let received = inbox.recv_timeout(TICK);
+        let elapsed = banked + since.map_or(0, elapsed_millis);
+        if machine.state() == RecordingState::Recording {
+            let _ = machine.apply(RecordingEvent::Tick(elapsed));
+        }
+        match received {
             Ok(Command::Cancel) => return Ok(Ended::Cancelled),
             Ok(Command::Stop) | Err(RecvTimeoutError::Disconnected) => {
-                if machine.state() == RecordingState::Recording {
-                    let _ = machine.apply(RecordingEvent::Tick(elapsed));
-                }
                 publish(status, machine, events);
                 return Ok(Ended::Stopped(elapsed));
+            }
+            Ok(Command::TogglePause) => {
+                if machine.state() == RecordingState::Recording {
+                    let exit = resources.pause_capture()?;
+                    if !exit.success {
+                        return Err(RecordError::FfmpegStopped(format!(
+                            "FFmpeg failed while pausing. {}",
+                            ffmpeg_reason(&exit.message)
+                        )));
+                    }
+                    banked = elapsed;
+                    since = None;
+                    resources.set_paused(true);
+                    transition(machine, status, events, RecordingEvent::Pause)?;
+                } else if machine.state() == RecordingState::Paused {
+                    match segments.start(resources) {
+                        Ok(()) => {
+                            since = Some(Instant::now());
+                            resources.set_paused(false);
+                            transition(machine, status, events, RecordingEvent::Resume)?;
+                        }
+                        Err(error) => {
+                            if let Some(mut audio) = resources.audio.take() {
+                                audio.stop();
+                            }
+                            tracing::warn!(%error, "the recording could not be resumed");
+                        }
+                    }
+                }
             }
             Err(RecvTimeoutError::Timeout) => {
                 if let Some(process) = resources.ffmpeg.as_mut() {
@@ -516,9 +706,6 @@ fn record_until_stop(
                             "FFmpeg stopped before the recording was stopped. {detail}"
                         )));
                     }
-                }
-                if machine.state() == RecordingState::Recording {
-                    let _ = machine.apply(RecordingEvent::Tick(elapsed));
                 }
                 publish(status, machine, events);
             }
