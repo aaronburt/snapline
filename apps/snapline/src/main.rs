@@ -1147,6 +1147,11 @@ fn main() -> anyhow::Result<()> {
         registry,
     )?;
     let upload_events = uploader.events();
+    if !services.paths()?.portable {
+        if let Err(error) = settings_update::set_explorer_menu(settings.general.explorer_menu) {
+            tracing::warn!(%error, "the Explorer menu could not be updated");
+        }
+    }
     match uploader.recover() {
         Ok(summary) => tracing::info!(?summary, "the upload queue was recovered"),
         Err(error) => tracing::warn!(%error, "the upload queue could not be recovered"),

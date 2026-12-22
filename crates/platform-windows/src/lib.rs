@@ -9,6 +9,7 @@ pub mod clipboard;
 pub mod countdown;
 pub mod credentials;
 pub mod dialogs;
+pub mod explorer_menu;
 pub mod ffmpeg;
 pub mod image_dialog;
 pub mod input;
