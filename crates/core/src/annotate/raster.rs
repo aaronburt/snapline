@@ -3,12 +3,13 @@ use crate::image::{Image, ImageError};
 
 use super::balloon::draw_balloon;
 use super::blur::smooth_blur;
-use super::canvas::{Canvas, Rgba};
+use super::canvas::{Canvas, Glyphs, Rgba};
 use super::cursor::draw_cursor;
 use super::layers::{arrow_wings, heading_origin, spotlight_dim};
 use super::shape::{
     half, label_rect, label_text_origin, magnify_source, points_bounds, round, smooth, step_rect,
-    text_advance, text_scale, Shape, SPOTLIGHT_SHADE, STEP_RADIUS, STEP_SIZE, TEXT_SIZE,
+    text_advance, text_scale, Shape, LABEL_RADIUS, SPOTLIGHT_SHADE, STEP_RADIUS, STEP_SIZE,
+    TEXT_SIZE,
 };
 
 const SUBSAMPLES: u32 = 4;
@@ -44,14 +45,15 @@ impl Raster {
     pub fn draw(&mut self, shape: &Shape, frozen: &Image) {
         match shape {
             Shape::Rect { rect, style } => {
-                self.stroke_rect(
-                    *rect,
-                    super::shape::CORNER_RADIUS,
-                    style.width(),
-                    style.rgba(),
-                );
+                if let Some(fill) = style.fill {
+                    self.fill_rect(*rect, style.corner_radius(), fill.rgba());
+                }
+                self.stroke_rect(*rect, style.corner_radius(), style.width(), style.rgba());
             }
             Shape::Ellipse { rect, style } => {
+                if let Some(fill) = style.fill {
+                    self.fill_ellipse(*rect, fill.rgba());
+                }
                 self.stroke_ellipse(*rect, style.width(), style.rgba());
             }
             Shape::Arrow {
@@ -70,19 +72,19 @@ impl Raster {
                 origin,
                 text,
                 colour,
+                font,
             } => {
                 self.fill_rect(
-                    label_rect(*origin, text),
-                    super::shape::LABEL_RADIUS,
+                    label_rect(*origin, text, font.size.px()),
+                    LABEL_RADIUS,
                     colour.label_background(),
                 );
-                self.text(
-                    label_text_origin(*origin),
-                    text,
-                    TEXT_SIZE,
-                    true,
-                    colour.rgba(),
-                );
+                let glyphs = Glyphs {
+                    size: font.size.px(),
+                    bold: font.bold,
+                    italic: font.italic,
+                };
+                self.text(label_text_origin(*origin), text, glyphs, colour.rgba());
             }
             Shape::Step {
                 center,
@@ -95,7 +97,7 @@ impl Raster {
                 let width = value.chars().count() as i32 * advance;
                 let height = 7 * text_scale(STEP_SIZE);
                 let origin = Point::new(Px(center.x.0 - width / 2), Px(center.y.0 - height / 2));
-                self.text(origin, &value, STEP_SIZE, true, Rgba::WHITE);
+                self.text(origin, &value, Glyphs::bold(STEP_SIZE), Rgba::WHITE);
             }
             Shape::Blur { rect } => {
                 self.pixelate(*rect, super::shape::BLUR_BLOCK, frozen);
@@ -296,7 +298,8 @@ impl Raster {
         }
     }
 
-    fn draw_text(&mut self, origin: Point, text: &str, size: Px, bold: bool, colour: Rgba) {
+    fn draw_text(&mut self, origin: Point, text: &str, font: Glyphs, colour: Rgba) {
+        let Glyphs { size, bold, italic } = font;
         let scale = text_scale(size);
         let advance = text_advance(size);
         for (index, character) in text.chars().enumerate() {
@@ -306,7 +309,12 @@ impl Raster {
                     if bits & (1 << (4 - column)) == 0 {
                         continue;
                     }
-                    let x = origin.x.0 + index as i32 * advance + column * scale;
+                    let slant = if italic {
+                        (6 - row as i32) * scale / 3
+                    } else {
+                        0
+                    };
+                    let x = origin.x.0 + index as i32 * advance + column * scale + slant;
                     let y = origin.y.0 + row as i32 * scale;
                     let width = scale + if bold { 1 } else { 0 };
                     self.solid(Rect::new(Px(x), Px(y), Px(width), Px(scale)), colour);
@@ -379,8 +387,12 @@ impl Canvas for Raster {
         self.stroke_paths(&[points.to_vec()], width, colour);
     }
 
-    fn text(&mut self, origin: Point, text: &str, size: Px, bold: bool, colour: Rgba) {
-        self.draw_text(origin, text, size, bold, colour);
+    fn text(&mut self, origin: Point, text: &str, font: Glyphs, colour: Rgba) {
+        self.draw_text(origin, text, font, colour);
+    }
+
+    fn fill_ellipse(&mut self, rect: Rect, colour: Rgba) {
+        self.shade(rect, colour, |x, y| inside_ellipse(x, y, rect, 0.0));
     }
 
     fn pixelate(&mut self, rect: Rect, block: Px, source: &Image) {
@@ -434,7 +446,7 @@ impl Canvas for Raster {
     }
 
     fn symbol(&mut self, rect: Rect, symbol: &str) {
-        self.draw_text(rect.origin(), symbol, TEXT_SIZE, true, Rgba::BLACK);
+        self.draw_text(rect.origin(), symbol, Glyphs::bold(TEXT_SIZE), Rgba::BLACK);
     }
 }
 

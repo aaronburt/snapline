@@ -1,4 +1,4 @@
-use crate::annotate::{Canvas, Raster, Rgba};
+use crate::annotate::{Canvas, Glyphs, Raster, Rgba};
 use crate::geometry::{Point, Px};
 use crate::image::Image;
 
@@ -46,8 +46,11 @@ pub fn bitmap_text(text: &str, font: &Font) -> Result<Image, EffectError> {
         raster.text(
             origin,
             line,
-            Px(HEIGHT as i32),
-            font.bold,
+            Glyphs {
+                size: Px(HEIGHT as i32),
+                bold: font.bold,
+                italic: false,
+            },
             Rgba::new(255, 255, 255, 255),
         );
     }

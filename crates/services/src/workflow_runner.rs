@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use snapline_core::actions::{ActionId, WORKFLOW_PREFIX};
-use snapline_core::effects::{self, EffectError, Font, Resources, TextRenderer};
+use snapline_core::effects::{self, EffectError, Font, Preset, Resources, TextRenderer};
 use snapline_core::ids::DestId;
 use snapline_core::image::Image;
+use snapline_core::image::ImageFormat;
 use snapline_core::media::{classify, content_type};
 use snapline_core::naming::{self, NameContext, ThreadRandom};
 use snapline_core::overlay::RegionShape;
@@ -159,6 +160,28 @@ pub struct ServiceEffects {
 impl ServiceEffects {
     pub fn new(services: Services, text: Option<Arc<dyn TextRenderer>>) -> Self {
         Self { services, text }
+    }
+}
+
+impl ServiceEffects {
+    pub fn apply_to_file(&self, preset: &Preset, path: &Path) -> Result<PathBuf, EffectError> {
+        let source = self.image(&path.to_string_lossy())?;
+        let changed = preset.apply(source, self)?;
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("image");
+        let target = path.with_file_name(naming::resolve_collision(
+            &format!("{stem}-effects.png"),
+            |candidate| path.with_file_name(candidate).exists(),
+        ));
+        let missing = || EffectError::Missing(target.display().to_string());
+        let codec = self.services.codec().map_err(|_| missing())?;
+        let bytes = codec
+            .encode(&changed, ImageFormat::Png, 100)
+            .map_err(|_| missing())?;
+        std::fs::write(&target, bytes).map_err(|_| missing())?;
+        Ok(target)
     }
 }
 

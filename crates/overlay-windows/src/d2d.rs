@@ -24,8 +24,9 @@ use windows::Win32::Graphics::DirectComposition::{
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection, IDWriteTextFormat,
-    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT, DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE,
+    DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
+    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
     DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_METRICS,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
@@ -462,6 +463,7 @@ fn text_format(
     size: f32,
     weight: DWRITE_FONT_WEIGHT,
     mono: bool,
+    style: DWRITE_FONT_STYLE,
 ) -> Option<IDWriteTextFormat> {
     let family_name = if mono {
         if family_available(factory, TEXT_FAMILY_MONO) {
@@ -482,7 +484,7 @@ fn text_format(
             PCWSTR::from_raw(family.as_ptr()),
             None,
             weight,
-            DWRITE_FONT_STYLE_NORMAL,
+            style,
             DWRITE_FONT_STRETCH_NORMAL,
             size,
             PCWSTR::from_raw(locale.as_ptr()),
@@ -496,6 +498,8 @@ fn text_format(
     }
     Some(format)
 }
+
+const ITALIC_KEY: u32 = 1 << 24;
 
 pub(crate) struct TextCache {
     formats: Vec<(u32, u32, bool, IDWriteTextFormat)>,
@@ -525,8 +529,27 @@ impl TextCache {
         {
             return Some(format.clone());
         }
-        let format = text_format(factory, size, weight, mono)?;
+        let format = text_format(factory, size, weight, mono, DWRITE_FONT_STYLE_NORMAL)?;
         self.formats.push((key.0, key.1, key.2, format.clone()));
+        Some(format)
+    }
+
+    pub(crate) fn italic(
+        &mut self,
+        factory: &IDWriteFactory,
+        size: f32,
+        weight: DWRITE_FONT_WEIGHT,
+    ) -> Option<IDWriteTextFormat> {
+        let key = (size.to_bits(), weight.0 as u32 | ITALIC_KEY);
+        if let Some((_, _, _, format)) = self
+            .formats
+            .iter()
+            .find(|(size, weight, _, _)| (*size, *weight) == key)
+        {
+            return Some(format.clone());
+        }
+        let format = text_format(factory, size, weight, false, DWRITE_FONT_STYLE_ITALIC)?;
+        self.formats.push((key.0, key.1, false, format.clone()));
         Some(format)
     }
 }
