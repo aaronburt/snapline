@@ -219,6 +219,9 @@ pub fn run_action(shell: &Shell, action: &str) {
     let Some(services) = shell.services() else {
         return;
     };
+    if crate::slint_ui::start_screen_tool(&services, action) {
+        return;
+    }
     match dispatch_notifying(&ActionId::new(action), &services) {
         Ok(()) => {}
         Err(ServiceError::NotYet) => {

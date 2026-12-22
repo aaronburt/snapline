@@ -10,6 +10,7 @@ use snapline_core::image::Image;
 use snapline_core::image::ImageFormat;
 use snapline_core::media::{classify, content_type};
 use snapline_core::naming::{self, NameContext, ThreadRandom};
+use snapline_core::overlay::RegionShape;
 use snapline_core::ports::{Clipboard, ClipboardError, Clock, Notifier, Ocr, Sound};
 use snapline_core::workflow::{
     self, AnnotatePort, CaptureKind, CapturePort, DesktopPort, EffectsPort, GifPort, RecordKind,
@@ -414,6 +415,8 @@ impl CapturePort for CaptureServicePort {
             CaptureKind::Screen => service.screen_image(),
             CaptureKind::LastRegion => service.last_region_image(),
             CaptureKind::MultiRegion => service.multi_region_result(),
+            CaptureKind::Ellipse => service.shape_result(RegionShape::Ellipse),
+            CaptureKind::Freehand => service.shape_result(RegionShape::Freehand),
         }
         .map_err(|error| WorkflowError::Failed(error.to_string()))?
         .map(|shot| shot.image)
@@ -434,6 +437,8 @@ impl CapturePort for CaptureServicePort {
             CaptureKind::Screen => service.screen_image(),
             CaptureKind::LastRegion => service.last_region_image(),
             CaptureKind::MultiRegion => service.multi_region_result(),
+            CaptureKind::Ellipse => service.shape_result(RegionShape::Ellipse),
+            CaptureKind::Freehand => service.shape_result(RegionShape::Freehand),
         }
         .map_err(|error| WorkflowError::Failed(error.to_string()))?
         .ok_or(WorkflowError::Cancelled)?;
@@ -1076,6 +1081,8 @@ fn capture_kind_for(id: &str) -> Option<CaptureKind> {
         "capture_screen" => Some(CaptureKind::Screen),
         "capture_last_region" => Some(CaptureKind::LastRegion),
         "capture_multi_region" => Some(CaptureKind::MultiRegion),
+        "capture_ellipse" => Some(CaptureKind::Ellipse),
+        "capture_freehand" => Some(CaptureKind::Freehand),
         _ => None,
     }
 }

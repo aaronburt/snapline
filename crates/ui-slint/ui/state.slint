@@ -511,12 +511,6 @@ export struct ConvertHistoryItem {
     meta: string,
 }
 
-export struct HashRow {
-    name: string,
-    value: string,
-    matched: bool,
-}
-
 export struct FieldRow {
     name: string,
     value: string,
@@ -586,19 +580,6 @@ export global ToolsState {
     callback auto-start();
     callback auto-stop();
 
-    in-out property <string> hash-file-label: "No file chosen";
-    in-out property <[HashRow]> hash-rows;
-    in-out property <string> hash-expected;
-    in-out property <string> hash-verdict;
-    in-out property <bool> hash-verdict-ok: false;
-    in-out property <bool> hash-busy: false;
-    in-out property <string> hash-error;
-    in-out property <string> hash-notice;
-
-    callback hash-pick-file();
-    callback hash-expected-edited(string);
-    callback hash-copy(string);
-
     in-out property <bool> image-tool-busy: false;
     in-out property <string> split-rows: "2";
     in-out property <string> split-columns: "2";
@@ -608,6 +589,10 @@ export global ToolsState {
     in-out property <string> thumbnail-height: "200";
     in-out property <string> thumbnail-status;
     in-out property <string> thumbnail-error;
+    in-out property <string> sheet-rows: "3";
+    in-out property <string> sheet-columns: "3";
+    in-out property <string> sheet-status;
+    in-out property <string> sheet-error;
     in-out property <bool> index-busy: false;
     in-out property <string> index-format: "Text";
     in-out property <string> index-folder: "No folder chosen";
@@ -617,6 +602,7 @@ export global ToolsState {
 
     callback split-run();
     callback thumbnail-run();
+    callback sheet-run();
     callback index-choose();
     callback index-ready();
     callback index-format-picked(string);
