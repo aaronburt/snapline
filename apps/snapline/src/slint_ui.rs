@@ -90,6 +90,16 @@ impl Host for WindowsHost {
         }
     }
 
+    fn pick_effect_preset(&self) -> Option<PathBuf> {
+        match snapline_win::dialogs::pick_effect_preset() {
+            Ok(path) => path,
+            Err(error) => {
+                tracing::error!(%error, "preset dialog failed");
+                None
+            }
+        }
+    }
+
     fn text_renderer(&self) -> Option<Arc<dyn TextRenderer>> {
         Some(Arc::new(snapline_win::text::GdiText))
     }

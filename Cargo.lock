@@ -5676,6 +5676,7 @@ name = "snapline-services"
 version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
+ "flate2",
  "serde",
  "serde_json",
  "sha2",

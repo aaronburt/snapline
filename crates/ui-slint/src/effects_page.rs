@@ -179,6 +179,35 @@ fn apply_to_file(weak: Weak<SnaplineWindow>, backend: &Backend, preset: Preset) 
     );
 }
 
+fn import_preset(weak: Weak<SnaplineWindow>, backend: &Backend, page: Rc<RefCell<Page>>) {
+    let Some(path) = backend.pick_effect_preset() else {
+        return;
+    };
+    let result = backend.import_preset(&path);
+    let message = match result {
+        Ok((presets, imported)) => {
+            let mut page = page.borrow_mut();
+            page.preset = presets.len().saturating_sub(1);
+            page.presets = presets;
+            page.effect = None;
+            let name = imported.preset.name;
+            if imported.skipped.is_empty() {
+                format!("Imported {name}.")
+            } else {
+                format!(
+                    "Imported {name}. Left out: {}.",
+                    imported.skipped.join(", ")
+                )
+            }
+        }
+        Err(error) => error.to_string(),
+    };
+    show(&weak, backend, &page.borrow());
+    if let Some(app) = weak.upgrade() {
+        app.global::<EffectsState>().set_message(message.into());
+    }
+}
+
 pub fn wire(app: &SnaplineWindow, backend: Rc<Backend>) {
     let page = Rc::new(RefCell::new(Page::default()));
     let weak = app.as_weak();
@@ -365,6 +394,12 @@ pub fn wire(app: &SnaplineWindow, backend: Rc<Backend>) {
                 }
             }
             preview(&weak, &backend, &page);
+        });
+    }
+    {
+        let (page, backend, weak) = (page.clone(), backend.clone(), weak.clone());
+        state.on_import_preset(move || {
+            import_preset(weak.clone(), &backend, page.clone());
         });
     }
     {
