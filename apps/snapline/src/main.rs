@@ -655,6 +655,7 @@ impl ControlsHost for RecordingControlsImpl {
             overlay_theme(current_overlay_theme()),
             Arc::clone(&request.stop),
             Arc::clone(&request.cancel),
+            Arc::clone(&request.pause),
         )
         .map(|handle| Box::new(RecordingControlsHandle(handle)) as Box<dyn ControlsHandle>)
         .map_err(|error| recording::RecordError::Border(error.to_string()))
@@ -666,6 +667,10 @@ struct RecordingControlsHandle(snapline_overlay::record_controls::RecordControls
 impl ControlsHandle for RecordingControlsHandle {
     fn close(&mut self) {
         self.0.close();
+    }
+
+    fn set_paused(&mut self, paused: bool) {
+        self.0.set_paused(paused);
     }
 }
 
@@ -882,8 +887,11 @@ struct RecordingEventsImpl {
 impl EventSink for RecordingEventsImpl {
     fn emit(&self, event: AppEvent) {
         if let AppEvent::Record(recording::Event::State(status)) = &event {
-            let elapsed =
-                (status.state == RecordStateDto::Recording).then_some(status.elapsed_ms / 1_000);
+            let elapsed = matches!(
+                status.state,
+                RecordStateDto::Recording | RecordStateDto::Paused
+            )
+            .then_some(status.elapsed_ms / 1_000);
             crate::tray::set_recording(elapsed);
         }
         self.shell.emit(&event);

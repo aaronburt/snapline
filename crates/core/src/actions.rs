@@ -101,6 +101,13 @@ pub const CATALOGUE: &[ActionDef] = &[
         available_from_milestone: 8,
     },
     ActionDef {
+        id: "record_pause",
+        label: "Pause or resume recording",
+        default_chord: None,
+        group: "recording",
+        available_from_milestone: 8,
+    },
+    ActionDef {
         id: "record_cancel",
         label: "Cancel recording",
         default_chord: None,
