@@ -77,6 +77,18 @@ const HOTKEY_ROWS: &[(&str, &str, &str, &str)] = &[
     ("recording", "record_video", "Record video", ""),
     ("recording", "record_gif", "Record GIF", ""),
     ("recording", "record_window", "Record active window", ""),
+    (
+        "recording",
+        "record_last_region",
+        "Record last region again",
+        "",
+    ),
+    (
+        "recording",
+        "record_last_region_gif",
+        "Record last region as GIF",
+        "",
+    ),
     ("recording", "record_pause", "Pause or resume recording", ""),
     ("recording", "record_stop", "Stop recording", ""),
     ("recording", "record_cancel", "Cancel recording", ""),

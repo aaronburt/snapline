@@ -1389,3 +1389,26 @@ fn a_recording_stops_itself_at_the_time_limit() {
     session.wait().expect("outcome");
     assert_eq!(fixture.runner.stops.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn a_picked_region_is_remembered_for_recording_it_again() {
+    let fixture = Fixture::new(Ok(target()), false, false);
+    let session = begin_with(
+        &fixture.services,
+        fixture.ports(),
+        RecordKindDto::Video,
+        SessionMode::Temporary,
+    )
+    .expect("begin")
+    .expect("session");
+    session.control().cancel();
+    let _ = session.wait();
+    let settings = fixture.services.settings_snapshot().expect("settings");
+    assert_eq!(
+        LastRegion::stored(&settings, LAST_REGION_KEY),
+        Some(LastRegion {
+            monitor: target().monitor,
+            rect: target().rect,
+        })
+    );
+}
