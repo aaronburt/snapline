@@ -46,6 +46,9 @@ impl From<&DestinationViewDto> for DestinationItem {
             DestinationKindDto::Gist => "gist",
             DestinationKindDto::Sftp => "sftp",
             DestinationKindDto::Ftp => "ftp",
+            DestinationKindDto::Dropbox => "dropbox",
+            DestinationKindDto::GoogleDrive => "google_drive",
+            DestinationKindDto::OneDrive => "onedrive",
             DestinationKindDto::Custom => "custom",
         };
         let action = match view.action {
@@ -75,7 +78,10 @@ pub fn accepts(kind: &str, target: &str) -> bool {
     match target {
         "images" => kind != "gist",
         "text" => kind == "gist" || kind == "custom",
-        _ => matches!(kind, "s3" | "sftp" | "ftp" | "custom"),
+        _ => matches!(
+            kind,
+            "s3" | "sftp" | "ftp" | "dropbox" | "google_drive" | "onedrive" | "custom"
+        ),
     }
 }
 

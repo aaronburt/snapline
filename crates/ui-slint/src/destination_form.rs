@@ -2,8 +2,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};
 use snapline_services::dto::upload::{
-    DestinationHeaderInput, DestinationInput, DestinationKindDto, DestinationReq, DestinationResp,
-    DestinationTestStatusDto, DestinationViewDto,
+    DestinationHeaderDto, DestinationHeaderInput, DestinationInput, DestinationKindDto,
+    DestinationReq, DestinationResp, DestinationTestStatusDto, DestinationViewDto,
 };
 
 use crate::backend::{destination_kind, spawn_bg, Backend};
@@ -27,7 +27,19 @@ struct FormState {
     kind: Option<DestinationKindDto>,
     imported_from_sxcu: bool,
     headers: Vec<HeaderDraft>,
+    parameters: Vec<HeaderDraft>,
+    arguments: Vec<HeaderDraft>,
     seq: u64,
+}
+
+impl FormState {
+    fn entries(&mut self, list: &str) -> &mut Vec<HeaderDraft> {
+        if list == "arguments" {
+            &mut self.arguments
+        } else {
+            &mut self.parameters
+        }
+    }
 }
 
 type Shared = Arc<Mutex<FormState>>;
@@ -216,6 +228,63 @@ pub fn wire(app: &SnaplineWindow, backend: RcBackend) {
                         if lock_form(&f2).seq == seq {
                             g.set_error(format!("{error:#}").into());
                         }
+                    }
+                }
+            },
+        );
+    });
+
+    let (b, w, f) = (backend.clone(), weak.clone(), form.clone());
+    g.on_connect_destination(move || {
+        let Some(app) = w.upgrade() else { return };
+        let u = app.global::<UploadsState>();
+        let g = app.global::<DestinationForm>();
+        if g.get_busy() || u.get_busy() || g.get_test_state() == "testing" {
+            return;
+        }
+        let (built, seq) = {
+            let state = lock_form(&f);
+            (build_input(&g, &state), state.seq)
+        };
+        let input = match built {
+            Ok(input) => input,
+            Err(message) => {
+                g.set_error(message.into());
+                return;
+            }
+        };
+        let Some(id) = input.id.clone() else { return };
+        g.set_busy(true);
+        u.set_busy(true);
+        g.set_error("".into());
+        g.set_notice("Finish signing in in your browser".into());
+        let (w2, f2) = (w.clone(), f.clone());
+        spawn_bg(
+            &b,
+            move |bg| {
+                bg.destination_request(DestinationReq::Save { input })?;
+                bg.destination_request(DestinationReq::Connect { id })
+            },
+            move |ui_bg, result| {
+                let Some(app) = w2.upgrade() else { return };
+                let u = app.global::<UploadsState>();
+                let g = app.global::<DestinationForm>();
+                g.set_busy(false);
+                u.set_busy(false);
+                refresh(&w2, &ui_bg);
+                let mut state = lock_form(&f2);
+                if state.seq != seq {
+                    return;
+                }
+                match result {
+                    Ok(DestinationResp::Destination(view)) => {
+                        fill(&g, &mut state, &view);
+                        g.set_notice("Signed in".into());
+                    }
+                    Ok(other) => tracing::warn!("unexpected sign-in response: {other:?}"),
+                    Err(error) => {
+                        g.set_notice("".into());
+                        g.set_error(format!("{error:#}").into());
                     }
                 }
             },
@@ -419,6 +488,28 @@ pub fn wire(app: &SnaplineWindow, backend: RcBackend) {
         }
     });
 
+    let (w, f) = (weak.clone(), form.clone());
+    g.on_add_entry(move |list| {
+        let Some(app) = w.upgrade() else { return };
+        let mut state = lock_form(&f);
+        state.entries(&list).push(HeaderDraft::default());
+        set_entries(&app.global::<DestinationForm>(), &state);
+    });
+
+    let f = form.clone();
+    g.on_entry_name_edited(move |list, index, text| {
+        if let Some(entry) = lock_form(&f).entries(&list).get_mut(index as usize) {
+            entry.name = text.to_string();
+        }
+    });
+
+    let f = form.clone();
+    g.on_entry_value_edited(move |list, index, text| {
+        if let Some(entry) = lock_form(&f).entries(&list).get_mut(index as usize) {
+            entry.value = text.to_string();
+        }
+    });
+
     if crate::dev_var("SNAPLINE_SEED_DESTINATIONS").is_ok() {
         seed(&backend);
         refresh(&weak, &backend);
@@ -448,6 +539,8 @@ fn close_form(w: &Weak<SnaplineWindow>, form: &Shared) {
         state.kind = None;
         state.imported_from_sxcu = false;
         state.headers.clear();
+        state.parameters.clear();
+        state.arguments.clear();
     }
     let Some(app) = w.upgrade() else { return };
     app.global::<UploadsState>().set_active_id("".into());
@@ -471,15 +564,9 @@ fn fill(g: &DestinationForm, state: &mut FormState, view: &DestinationViewDto) {
     state.id = Some(view.id.clone());
     state.kind = Some(view.kind);
     state.imported_from_sxcu = view.imported_from_sxcu;
-    state.headers = view
-        .headers
-        .iter()
-        .map(|header| HeaderDraft {
-            name: header.name.clone(),
-            value: String::new(),
-            saved: header.saved,
-        })
-        .collect();
+    state.headers = drafts(&view.headers);
+    state.parameters = drafts(&view.parameters);
+    state.arguments = drafts(&view.arguments);
 
     let description = if view.kind == DestinationKindDto::Custom {
         CUSTOM_DESCRIPTION
@@ -528,6 +615,8 @@ fn fill(g: &DestinationForm, state: &mut FormState, view: &DestinationViewDto) {
     };
     g.set_port(view.port.unwrap_or(default_port).to_string().into());
     g.set_security(security_label(view.security.as_deref()).into());
+    g.set_app_id(or_empty(&view.app_id));
+    g.set_connected(view.connected);
     g.set_username(or_empty(&view.username));
     g.set_password_auth(view.auth_method.as_deref() != Some("private_key"));
     g.set_password("".into());
@@ -547,6 +636,29 @@ fn fill(g: &DestinationForm, state: &mut FormState, view: &DestinationViewDto) {
     g.set_deletion(path_display(view.deletion.as_deref()).into());
     g.set_error_message(path_display(view.error_message.as_deref()).into());
     set_headers(g, &state.headers);
+    g.set_request_data(or_empty(&view.data));
+    set_entries(g, state);
+}
+
+fn drafts(entries: &[DestinationHeaderDto]) -> Vec<HeaderDraft> {
+    entries
+        .iter()
+        .map(|entry| HeaderDraft {
+            name: entry.name.clone(),
+            value: String::new(),
+            saved: entry.saved,
+        })
+        .collect()
+}
+
+fn inputs(entries: &[HeaderDraft]) -> Vec<DestinationHeaderInput> {
+    entries
+        .iter()
+        .map(|entry| DestinationHeaderInput {
+            name: entry.name.clone(),
+            value: (!entry.value.is_empty()).then(|| entry.value.clone()),
+        })
+        .collect()
 }
 
 fn build_input(g: &DestinationForm, state: &FormState) -> Result<DestinationInput, String> {
@@ -671,6 +783,24 @@ fn build_input(g: &DestinationForm, state: &FormState) -> Result<DestinationInpu
             input.remote_folder = Some(g.get_remote_folder().trim().to_string());
             input.public_url_pattern = Some(pattern);
         }
+        DestinationKindDto::Dropbox
+        | DestinationKindDto::GoogleDrive
+        | DestinationKindDto::OneDrive => {
+            let app_id = g.get_app_id().trim().to_string();
+            let secret = g.get_password().trim().to_string();
+            if app_id.is_empty() {
+                return Err("Enter the app ID.".into());
+            }
+            if kind == DestinationKindDto::GoogleDrive
+                && secret.is_empty()
+                && !g.get_password_saved()
+            {
+                return Err("Enter the client secret.".into());
+            }
+            input.app_id = Some(app_id);
+            input.password = non_empty(secret);
+            input.remote_folder = Some(g.get_remote_folder().trim().to_string());
+        }
         DestinationKindDto::Custom => {
             let request_url = g.get_request_url().trim().to_string();
             let body = body_value(g.get_body().as_str()).to_string();
@@ -678,9 +808,6 @@ fn build_input(g: &DestinationForm, state: &FormState) -> Result<DestinationInpu
             let link = path_value(g.get_link().as_str());
             if request_url.is_empty() {
                 return Err("Enter the request URL.".into());
-            }
-            if body == "MultipartFormData" && file_form_field.is_empty() {
-                return Err("Enter the file form field.".into());
             }
             if link.is_empty() {
                 return Err("Enter the link from the response.".into());
@@ -694,14 +821,10 @@ fn build_input(g: &DestinationForm, state: &FormState) -> Result<DestinationInpu
             input.thumbnail = non_empty(path_value(g.get_thumbnail().as_str()));
             input.deletion = non_empty(path_value(g.get_deletion().as_str()));
             input.error_message = non_empty(path_value(g.get_error_message().as_str()));
-            input.headers = state
-                .headers
-                .iter()
-                .map(|header| DestinationHeaderInput {
-                    name: header.name.clone(),
-                    value: (!header.value.is_empty()).then(|| header.value.clone()),
-                })
-                .collect();
+            input.headers = inputs(&state.headers);
+            input.parameters = Some(inputs(&state.parameters));
+            input.arguments = Some(inputs(&state.arguments));
+            input.data = Some(g.get_request_data().to_string());
             input.imported_from_sxcu = Some(state.imported_from_sxcu);
         }
     }
@@ -731,6 +854,9 @@ fn blank(kind: DestinationKindDto, id: Option<String>) -> DestinationInput {
         deletion: None,
         error_message: None,
         headers: Vec::new(),
+        parameters: None,
+        arguments: None,
+        data: None,
         imported_from_sxcu: None,
         host: None,
         port: None,
@@ -741,6 +867,7 @@ fn blank(kind: DestinationKindDto, id: Option<String>) -> DestinationInput {
         password: None,
         passphrase: None,
         security: None,
+        app_id: None,
     }
 }
 
@@ -753,7 +880,16 @@ fn or_empty(value: &Option<String>) -> SharedString {
 }
 
 fn set_headers(g: &DestinationForm, headers: &[HeaderDraft]) {
-    let rows: Vec<FormHeaderData> = headers
+    g.set_headers(rows(headers));
+}
+
+fn set_entries(g: &DestinationForm, state: &FormState) {
+    g.set_parameters(rows(&state.parameters));
+    g.set_arguments(rows(&state.arguments));
+}
+
+fn rows(entries: &[HeaderDraft]) -> ModelRc<FormHeaderData> {
+    let rows: Vec<FormHeaderData> = entries
         .iter()
         .enumerate()
         .map(|(index, header)| FormHeaderData {
@@ -763,7 +899,7 @@ fn set_headers(g: &DestinationForm, headers: &[HeaderDraft]) {
             saved: header.saved,
         })
         .collect();
-    g.set_headers(ModelRc::new(VecModel::from(rows)));
+    ModelRc::new(VecModel::from(rows))
 }
 
 fn kind_name(kind: DestinationKindDto) -> &'static str {
@@ -772,6 +908,9 @@ fn kind_name(kind: DestinationKindDto) -> &'static str {
         DestinationKindDto::Gist => "gist",
         DestinationKindDto::Sftp => "sftp",
         DestinationKindDto::Ftp => "ftp",
+        DestinationKindDto::Dropbox => "dropbox",
+        DestinationKindDto::GoogleDrive => "google_drive",
+        DestinationKindDto::OneDrive => "onedrive",
         DestinationKindDto::Custom => "custom",
     }
 }

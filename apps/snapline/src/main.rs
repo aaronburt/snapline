@@ -1209,6 +1209,9 @@ fn main() -> anyhow::Result<()> {
     let registry: Arc<dyn snapline_services::uploads::DestinationSource> = Arc::new(
         snapline_services::destinations::Registry::new(&services, secrets.clone())
             .with_dialog(Arc::new(SxcuFileDialog))
+            .with_browser(Arc::new(|url: &str| {
+                snapline_win::shell::open_url(url).map_err(|error| error.to_string())
+            }))
             .with_sftp(host_keys, Arc::new(HostKeyDialog))
             .with_prompter(Arc::new(snapline_ui::prompt::UiPrompter::new(
                 snapline_win::theme::is_light,
@@ -1314,6 +1317,7 @@ fn main() -> anyhow::Result<()> {
             ocr: None,
             annotate: None,
             desktop: Arc::new(DesktopImpl::default()),
+            text_renderer: Some(Arc::new(snapline_win::text::GdiText)),
         },
     );
     snapline_services::workflows::install_runner(
