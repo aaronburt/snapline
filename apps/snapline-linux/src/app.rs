@@ -101,11 +101,13 @@ fn build_services(
     let secrets: Arc<dyn snapline_core::ports::SecretStore + Send + Sync> =
         Arc::new(LinuxSecretStore::new());
     let registry: Arc<dyn snapline_services::uploads::DestinationSource> = Arc::new(
-        snapline_services::destinations::Registry::new(&services, secrets.clone()).with_prompter(
-            Arc::new(snapline_ui::prompt::UiPrompter::new(
+        snapline_services::destinations::Registry::new(&services, secrets.clone())
+            .with_browser(Arc::new(|url: &str| {
+                snapline_linux::shell::open_url(url).map_err(|error| error.to_string())
+            }))
+            .with_prompter(Arc::new(snapline_ui::prompt::UiPrompter::new(
                 snapline_linux::theme::is_light,
-            )),
-        ),
+            ))),
     );
     let files = Arc::new(crate::upload_files::HistoryFileSource::new(
         paths.history_file.clone(),

@@ -52,6 +52,8 @@ impl ToolService {
             ToolReq::QrSavePng { .. } => Err(ServiceError::NotYet),
             ToolReq::QrOpen { link } => self.qr_open(&link),
             ToolReq::ConvertPickFile => self.convert_pick_file(),
+            ToolReq::TrimProbe { source } => self.trim_probe(&source),
+            ToolReq::TrimFrame { source, at_ms } => self.trim_frame(&source, at_ms),
             ToolReq::ConvertStart { source, format } => self.convert_start(source, format),
             ToolReq::ConvertProgress { job_id } => self.convert_progress(job_id),
             ToolReq::ConvertCancel { job_id } => self.convert_cancel(job_id),
