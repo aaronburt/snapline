@@ -3,7 +3,7 @@ import { Icons } from "icons.slint";
 import { Icon } from "widgets.slint";
 import { UploadsState, DestinationForm } from "state.slint";
 
-component FormButton inherits Rectangle {
+export component FormButton inherits Rectangle {
     in property <string> label;
     in property <string> variant: "secondary";
     in property <bool> upload-icon: false;
