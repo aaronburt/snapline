@@ -10,6 +10,7 @@ import { WorkflowsPage } from "workflows_page.slint";
 import { HistoryPage } from "history_page.slint";
 import { ToolsPage } from "tools_page.slint";
 import { PreviewOverlay } from "preview.slint";
+import { EffectsPage } from "effects_page.slint";
 
 component NavItem inherits Rectangle {
     in property <string> label;
@@ -272,6 +273,7 @@ export component SnaplineWindow inherits Window {
             NavItem { collapsed: root.nav-collapsed; row-height: 40px; label: "Capture"; icon: Icons.region; selected: root.page == 1; clicked => { root.page = 1; } hover-changed(on, y) => { root.nav-hover(on, "Capture", y); } }
             NavItem { collapsed: root.nav-collapsed; row-height: 40px; label: "Hotkeys"; icon: Icons.grid; selected: root.page == 2; clicked => { root.page = 2; } hover-changed(on, y) => { root.nav-hover(on, "Hotkeys", y); } }
             NavItem { collapsed: root.nav-collapsed; row-height: 40px; label: "Upload destinations"; icon: Icons.cloud; selected: root.page == 5; clicked => { root.page = 5; } hover-changed(on, y) => { root.nav-hover(on, "Upload destinations", y); } }
+            NavItem { collapsed: root.nav-collapsed; row-height: 40px; label: "Image effects"; icon: Icons.palette; selected: root.page == 7; clicked => { root.page = 7; } hover-changed(on, y) => { root.nav-hover(on, "Image effects", y); } }
             Rectangle { height: 6px; }
             NavItem {
                 collapsed: root.nav-collapsed;
@@ -348,6 +350,7 @@ export component SnaplineWindow inherits Window {
                     if root.page == 5: UploadsPage { filter: root.settings-find; }
                     if root.page == 4: WorkflowsPage { }
                     if root.page == 6: ToolsPage { }
+                    if root.page == 7: EffectsPage { }
                 }
             }
         }

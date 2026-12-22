@@ -96,6 +96,7 @@ rustls = { version = "=0.23.46", default-features = false, features = ["ring", "
 rustls-platform-verifier = "=0.7.1"
 img-parts = "=0.4.2"
 crossbeam-channel = "=0.5.17"
+notify = { version = "=9.0.1", default-features = false }
 time = { version = "=0.3.55", features = ["formatting", "macros", "local-offset"] }
 zeroize = { version = "=1.9.1", features = ["derive"] }
 tracing = "=0.1.44"

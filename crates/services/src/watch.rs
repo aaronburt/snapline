@@ -1,14 +1,18 @@
 use std::collections::HashMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
+use crossbeam_channel::{bounded, Receiver, Sender};
+use notify::{RecursiveMode, Watcher as _};
 use serde_json::json;
 
 use crate::dto::upload::UploadReq;
 use crate::{ServiceError, Services};
 
-const INTERVAL: Duration = Duration::from_secs(2);
+const SETTLE: Duration = Duration::from_secs(2);
+const FALLBACK: Duration = Duration::from_secs(60);
 const UNFINISHED: [&str; 4] = ["tmp", "part", "partial", "crdownload"];
 
 pub fn add(services: &Services, folder: &Path) -> Result<(), ServiceError> {
@@ -40,7 +44,17 @@ pub fn remove(services: &Services, folder: &str) -> Result<(), ServiceError> {
 fn store(services: &Services, folders: &[String]) -> Result<(), ServiceError> {
     services
         .apply_settings_patch(&json!({ "general": { "watch_folders": folders } }))
-        .map(|_| ())
+        .map(|_| ())?;
+    wake();
+    Ok(())
+}
+
+static WAKE: OnceLock<Sender<()>> = OnceLock::new();
+
+pub fn wake() {
+    if let Some(sender) = WAKE.get() {
+        let _ = sender.try_send(());
+    }
 }
 
 fn overlaps(folder: &Path, save_folder: &Path) -> bool {
@@ -53,22 +67,78 @@ fn overlaps(folder: &Path, save_folder: &Path) -> bool {
 }
 
 pub fn start(services: Services) -> Result<(), ServiceError> {
+    let (sender, receiver) = bounded::<()>(1);
+    let _ = WAKE.set(sender.clone());
     std::thread::Builder::new()
         .name("snapline-watch".to_owned())
-        .spawn(move || {
-            let mut watcher = Watcher::default();
-            loop {
-                tick(&services, &mut watcher);
-                std::thread::sleep(INTERVAL);
-            }
-        })
+        .spawn(move || run(&services, &sender, &receiver))
         .map(|_| ())
         .map_err(|error| ServiceError::Internal(error.to_string()))
 }
 
-fn tick(services: &Services, watcher: &mut Watcher) {
+fn run(services: &Services, sender: &Sender<()>, receiver: &Receiver<()>) {
+    let mut watcher = Watcher::default();
+    let mut native = Native::new(sender.clone());
+    loop {
+        let wait = match tick(services, &mut watcher, &mut native) {
+            true => SETTLE,
+            false => FALLBACK,
+        };
+        if receiver.recv_timeout(wait).is_ok() {
+            std::thread::sleep(Duration::from_millis(200));
+            let _ = receiver.try_recv();
+        }
+    }
+}
+
+struct Native {
+    watcher: Option<notify::RecommendedWatcher>,
+    folders: Vec<PathBuf>,
+}
+
+impl Native {
+    fn new(sender: Sender<()>) -> Self {
+        let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            if event.is_ok() {
+                let _ = sender.try_send(());
+            }
+        });
+        if let Err(error) = &watcher {
+            tracing::warn!(%error, "folder notifications are unavailable, so watch folders are polled");
+        }
+        Self {
+            watcher: watcher.ok(),
+            folders: Vec::new(),
+        }
+    }
+
+    fn follow(&mut self, wanted: &[PathBuf]) {
+        let Some(watcher) = self.watcher.as_mut() else {
+            return;
+        };
+        self.folders.retain(|folder| {
+            let keep = wanted.contains(folder);
+            if !keep {
+                let _ = watcher.unwatch(folder);
+            }
+            keep
+        });
+        for folder in wanted {
+            if !self.folders.contains(folder) && folder.is_dir() {
+                match watcher.watch(folder, RecursiveMode::NonRecursive) {
+                    Ok(()) => self.folders.push(folder.clone()),
+                    Err(error) => {
+                        tracing::debug!(%error, "folder notifications failed for a watch folder");
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn tick(services: &Services, watcher: &mut Watcher, native: &mut Native) -> bool {
     let Ok(settings) = services.settings_snapshot() else {
-        return;
+        return false;
     };
     let folders: Vec<PathBuf> = settings
         .general
@@ -76,9 +146,11 @@ fn tick(services: &Services, watcher: &mut Watcher) {
         .iter()
         .map(PathBuf::from)
         .collect();
+    native.follow(&folders);
     let ready = watcher.scan(&folders);
+    let settling = watcher.settling();
     if ready.is_empty() {
-        return;
+        return settling;
     }
     let paths = ready
         .into_iter()
@@ -88,6 +160,7 @@ fn tick(services: &Services, watcher: &mut Watcher) {
         tracing::warn!(%error, "the watched files could not be uploaded");
         crate::actions::notify_failure(&error, services);
     }
+    settling
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,6 +175,13 @@ struct Watcher {
 }
 
 impl Watcher {
+    fn settling(&self) -> bool {
+        self.folders
+            .values()
+            .flat_map(HashMap::values)
+            .any(|seen| matches!(seen, Seen::Settling(..)))
+    }
+
     fn scan(&mut self, folders: &[PathBuf]) -> Vec<PathBuf> {
         self.folders.retain(|folder, _| folders.contains(folder));
         let mut ready = Vec::new();
@@ -170,14 +250,31 @@ mod tests {
         let folders = [folder.clone()];
         let mut watcher = Watcher::default();
         assert!(watcher.scan(&folders).is_empty());
+        assert!(!watcher.settling());
 
         std::fs::write(folder.join("new.png"), b"a").expect("file");
         std::fs::write(folder.join("new.crdownload"), b"a").expect("file");
         assert!(watcher.scan(&folders).is_empty());
+        assert!(watcher.settling());
         std::fs::write(folder.join("new.png"), b"ab").expect("file");
         assert!(watcher.scan(&folders).is_empty());
         assert_eq!(watcher.scan(&folders), vec![folder.join("new.png")]);
         assert!(watcher.scan(&folders).is_empty());
+        assert!(!watcher.settling());
+    }
+
+    #[test]
+    fn a_new_file_wakes_the_watcher_without_polling() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let (sender, receiver) = bounded::<()>(1);
+        let mut native = Native::new(sender);
+        native.follow(&[directory.path().to_path_buf()]);
+        assert!(native.watcher.is_some());
+        assert_eq!(native.folders.len(), 1);
+        std::fs::write(directory.path().join("shot.png"), b"x").expect("file");
+        assert!(receiver.recv_timeout(Duration::from_secs(5)).is_ok());
+        native.follow(&[]);
+        assert!(native.folders.is_empty());
     }
 
     #[test]

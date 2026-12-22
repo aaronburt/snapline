@@ -1,12 +1,14 @@
 use crate::geometry::{Point, Px, Rect};
 
-use super::canvas::{Canvas, Rgba};
-use super::shape::{balloon_box, balloon_text_origin, round, Style, BALLOON_RADIUS, TEXT_SIZE};
+use super::canvas::{Canvas, Glyphs};
+use super::shape::{balloon_box, balloon_text_origin, round, Style, BALLOON_RADIUS};
 
 pub fn draw_balloon(canvas: &mut impl Canvas, rect: Rect, tail: Point, text: &str, style: Style) {
-    let area = balloon_box(rect, text);
+    let area = balloon_box(rect, text, style.font.size.px());
     let width = style.width();
-    let fill = style.colour.label_background();
+    let fill = style
+        .fill
+        .map_or(style.colour.label_background(), |fill| fill.rgba());
     canvas.fill_rect(area, BALLOON_RADIUS, style.rgba());
     let inner = Rect::new(
         Px(area.x.0 + width.0),
@@ -25,8 +27,12 @@ pub fn draw_balloon(canvas: &mut impl Canvas, rect: Rect, tail: Point, text: &st
         canvas.line(second, tail, width, style.rgba());
     }
     if !text.is_empty() {
-        let colour: Rgba = style.rgba();
-        canvas.text(balloon_text_origin(area), text, TEXT_SIZE, true, colour);
+        let font = Glyphs {
+            size: style.font.size.px(),
+            bold: style.font.bold,
+            italic: style.font.italic,
+        };
+        canvas.text(balloon_text_origin(area), text, font, style.text_on_fill());
     }
 }
 
