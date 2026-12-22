@@ -453,7 +453,7 @@ impl Backend {
             CaptureKindDto::Image => self.services.history().preview_image(id)?,
             _ => self.thumbnail(id)?.0,
         };
-        crate::preview::decode(&bytes)
+        crate::preview::decode(self.host.as_ref(), &bytes)
     }
 
     pub fn qr_make_preview(&self, text: &str) -> anyhow::Result<(slint::Image, Option<String>)> {
@@ -609,6 +609,14 @@ mod tests {
             Some(DestinationKindDto::Sftp)
         );
         assert_eq!(destination_kind("ftp").ok(), Some(DestinationKindDto::Ftp));
+        assert_eq!(
+            destination_kind("onedrive").ok(),
+            Some(DestinationKindDto::OneDrive)
+        );
+        assert_eq!(
+            destination_kind("google_drive").ok(),
+            Some(DestinationKindDto::GoogleDrive)
+        );
         assert_eq!(
             destination_kind("custom").ok(),
             Some(DestinationKindDto::Custom)

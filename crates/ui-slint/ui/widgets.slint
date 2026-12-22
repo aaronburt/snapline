@@ -306,6 +306,7 @@ export component Range inherits HorizontalLayout {
     in-out property <int> value;
     in property <string> unit;
     in property <bool> disabled: false;
+    in property <bool> show-value: true;
     callback changed(int);
     spacing: 12px;
     horizontal-stretch: 0;
@@ -350,7 +351,7 @@ export component Range inherits HorizontalLayout {
             }
         }
     }
-    VerticalLayout { alignment: center; Text { width: 44px; text: root.value + root.unit; color: Tokens.text2; font-size: 13px; horizontal-alignment: right; } }
+    if root.show-value: VerticalLayout { alignment: center; Text { width: 44px; text: root.value + root.unit; color: Tokens.text2; font-size: 13px; horizontal-alignment: right; } }
 }
 
 export component Logo inherits Rectangle {
