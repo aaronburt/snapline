@@ -73,6 +73,9 @@ pub enum Step {
     CopyFolderPath,
     ShowInFolder,
     DeleteFile,
+    Pin,
+    Print,
+    ScanQr,
 }
 
 impl Step {
@@ -96,6 +99,9 @@ impl Step {
             Self::CopyFolderPath => "Copy folder path",
             Self::ShowInFolder => "Show in folder",
             Self::DeleteFile => "Delete file",
+            Self::Pin => "Pin to screen",
+            Self::Print => "Print",
+            Self::ScanQr => "Scan QR code",
         }
     }
 
@@ -163,6 +169,9 @@ mod tests {
             (Step::CopyFolderPath, "Copy folder path"),
             (Step::ShowInFolder, "Show in folder"),
             (Step::DeleteFile, "Delete file"),
+            (Step::Pin, "Pin to screen"),
+            (Step::Print, "Print"),
+            (Step::ScanQr, "Scan QR code"),
         ];
         for (step, label) in steps {
             assert_eq!(step.label(), label);
