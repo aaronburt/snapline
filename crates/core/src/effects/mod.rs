@@ -1,6 +1,9 @@
 mod adjust;
+mod draw;
 mod filter;
+mod paint;
 mod pixels;
+mod resources;
 mod shape;
 mod transform;
 
@@ -14,10 +17,16 @@ pub use adjust::{
     Alpha, Brightness, Colorize, Contrast, Gamma, Grayscale, Hue, MatrixColor, ReplaceColor,
     Saturation, SelectiveColor, Sepia,
 };
+pub use draw::{
+    Background, BackgroundImage, Border, BorderKind, Checkerboard, DashStyle, Font, Particles,
+    Placement, SizeMode, Text, TextWatermark, Turn, Watermark,
+};
 pub use filter::{
     Blur, ColorDepth, GaussianBlur, Glow, MatrixConvolution, Outline, Pixelate, Reflection,
     RgbSplit, Shadow, Slice, TornEdge, WaveEdge,
 };
+pub use paint::{Gradient, GradientDirection, Stop};
+pub use resources::{bitmap_text, NoResources, Resources, TextRenderer};
 pub use transform::{
     AutoCrop, Canvas, Crop, Flip, ForceProportions, MarginMode, ProportionMethod, Resize,
     ResizeMode, Rotate, RoundedCorners, Scale, Skew,
@@ -30,6 +39,10 @@ pub const MAX_PIXELS: u64 = 100_000_000;
 pub enum EffectError {
     #[error("The effect would make the image too large.")]
     TooLarge,
+    #[error("The effect needs {0}, which could not be read.")]
+    Missing(String),
+    #[error("The text could not be drawn.")]
+    Text,
     #[error(transparent)]
     Image(#[from] ImageError),
 }
@@ -195,11 +208,27 @@ pub enum Effect {
     Smooth,
     TornEdge(TornEdge),
     WaveEdge(WaveEdge),
+    Background(Background),
+    BackgroundImage(BackgroundImage),
+    Border(Border),
+    Checkerboard(Checkerboard),
+    Watermark(Watermark),
+    Particles(Particles),
+    TextWatermark(TextWatermark),
+    Text(Text),
 }
 
 impl Effect {
-    pub fn apply(&self, mut image: Image) -> Result<Image, EffectError> {
+    pub fn apply(&self, mut image: Image, resources: &dyn Resources) -> Result<Image, EffectError> {
         match self {
+            Self::Background(effect) => effect.apply(&image),
+            Self::BackgroundImage(effect) => effect.apply(image, resources),
+            Self::Border(effect) => effect.apply(image),
+            Self::Checkerboard(effect) => effect.apply(&image),
+            Self::Watermark(effect) => effect.apply(image, resources),
+            Self::Particles(effect) => effect.apply(image, resources),
+            Self::TextWatermark(effect) => effect.apply(image, resources),
+            Self::Text(effect) => effect.apply(image, resources),
             Self::AutoCrop(effect) => effect.apply(image),
             Self::Canvas(effect) => effect.apply(image),
             Self::Crop(effect) => effect.apply(image),
@@ -349,11 +378,11 @@ pub struct Preset {
 }
 
 impl Preset {
-    pub fn apply(&self, image: Image) -> Result<Image, EffectError> {
+    pub fn apply(&self, image: Image, resources: &dyn Resources) -> Result<Image, EffectError> {
         self.effects
             .iter()
             .filter(|item| item.enabled)
-            .try_fold(image, |image, item| item.effect.apply(image))
+            .try_fold(image, |image, item| item.effect.apply(image, resources))
     }
 }
 

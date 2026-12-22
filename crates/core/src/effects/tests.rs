@@ -25,7 +25,7 @@ const D: [u8; 4] = [100, 110, 120, 255];
 const CLEAR: [u8; 4] = [0; 4];
 
 fn run(effect: Effect, input: Image) -> Image {
-    effect.apply(input).expect("effect")
+    effect.apply(input, &NoResources).expect("effect")
 }
 
 fn square() -> Image {
@@ -78,12 +78,20 @@ fn every_effect_keeps_its_defaults_through_serde() {
         "smooth",
         "torn_edge",
         "wave_edge",
+        "background",
+        "background_image",
+        "border",
+        "checkerboard",
+        "watermark",
+        "particles",
+        "text_watermark",
+        "text",
     ];
     for name in names {
         let item: Item = serde_json::from_value(serde_json::json!({ "effect": name })).expect(name);
         let text = serde_json::to_string(&item).expect(name);
         assert_eq!(serde_json::from_str::<Item>(&text).expect(name), item);
-        item.effect.apply(square()).expect(name);
+        item.effect.apply(square(), &NoResources).expect(name);
     }
 }
 
@@ -112,7 +120,10 @@ fn disabled_effects_are_skipped() {
             .into(),
         ],
     };
-    assert_eq!(all(&preset.apply(square()).expect("preset")), [B, A, D, C]);
+    assert_eq!(
+        all(&preset.apply(square(), &NoResources).expect("preset")),
+        [B, A, D, C]
+    );
 }
 
 #[test]
@@ -215,7 +226,10 @@ fn oversized_results_are_refused() {
         width: 100_000,
         ..Resize::default()
     });
-    assert_eq!(effect.apply(square()), Err(EffectError::TooLarge));
+    assert_eq!(
+        effect.apply(square(), &NoResources),
+        Err(EffectError::TooLarge)
+    );
 }
 
 #[test]
@@ -395,4 +409,108 @@ fn reflection_and_slice_keep_the_picture_sizes_expected() {
         flat.clone(),
     );
     assert_eq!(still, flat);
+}
+
+struct OneFile;
+
+impl Resources for OneFile {
+    fn image(&self, _path: &str) -> Result<Image, EffectError> {
+        Ok(image(1, 1, &[B]))
+    }
+
+    fn images_in(&self, _folder: &str) -> Result<Vec<String>, EffectError> {
+        Ok(vec!["one".to_owned()])
+    }
+}
+
+#[test]
+fn borders_go_outside_or_inside() {
+    let border = Border {
+        color: Color::new(1, 2, 3, 255),
+        ..Border::default()
+    };
+    let outside = run(Effect::Border(border.clone()), square());
+    assert_eq!((outside.width(), outside.height()), (4, 4));
+    assert_eq!(outside.pixel(0, 0), Ok([3, 2, 1, 255]));
+    assert_eq!(outside.pixel(1, 1), Ok(A));
+    let inside = run(
+        Effect::Border(Border {
+            kind: BorderKind::Inside,
+            ..border
+        }),
+        image(3, 3, &[A; 9]),
+    );
+    assert_eq!(inside.pixel(0, 1), Ok([3, 2, 1, 255]));
+    assert_eq!(inside.pixel(1, 1), Ok(A));
+}
+
+#[test]
+fn backgrounds_show_only_through_transparency() {
+    let holed = || image(2, 1, &[CLEAR, A]);
+    let filled = run(Effect::Background(Background::default()), holed());
+    assert_eq!(all(&filled), [[0, 0, 0, 255], A]);
+    let graded = run(
+        Effect::Background(Background {
+            gradient: Some(Gradient::between(
+                GradientDirection::Horizontal,
+                Color::BLACK,
+                Color::WHITE,
+            )),
+            ..Background::default()
+        }),
+        image(2, 1, &[CLEAR, CLEAR]),
+    );
+    assert!(graded.pixel(0, 0).expect("pixel")[0] < graded.pixel(1, 0).expect("pixel")[0]);
+    let checked = run(Effect::Checkerboard(Checkerboard::default()), holed());
+    assert_eq!(all(&checked), [[211, 211, 211, 255], A]);
+}
+
+#[test]
+fn watermarks_are_placed_and_tiled() {
+    let corner = Effect::Watermark(Watermark {
+        path: "mark".to_owned(),
+        placement: Placement::BottomRight,
+        ..Watermark::default()
+    });
+    let marked = corner.apply(square(), &OneFile).expect("watermark");
+    assert_eq!(all(&marked), [A, B, C, B]);
+    let tiled = Effect::Watermark(Watermark {
+        path: "mark".to_owned(),
+        tile: true,
+        ..Watermark::default()
+    });
+    assert_eq!(all(&tiled.apply(square(), &OneFile).expect("tile")), [B; 4]);
+    let sprinkled = Effect::Particles(Particles {
+        folder: "marks".to_owned(),
+        count: 3,
+        ..Particles::default()
+    });
+    let sprinkled = sprinkled.apply(square(), &OneFile).expect("particles");
+    assert!(all(&sprinkled).contains(&B));
+}
+
+#[test]
+fn text_effects_draw_on_the_image() {
+    let canvas = || image(200, 100, &[A; 20_000]);
+    for effect in [
+        Effect::TextWatermark(TextWatermark::default()),
+        Effect::Text(Text {
+            outline: true,
+            shadow: true,
+            angle: 10,
+            ..Text::default()
+        }),
+    ] {
+        let drawn = run(effect, canvas());
+        assert_eq!((drawn.width(), drawn.height()), (200, 100));
+        assert_ne!(drawn, canvas());
+    }
+    let hidden = run(
+        Effect::TextWatermark(TextWatermark {
+            auto_hide: true,
+            ..TextWatermark::default()
+        }),
+        square(),
+    );
+    assert_eq!(hidden, square());
 }

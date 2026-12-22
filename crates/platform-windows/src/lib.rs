@@ -24,6 +24,7 @@ pub mod shell;
 pub mod sound;
 pub mod source_app;
 pub mod task_dialog;
+pub mod text;
 pub mod theme;
 pub mod uia;
 pub mod video_dialog;
