@@ -239,6 +239,8 @@ export global DestinationForm {
     in-out property <[FormHeaderData]> parameters;
     in-out property <[FormHeaderData]> arguments;
     in-out property <string> request-data;
+    in-out property <bool> text-only: false;
+    in-out property <bool> shortener-only: false;
 
     callback save-destination();
     callback test-destination();

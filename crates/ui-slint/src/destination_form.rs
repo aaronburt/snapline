@@ -627,6 +627,8 @@ fn fill(g: &DestinationForm, state: &mut FormState, view: &DestinationViewDto) {
     g.set_remote_folder(or_empty(&view.remote_folder));
 
     g.set_name(view.name.as_str().into());
+    g.set_text_only(view.text_only);
+    g.set_shortener_only(view.shortens_links && !view.uploads_files);
     g.set_method(view.method.as_deref().unwrap_or("POST").into());
     g.set_request_url(or_empty(&view.request_url));
     g.set_body(body_label(view.body.as_deref()).into());
@@ -826,6 +828,7 @@ fn build_input(g: &DestinationForm, state: &FormState) -> Result<DestinationInpu
             input.arguments = Some(inputs(&state.arguments));
             input.data = Some(g.get_request_data().to_string());
             input.imported_from_sxcu = Some(state.imported_from_sxcu);
+            input.text_only = Some(g.get_text_only());
         }
     }
     Ok(input)
@@ -858,6 +861,7 @@ fn blank(kind: DestinationKindDto, id: Option<String>) -> DestinationInput {
         arguments: None,
         data: None,
         imported_from_sxcu: None,
+        text_only: None,
         host: None,
         port: None,
         username: None,

@@ -184,6 +184,7 @@ pub struct DestinationViewDto {
     pub imported_from_sxcu: bool,
     pub uploads_files: bool,
     pub shortens_links: bool,
+    pub text_only: bool,
     pub host: Option<String>,
     pub port: Option<u16>,
     pub username: Option<String>,
@@ -233,6 +234,7 @@ pub struct DestinationInput {
     pub arguments: Option<Vec<DestinationHeaderInput>>,
     pub data: Option<String>,
     pub imported_from_sxcu: Option<bool>,
+    pub text_only: Option<bool>,
     pub host: Option<String>,
     pub port: Option<u16>,
     pub username: Option<String>,
@@ -287,6 +289,7 @@ impl std::fmt::Debug for DestinationInput {
             .field("arguments", &self.arguments.as_deref().map(redacted))
             .field("data", &self.data.as_ref().map(|_| "***"))
             .field("imported_from_sxcu", &self.imported_from_sxcu)
+            .field("text_only", &self.text_only)
             .field("host", &self.host)
             .field("port", &self.port)
             .field("username", &self.username)
