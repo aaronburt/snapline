@@ -9,9 +9,9 @@ use snapline_core::image::Image;
 use snapline_core::media::{classify, content_type};
 use snapline_core::ports::{Clipboard, ClipboardError, Clock, Notifier, Ocr, Sound};
 use snapline_core::workflow::{
-    self, AnnotatePort, CaptureKind, CapturePort, DesktopPort, GifPort, RecordKind, RecordPort,
-    Recorded, RunContext, RunError, RunReport, SavePort, SaveRequest, Step, TextPort, UploadId,
-    UploadPort, UploadRequest, Uploaded, Workflow, WorkflowError,
+    self, AnnotatePort, CaptureKind, CapturePort, DesktopPort, EffectsPort, GifPort, RecordKind,
+    RecordPort, Recorded, RunContext, RunError, RunReport, SavePort, SaveRequest, Step, TextPort,
+    UploadId, UploadPort, UploadRequest, Uploaded, Workflow, WorkflowError,
 };
 use snapline_store::settings::uploads::DestinationRef;
 use snapline_store::settings::workflows::default_workflow;
@@ -116,6 +116,39 @@ impl DesktopPort for UnavailableDesktop {
     }
 }
 
+pub struct UnavailableEffects;
+
+impl EffectsPort for UnavailableEffects {
+    fn apply(&self, _preset: &str, _image: Image) -> Result<Image, WorkflowError> {
+        Err(WorkflowError::NotAvailableYet)
+    }
+}
+
+pub struct ServiceEffects {
+    services: Services,
+}
+
+impl ServiceEffects {
+    pub fn new(services: Services) -> Self {
+        Self { services }
+    }
+}
+
+impl EffectsPort for ServiceEffects {
+    fn apply(&self, preset: &str, image: Image) -> Result<Image, WorkflowError> {
+        let settings = self
+            .services
+            .settings_snapshot()
+            .map_err(|error| WorkflowError::Failed(error.to_string()))?;
+        let preset = settings.effects.preset(preset).ok_or_else(|| {
+            WorkflowError::Failed(format!("There is no effects preset named {preset}."))
+        })?;
+        preset
+            .apply(image)
+            .map_err(|error| WorkflowError::Failed(error.to_string()))
+    }
+}
+
 struct SilentClipboard;
 
 impl Clipboard for SilentClipboard {
@@ -149,6 +182,7 @@ pub struct RunnerPorts {
     pub capture: Arc<dyn CapturePort + Send + Sync>,
     pub record: Arc<dyn RecordPort + Send + Sync>,
     pub annotate: Arc<dyn AnnotatePort + Send + Sync>,
+    pub effects: Arc<dyn EffectsPort + Send + Sync>,
     pub save: Arc<dyn SavePort + Send + Sync>,
     pub upload: Arc<dyn UploadPort + Send + Sync>,
     pub clipboard: Arc<dyn Clipboard + Send + Sync>,
@@ -166,6 +200,7 @@ impl RunnerPorts {
             capture: Arc::new(UnavailableCapture),
             record: Arc::new(UnavailableRecord),
             annotate: Arc::new(UnavailableAnnotate),
+            effects: Arc::new(UnavailableEffects),
             save: Arc::new(UnavailableSave),
             upload: Arc::new(UnavailableUpload),
             clipboard: Arc::new(SilentClipboard),
@@ -183,6 +218,7 @@ impl RunnerPorts {
             capture: self.capture.as_ref(),
             record: self.record.as_ref(),
             annotate: self.annotate.as_ref(),
+            effects: self.effects.as_ref(),
             save: self.save.as_ref(),
             upload: self.upload.as_ref(),
             clipboard: self.clipboard.as_ref(),
@@ -228,6 +264,7 @@ impl RunnerPorts {
             capture,
             record: Arc::new(ServiceRecordPort::new(services)),
             annotate,
+            effects: Arc::new(ServiceEffects::new(services.clone())),
             save: save.clone(),
             upload: Arc::new(QueueUploadPort::new(save, hand_off)),
             clipboard: options.clipboard,
@@ -1068,6 +1105,7 @@ mod tests {
                 capture: self.clone(),
                 record: self.clone(),
                 annotate: self.clone(),
+                effects: Arc::new(UnavailableEffects),
                 save: self.clone(),
                 upload: self.clone(),
                 clipboard: self.clone(),

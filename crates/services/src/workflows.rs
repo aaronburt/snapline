@@ -59,6 +59,12 @@ impl WorkflowService {
                 Ok(WorkflowResp::List {
                     workflows,
                     destinations: destinations_of(&settings),
+                    presets: settings
+                        .effects
+                        .presets
+                        .iter()
+                        .map(|preset| preset.name.clone())
+                        .collect(),
                 })
             }
             WorkflowReq::Get { id } => {

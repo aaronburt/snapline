@@ -89,6 +89,7 @@ impl Workflow {
         let mut recorded = false;
         let mut saved = false;
         let mut saved_as = false;
+        let mut captured = false;
         for (index, step) in self.steps.iter().enumerate() {
             match step {
                 Step::Upload { .. } => uploaded = true,
@@ -107,6 +108,11 @@ impl Workflow {
                 Step::DeleteFile if !saved || !uploaded => violations.push(Violation {
                     step: Some(index),
                     error: ValidationError::DeleteWithoutSaveAndUpload,
+                }),
+                Step::Capture { .. } => captured = true,
+                Step::Effects { .. } if !captured => violations.push(Violation {
+                    step: Some(index),
+                    error: ValidationError::EffectsWithoutCapture,
                 }),
                 Step::CopyLink { .. } if !uploaded => violations.push(Violation {
                     step: Some(index),
@@ -147,6 +153,8 @@ pub enum ValidationError {
     FileStepWithoutSave,
     #[error("Delete file requires earlier Save and Upload steps.")]
     DeleteWithoutSaveAndUpload,
+    #[error("Add effects requires an earlier Capture step.")]
+    EffectsWithoutCapture,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,6 +225,10 @@ pub trait RecordPort {
     fn record(&self, kind: RecordKind) -> Result<Recorded, WorkflowError>;
 }
 
+pub trait EffectsPort {
+    fn apply(&self, preset: &str, image: Image) -> Result<Image, WorkflowError>;
+}
+
 pub trait AnnotatePort {
     fn annotate(&self, image: &Image) -> Result<Image, WorkflowError>;
 }
@@ -253,6 +265,7 @@ pub struct WorkflowPorts<'a> {
     pub capture: &'a dyn CapturePort,
     pub record: &'a dyn RecordPort,
     pub annotate: &'a dyn AnnotatePort,
+    pub effects: &'a dyn EffectsPort,
     pub save: &'a dyn SavePort,
     pub upload: &'a dyn UploadPort,
     pub clipboard: &'a dyn Clipboard,

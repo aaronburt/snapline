@@ -53,6 +53,9 @@ pub enum Step {
     },
     CopyImage,
     Annotate,
+    Effects {
+        preset: String,
+    },
     Save,
     Upload {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -82,6 +85,7 @@ impl Step {
             Self::Record { .. } => "Record",
             Self::CopyImage => "Copy image",
             Self::Annotate => "Annotate",
+            Self::Effects { .. } => "Add effects",
             Self::Save => "Save",
             Self::Upload { .. } => "Upload",
             Self::CopyLink { .. } => "Copy link",
@@ -144,6 +148,12 @@ mod tests {
             ),
             (Step::CopyImage, "Copy image"),
             (Step::Annotate, "Annotate"),
+            (
+                Step::Effects {
+                    preset: String::new(),
+                },
+                "Add effects",
+            ),
             (Step::Save, "Save"),
             (Step::Upload { dest: None }, "Upload"),
             (
