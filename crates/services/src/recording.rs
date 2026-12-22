@@ -43,6 +43,7 @@ pub const TICK: Duration = Duration::from_secs(1);
 pub const TEMP_FOLDER: &str = "snapline";
 pub const LAST_REGION_KEY: &str = "last_record_region";
 pub const DEFAULT_MICROPHONE: &str = "Default microphone";
+pub const DEFAULT_SPEAKERS: &str = "Default speakers";
 pub const RECORDING_TITLE: &str = "Recording";
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -177,6 +178,7 @@ pub struct ControlsRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioOptions {
     pub system: bool,
+    pub system_device: String,
     pub microphone: bool,
     pub microphone_device: String,
 }
@@ -185,6 +187,7 @@ impl Default for AudioOptions {
     fn default() -> Self {
         Self {
             system: false,
+            system_device: DEFAULT_SPEAKERS.to_owned(),
             microphone: false,
             microphone_device: DEFAULT_MICROPHONE.to_owned(),
         }
@@ -766,6 +769,7 @@ fn session_settings(settings: &Settings, paths: &Paths) -> SessionSettings {
         limit_ms: settings.capture.record_limit.millis(),
         audio: AudioOptions {
             system: settings.capture.record_system_audio,
+            system_device: settings.capture.system_audio_device.clone(),
             microphone: settings.capture.record_microphone,
             microphone_device: settings.capture.microphone_device.clone(),
         },

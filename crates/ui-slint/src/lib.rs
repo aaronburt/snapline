@@ -351,7 +351,13 @@ fn apply_monitors(s: &SettingsState, monitors: &[MonitorInfo], monitor_mode: &st
     s.set_monitor_caption(caption.into());
 }
 
-fn apply_settings(s: &SettingsState, v: &Value, mics: Vec<String>, monitors: &[MonitorInfo]) {
+fn apply_settings(
+    s: &SettingsState,
+    v: &Value,
+    speakers: Vec<String>,
+    mics: Vec<String>,
+    monitors: &[MonitorInfo],
+) {
     let general = &v["general"];
     let capture = &v["capture"];
     let hotkeys = &v["hotkeys"];
@@ -439,6 +445,13 @@ fn apply_settings(s: &SettingsState, v: &Value, mics: Vec<String>, monitors: &[M
     s.set_system_audio(bool_of(&capture["recordSystemAudio"]));
     s.set_microphone(bool_of(&capture["recordMicrophone"]));
     let mic_device = string_of(&capture["microphoneDevice"]);
+    let speaker_device = string_of(&capture["systemAudioDevice"]);
+    let mut speaker_options = speakers;
+    if !speaker_device.is_empty() && !speaker_options.iter().any(|opt| opt == &speaker_device) {
+        speaker_options.push(speaker_device.clone());
+    }
+    s.set_speaker_options(model(speaker_options));
+    s.set_system_audio_device(speaker_device.into());
     let mut mic_options = mics;
     if !mic_device.is_empty() && !mic_options.iter().any(|opt| opt == &mic_device) {
         mic_options.push(mic_device.clone());
@@ -578,10 +591,11 @@ pub(crate) fn reload(app: &Weak<SnaplineWindow>, backend: &Backend) -> Result<()
     let settings = serde_json::to_value(backend.settings()?)?;
     let hotkeys = backend.hotkeys()?;
     let workflow_names = workflows_page::name_map(backend);
+    let speakers = backend.host().speakers();
     let mics = backend.host().microphones();
     let monitors = backend.host().monitors();
     let s = app.global::<SettingsState>();
-    apply_settings(&s, &settings, mics, &monitors);
+    apply_settings(&s, &settings, speakers, mics, &monitors);
     apply_zoom(&app);
     let capture_hotkey = match &hotkeys {
         HotkeysResp::State { bindings, .. } => bindings

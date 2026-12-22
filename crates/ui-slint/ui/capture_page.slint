@@ -32,6 +32,7 @@ export component CapturePage inherits VerticalLayout {
     property <bool> frame-rate-visible: SettingsState.text-matches("Frame rate", "Frames per second", root.filter);
     property <bool> quality-visible: SettingsState.text-matches("Quality", "", root.filter);
     property <bool> system-audio-visible: SettingsState.text-matches("Record system audio", "Sound playing on this PC", root.filter);
+    property <bool> speaker-device-visible: SettingsState.text-matches("System audio device", "", root.filter);
     property <bool> microphone-visible: SettingsState.text-matches("Record microphone", "", root.filter);
     property <bool> microphone-device-visible: SettingsState.text-matches("Microphone device", "", root.filter);
     property <bool> border-visible: SettingsState.text-matches("Show recording border", "Outline the recorded area (not included in the video)", root.filter);
@@ -41,7 +42,7 @@ export component CapturePage inherits VerticalLayout {
     property <bool> ffmpeg-visible: SettingsState.text-matches("FFmpeg location", "Choose the FFmpeg executable. Snapline finds it automatically when unset.", root.filter);
     property <bool> show-recording: SettingsState.text-matches("Screen recording", "", root.filter)
         || video-format-visible || frame-rate-visible || quality-visible || system-audio-visible
-        || microphone-visible || microphone-device-visible || border-visible || record-cursor-visible
+        || speaker-device-visible || microphone-visible || microphone-device-visible || border-visible || record-cursor-visible
         || record-delay-visible || record-limit-visible || ffmpeg-visible;
 
     property <bool> gif-frame-rate-visible: SettingsState.text-matches("Frame rate", "Lower frame rates make much smaller GIFs", root.filter);
@@ -162,6 +163,10 @@ export component CapturePage inherits VerticalLayout {
                 selected(v) => { SettingsState.update-choice("capture.video_quality", v); } } }
         if system-audio-visible: Row { icon: Icons.audio; title: "Record system audio"; description: "Sound playing on this PC";
             Toggle { label: "Record system audio"; checked: SettingsState.system-audio; toggled(v) => { SettingsState.update-bool("capture.record_system_audio", v); } } }
+        if speaker-device-visible: Row { icon: Icons.audio; title: "System audio device";
+            Select { model: SettingsState.speaker-options; current-value: SettingsState.system-audio-device;
+                disabled: !SettingsState.system-audio;
+                selected(v) => { SettingsState.update-text("capture.system_audio_device", v); } } }
         if microphone-visible: Row { icon: Icons.mic; title: "Record microphone";
             Toggle { label: "Record microphone"; checked: SettingsState.microphone; toggled(v) => { SettingsState.update-bool("capture.record_microphone", v); } } }
         if microphone-device-visible: Row { icon: Icons.mic; title: "Microphone device";

@@ -154,6 +154,7 @@ pub enum AudioEvent {
 #[derive(Debug, Clone)]
 pub struct AudioRequest {
     pub system: bool,
+    pub system_id: Option<String>,
     pub microphone: bool,
     pub microphone_id: Option<String>,
     pub format: PcmFormat,
@@ -164,6 +165,7 @@ impl Default for AudioRequest {
     fn default() -> Self {
         Self {
             system: true,
+            system_id: None,
             microphone: false,
             microphone_id: None,
             format: PcmFormat::default(),
@@ -220,6 +222,10 @@ pub enum AudioError {
 pub struct AudioCapture;
 
 impl AudioCapture {
+    pub fn speakers() -> Vec<AudioDevice> {
+        speakers()
+    }
+
     pub fn microphones() -> Vec<AudioDevice> {
         microphones()
     }
@@ -340,6 +346,16 @@ pub fn microphones() -> Vec<AudioDevice> {
     }
 }
 
+pub fn speakers() -> Vec<AudioDevice> {
+    match render_devices() {
+        Ok(devices) => devices,
+        Err(error) => {
+            tracing::warn!(%error, "could not enumerate speakers");
+            Vec::new()
+        }
+    }
+}
+
 pub fn default_microphone() -> Option<AudioDevice> {
     microphones().into_iter().find(|device| device.default)
 }
@@ -348,6 +364,12 @@ fn capture_devices() -> Result<Vec<AudioDevice>, AudioError> {
     let _com = ComApartment::start()?;
     let enumerator = create_enumerator()?;
     enumerate(&enumerator, eCapture, "microphone")
+}
+
+fn render_devices() -> Result<Vec<AudioDevice>, AudioError> {
+    let _com = ComApartment::start()?;
+    let enumerator = create_enumerator()?;
+    enumerate(&enumerator, eRender, "speaker")
 }
 
 fn enumerate(
@@ -582,7 +604,7 @@ fn resolve_sources(request: &AudioRequest) -> Result<Vec<StreamPlan>, AudioError
     let enumerator = create_enumerator()?;
     let mut plans = Vec::with_capacity(2);
     if request.system {
-        let device = default_device(&enumerator, eRender, "render")?;
+        let device = chosen_device(&enumerator, eRender, "render", request.system_id.as_deref())?;
         plans.push(StreamPlan {
             source: AudioSource::System,
             device_id: device_id(&device)?,
@@ -590,26 +612,12 @@ fn resolve_sources(request: &AudioRequest) -> Result<Vec<StreamPlan>, AudioError
         });
     }
     if request.microphone {
-        let (device, requested) = match request.microphone_id.as_deref() {
-            Some(id) => {
-                let wanted = HSTRING::from(id);
-                // SAFETY: the enumerator is live and the string is a valid null-terminated device id.
-                let device = unsafe { enumerator.GetDevice(&wanted) }
-                    .map_err(|_| AudioError::DeviceNotFound { id: id.to_owned() })?;
-                (device, Some(id.to_owned()))
-            }
-            None => (default_device(&enumerator, eCapture, "capture")?, None),
-        };
-        // SAFETY: the device is live and GetState takes no pointers.
-        let active = unsafe { device.GetState() }
-            .map(|state| state.0 & DEVICE_STATE_ACTIVE.0 != 0)
-            .unwrap_or(true);
-        if !active {
-            return Err(match requested {
-                Some(id) => AudioError::DeviceNotFound { id },
-                None => AudioError::NoDefaultDevice { device: "capture" },
-            });
-        }
+        let device = chosen_device(
+            &enumerator,
+            eCapture,
+            "capture",
+            request.microphone_id.as_deref(),
+        )?;
         plans.push(StreamPlan {
             source: AudioSource::Microphone,
             device_id: device_id(&device)?,
@@ -617,6 +625,35 @@ fn resolve_sources(request: &AudioRequest) -> Result<Vec<StreamPlan>, AudioError
         });
     }
     Ok(plans)
+}
+
+fn chosen_device(
+    enumerator: &IMMDeviceEnumerator,
+    flow: windows::Win32::Media::Audio::EDataFlow,
+    label: &'static str,
+    requested: Option<&str>,
+) -> Result<IMMDevice, AudioError> {
+    let device = match requested {
+        Some(id) => {
+            let wanted = HSTRING::from(id);
+            // SAFETY: the enumerator is live and the string is a valid null-terminated device id.
+            unsafe { enumerator.GetDevice(&wanted) }
+                .map_err(|_| AudioError::DeviceNotFound { id: id.to_owned() })?
+        }
+        None => default_device(enumerator, flow, label)?,
+    };
+    // SAFETY: the device is live and GetState takes no pointers.
+    let active = unsafe { device.GetState() }
+        .map(|state| state.0 & DEVICE_STATE_ACTIVE.0 != 0)
+        .unwrap_or(true);
+    if active {
+        Ok(device)
+    } else {
+        Err(match requested {
+            Some(id) => AudioError::DeviceNotFound { id: id.to_owned() },
+            None => AudioError::NoDefaultDevice { device: label },
+        })
+    }
 }
 
 fn next_pipe_index() -> u32 {

@@ -470,6 +470,7 @@ impl Fixture {
                 audio: AudioOptions {
                     system: audio,
                     microphone: audio,
+                    system_device: DEFAULT_SPEAKERS.to_owned(),
                     microphone_device: DEFAULT_MICROPHONE.to_owned(),
                 },
                 theme: OverlayTheme::Dark,

@@ -1,7 +1,7 @@
 use serde_json::Value;
 use snapline_core::image::Image;
 use snapline_services::dto::settings::{SettingsDto, SettingsReq, SettingsResp};
-use snapline_services::recording::DEFAULT_MICROPHONE;
+use snapline_services::recording::{DEFAULT_MICROPHONE, DEFAULT_SPEAKERS};
 use snapline_services::Services;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +66,10 @@ pub trait Host: Send + Sync {
 
     fn monitors(&self) -> Vec<MonitorInfo> {
         Vec::new()
+    }
+
+    fn speakers(&self) -> Vec<String> {
+        vec![DEFAULT_SPEAKERS.to_owned()]
     }
 
     fn microphones(&self) -> Vec<String> {

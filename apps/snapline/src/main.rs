@@ -905,6 +905,7 @@ impl AudioPort for RecordingAudioImpl {
     ) -> Result<Box<dyn AudioSession>, recording::RecordError> {
         let request = AudioRequest {
             system: options.system,
+            system_id: speaker_id(&options.system_device),
             microphone: options.microphone,
             microphone_id: microphone_id(&options.microphone_device),
             format: PcmFormat::default(),
@@ -945,6 +946,17 @@ fn microphone_id(device: &str) -> Option<String> {
         return None;
     }
     AudioCapture::microphones()
+        .into_iter()
+        .find(|candidate| candidate.id == name || candidate.name.eq_ignore_ascii_case(name))
+        .map(|candidate| candidate.id)
+}
+
+fn speaker_id(device: &str) -> Option<String> {
+    let name = device.trim();
+    if name.is_empty() || name.eq_ignore_ascii_case(recording::DEFAULT_SPEAKERS) {
+        return None;
+    }
+    AudioCapture::speakers()
         .into_iter()
         .find(|candidate| candidate.id == name || candidate.name.eq_ignore_ascii_case(name))
         .map(|candidate| candidate.id)
@@ -1652,6 +1664,7 @@ mod recording_desktop_tests {
             .start(&AudioOptions {
                 system: true,
                 microphone: false,
+                system_device: recording::DEFAULT_SPEAKERS.to_owned(),
                 microphone_device: recording::DEFAULT_MICROPHONE.to_owned(),
             })
             .expect("loopback audio");
