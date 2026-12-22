@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::image::Image;
 
+use super::paint::{Gradient, Paint};
 use super::pixels::{blank, blit, channel, for_each, over, premultiplied, straight};
 use super::shape::{closed_spline, mask};
 use super::{Color, EffectError, Offset, Sides, Skew};
@@ -472,6 +473,8 @@ pub struct Glow {
     pub strength: f32,
     pub color: Color,
     pub offset: Offset,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gradient: Option<Gradient>,
 }
 
 impl Default for Glow {
@@ -481,6 +484,7 @@ impl Default for Glow {
             strength: 1.0,
             color: Color::WHITE,
             offset: Offset::new(0, 0),
+            gradient: None,
         }
     }
 }
@@ -499,7 +503,15 @@ impl Glow {
             self.color,
         )?;
         box_blur(&mut glow, self.size);
-        scale_alpha(&mut glow, self.strength * f32::from(self.color.0.a) / 255.0);
+        let alpha = match &self.gradient {
+            Some(gradient) => {
+                let (width, height) = (glow.width(), glow.height());
+                Paint::new(self.color, Some(gradient), width, height).through(&mut glow);
+                self.strength
+            }
+            None => self.strength * f32::from(self.color.0.a) / 255.0,
+        };
+        scale_alpha(&mut glow, alpha);
         underlay(&image, &glow, size, self.offset)
     }
 }

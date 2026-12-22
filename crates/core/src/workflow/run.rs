@@ -724,7 +724,7 @@ fn execute_step(
                     height: 0,
                     mode: crate::effects::ResizeMode::IfBigger,
                 })
-                .apply(image)
+                .apply(image, &crate::effects::NoResources)
                 .map_err(|error| failure(index, step, error.to_string()))?;
                 ports
                     .desktop

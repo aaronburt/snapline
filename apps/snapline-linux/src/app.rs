@@ -168,6 +168,7 @@ fn build_services(
             desktop: Arc::new(LinuxDesktop {
                 shell: shell.clone(),
             }),
+            text_renderer: None,
         },
     );
     snapline_services::workflows::install_runner(

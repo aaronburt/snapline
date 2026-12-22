@@ -4,9 +4,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use snapline_core::actions::{ActionId, WORKFLOW_PREFIX};
+use snapline_core::effects::{self, EffectError, Font, Resources, TextRenderer};
 use snapline_core::ids::DestId;
 use snapline_core::image::Image;
 use snapline_core::media::{classify, content_type};
+use snapline_core::naming::{self, NameContext, ThreadRandom};
 use snapline_core::ports::{Clipboard, ClipboardError, Clock, Notifier, Ocr, Sound};
 use snapline_core::workflow::{
     self, AnnotatePort, CaptureKind, CapturePort, DesktopPort, EffectsPort, GifPort, RecordKind,
@@ -158,11 +160,59 @@ impl EffectsPort for UnavailableEffects {
 
 pub struct ServiceEffects {
     services: Services,
+    text: Option<Arc<dyn TextRenderer>>,
 }
 
 impl ServiceEffects {
-    pub fn new(services: Services) -> Self {
-        Self { services }
+    pub fn new(services: Services, text: Option<Arc<dyn TextRenderer>>) -> Self {
+        Self { services, text }
+    }
+}
+
+impl Resources for ServiceEffects {
+    fn image(&self, path: &str) -> Result<Image, EffectError> {
+        let missing = || EffectError::Missing(path.to_owned());
+        let bytes = std::fs::read(path).map_err(|_| missing())?;
+        let codec = self.services.codec().map_err(|_| missing())?;
+        codec.decode(&bytes).map_err(|_| missing())
+    }
+
+    fn images_in(&self, folder: &str) -> Result<Vec<String>, EffectError> {
+        let entries =
+            std::fs::read_dir(folder).map_err(|_| EffectError::Missing(folder.to_owned()))?;
+        Ok(entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.extension()
+                    .and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| {
+                        ["png", "jpg", "jpeg", "webp", "bmp", "gif"]
+                            .iter()
+                            .any(|known| extension.eq_ignore_ascii_case(known))
+                    })
+            })
+            .filter_map(|path| path.to_str().map(str::to_owned))
+            .collect())
+    }
+
+    fn text(&self, text: &str, font: &Font) -> Result<Image, EffectError> {
+        match &self.text {
+            Some(renderer) => renderer.render(text, font),
+            None => effects::bitmap_text(text, font),
+        }
+    }
+
+    fn expand(&self, text: &str, width: u32, height: u32) -> String {
+        let context = NameContext {
+            app: None,
+            window: String::new(),
+            timestamp: SystemClock.now_local(),
+            counter: 0,
+            width,
+            height,
+        };
+        naming::expand(text, &context, &ThreadRandom)
     }
 }
 
@@ -176,7 +226,7 @@ impl EffectsPort for ServiceEffects {
             WorkflowError::Failed(format!("There is no effects preset named {preset}."))
         })?;
         preset
-            .apply(image)
+            .apply(image, self)
             .map_err(|error| WorkflowError::Failed(error.to_string()))
     }
 }
@@ -274,6 +324,7 @@ pub struct ServiceWorkflowOptions {
     pub ocr: Option<Arc<dyn Ocr + Send + Sync>>,
     pub annotate: Option<Arc<dyn AnnotatePort + Send + Sync>>,
     pub desktop: Arc<dyn DesktopPort + Send + Sync>,
+    pub text_renderer: Option<Arc<dyn TextRenderer>>,
 }
 
 impl RunnerPorts {
@@ -296,7 +347,7 @@ impl RunnerPorts {
             capture,
             record: Arc::new(ServiceRecordPort::new(services)),
             annotate,
-            effects: Arc::new(ServiceEffects::new(services.clone())),
+            effects: Arc::new(ServiceEffects::new(services.clone(), options.text_renderer)),
             save: save.clone(),
             upload: Arc::new(QueueUploadPort::new(save, hand_off)),
             clipboard: options.clipboard,

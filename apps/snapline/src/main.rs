@@ -1336,6 +1336,7 @@ fn main() -> anyhow::Result<()> {
             ocr: None,
             annotate: None,
             desktop: Arc::new(DesktopImpl::new(shell.clone())),
+            text_renderer: Some(Arc::new(snapline_win::text::GdiText)),
         },
     );
     snapline_services::workflows::install_runner(
