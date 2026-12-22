@@ -57,6 +57,10 @@ pub trait Host: Send + Sync {
         Err("Reading the clipboard is not available here.".to_owned())
     }
 
+    fn file_properties(&self, _path: &str) -> Result<Vec<(String, String)>, String> {
+        Ok(Vec::new())
+    }
+
     fn select_region_image(&self) -> Result<Option<Image>, String> {
         Err("Screen capture is not available here.".to_owned())
     }

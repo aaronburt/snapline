@@ -91,6 +91,10 @@ impl Host for WindowsHost {
         })
     }
 
+    fn file_properties(&self, path: &str) -> Result<Vec<(String, String)>, String> {
+        snapline_win::properties::read(Path::new(path)).map_err(|error| error.to_string())
+    }
+
     fn pick_file(&self, title: &str) -> Result<Option<String>, String> {
         snapline_win::dialogs::pick_file(title)
             .map(|path| path.map(|path| path.to_string_lossy().into_owned()))

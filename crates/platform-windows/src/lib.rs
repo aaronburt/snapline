@@ -19,6 +19,7 @@ pub mod monitors;
 pub mod notify;
 pub mod ocr;
 pub mod ports_impls;
+pub mod properties;
 pub mod proxy;
 pub mod prtsc;
 pub mod shell;

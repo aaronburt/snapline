@@ -5,13 +5,16 @@ use std::rc::Rc;
 use anyhow::{bail, Context, Result};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use snapline_core::image::Image;
-use snapline_core::metadata::{self, Field};
 
 use crate::backend::{rgba_to_slint, spawn_bg, Backend};
 use crate::{FieldRow, SnaplineWindow, ToolsState};
 
-const LARGEST_FILE: u64 = 100 * 1024 * 1024;
 const TEXT_PREVIEW: usize = 4000;
+
+struct Field {
+    name: String,
+    value: String,
+}
 
 struct Report {
     path: PathBuf,
@@ -34,7 +37,17 @@ pub(crate) fn wire(app: &SnaplineWindow, backend: Rc<Backend>) {
                 else {
                     return Ok(None);
                 };
-                inspect(PathBuf::from(path)).map(Some)
+                let properties = bg.host().file_properties(&path);
+                let mut report = inspect(PathBuf::from(path))?;
+                match properties {
+                    Ok(properties) => report.fields.extend(
+                        properties
+                            .into_iter()
+                            .map(|(name, value)| Field { name, value }),
+                    ),
+                    Err(error) => tracing::warn!(%error, "the file properties could not be read"),
+                }
+                Ok(Some(report))
             },
             move |_, result| {
                 let Some(app) = w2.upgrade() else {
@@ -98,12 +111,8 @@ fn inspect(path: PathBuf) -> Result<Report> {
     let size = std::fs::metadata(&path)
         .context("The file could not be read.")?
         .len();
-    if size > LARGEST_FILE {
-        bail!("Choose an image smaller than 100 MB.");
-    }
-    let bytes = std::fs::read(&path).context("The file could not be read.")?;
-    let reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
-        .with_guessed_format()
+    let reader = image::ImageReader::open(&path)
+        .and_then(image::ImageReader::with_guessed_format)
         .context("The file could not be read.")?;
     let format = reader
         .format()
@@ -115,12 +124,11 @@ fn inspect(path: PathBuf) -> Result<Report> {
         name: name.to_owned(),
         value,
     };
-    let mut fields = vec![
+    let fields = vec![
         field("Format", format!("{format:?}")),
         field("Dimensions", format!("{width} × {height}")),
         field("File size", format!("{size} bytes")),
     ];
-    fields.extend(metadata::read(&bytes));
     Ok(Report { path, fields })
 }
 
