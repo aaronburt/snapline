@@ -44,6 +44,7 @@ pub struct CustomUploader {
     dest_id: String,
     config: sxcu::CustomUploaderConfig,
     transport: Arc<dyn Transport>,
+    prompts: Option<Arc<dyn syntax::Prompter>>,
 }
 
 impl CustomUploader {
@@ -56,7 +57,13 @@ impl CustomUploader {
             dest_id: dest_id.into(),
             config,
             transport: Arc::new(HttpAdapter(transport)),
+            prompts: None,
         }
+    }
+
+    pub fn with_prompter(mut self, prompts: Option<Arc<dyn syntax::Prompter>>) -> Self {
+        self.prompts = prompts;
+        self
     }
 
     #[cfg(test)]
@@ -69,6 +76,7 @@ impl CustomUploader {
             dest_id: dest_id.into(),
             config,
             transport,
+            prompts: None,
         }
     }
 
@@ -178,6 +186,7 @@ impl CustomUploader {
             response: Some(data),
             url_encode: true,
             names: None,
+            prompts: self.prompts.as_deref(),
         };
         if !reply.is_success() {
             return Err(response_error(&self.config, &reply, &context));
@@ -229,6 +238,7 @@ impl CustomUploader {
             response: None,
             url_encode: false,
             names: Some(now),
+            prompts: self.prompts.as_deref(),
         };
         let url_context = syntax::Context {
             url_encode: true,
