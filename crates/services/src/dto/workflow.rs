@@ -93,6 +93,7 @@ pub enum CaptureStepKindDto {
     Window,
     Screen,
     LastRegion,
+    MultiRegion,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,6 +137,7 @@ impl From<CaptureKind> for CaptureStepKindDto {
             CaptureKind::Window => Self::Window,
             CaptureKind::Screen => Self::Screen,
             CaptureKind::LastRegion => Self::LastRegion,
+            CaptureKind::MultiRegion => Self::MultiRegion,
         }
     }
 }
@@ -147,6 +149,7 @@ impl From<CaptureStepKindDto> for CaptureKind {
             CaptureStepKindDto::Window => Self::Window,
             CaptureStepKindDto::Screen => Self::Screen,
             CaptureStepKindDto::LastRegion => Self::LastRegion,
+            CaptureStepKindDto::MultiRegion => Self::MultiRegion,
         }
     }
 }

@@ -248,6 +248,7 @@ impl CapturePort for CaptureServicePort {
             CaptureKind::Window => service.window_image(),
             CaptureKind::Screen => service.screen_image(),
             CaptureKind::LastRegion => service.last_region_image(),
+            CaptureKind::MultiRegion => service.multi_region_result(),
         }
         .map_err(|error| WorkflowError::Failed(error.to_string()))?
         .map(|shot| shot.image)
@@ -267,6 +268,7 @@ impl CapturePort for CaptureServicePort {
             CaptureKind::Window => service.window_image(),
             CaptureKind::Screen => service.screen_image(),
             CaptureKind::LastRegion => service.last_region_image(),
+            CaptureKind::MultiRegion => service.multi_region_result(),
         }
         .map_err(|error| WorkflowError::Failed(error.to_string()))?
         .ok_or(WorkflowError::Cancelled)?;
@@ -907,6 +909,7 @@ fn capture_kind_for(id: &str) -> Option<CaptureKind> {
         "capture_window" => Some(CaptureKind::Window),
         "capture_screen" => Some(CaptureKind::Screen),
         "capture_last_region" => Some(CaptureKind::LastRegion),
+        "capture_multi_region" => Some(CaptureKind::MultiRegion),
         _ => None,
     }
 }

@@ -73,6 +73,13 @@ pub const CATALOGUE: &[ActionDef] = &[
         available_from_milestone: 3,
     },
     ActionDef {
+        id: "capture_multi_region",
+        label: "Capture multiple regions",
+        default_chord: None,
+        group: "capture",
+        available_from_milestone: 3,
+    },
+    ActionDef {
         id: "record_video",
         label: "Record video",
         default_chord: Some("Shift+PrtSc"),

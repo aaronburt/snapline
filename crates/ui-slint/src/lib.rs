@@ -65,6 +65,12 @@ const HOTKEY_ROWS: &[(&str, &str, &str, &str)] = &[
     ("capture", "capture_window", "Capture window", ""),
     ("capture", "capture_screen", "Capture full screen", ""),
     ("capture", "capture_last_region", "Last region again", ""),
+    (
+        "capture",
+        "capture_multi_region",
+        "Capture multiple regions",
+        "Drag each area, then press Esc",
+    ),
     ("recording", "record_video", "Record video", ""),
     ("recording", "record_gif", "Record GIF", ""),
     ("tools", "tool_ocr", "Text capture (OCR)", ""),
