@@ -745,6 +745,7 @@ impl Registry {
                     imported_from_sxcu: false,
                     uploads_files: true,
                     shortens_links: false,
+                    text_only: false,
                     host: None,
                     port: None,
                     username: None,
@@ -797,6 +798,7 @@ impl Registry {
                     imported_from_sxcu: false,
                     uploads_files: true,
                     shortens_links: false,
+                    text_only: false,
                     host: None,
                     port: None,
                     username: None,
@@ -873,6 +875,7 @@ impl Registry {
                     imported_from_sxcu: false,
                     uploads_files: true,
                     shortens_links: false,
+                    text_only: false,
                     host: Some(host.clone()),
                     port: Some(*port),
                     username: Some(username.clone()),
@@ -950,6 +953,7 @@ impl Registry {
                     connected: false,
                     uploads_files: true,
                     shortens_links: false,
+                    text_only: false,
                     warnings,
                 }
             }
@@ -1010,6 +1014,7 @@ impl Registry {
                     connected,
                     uploads_files: true,
                     shortens_links: false,
+                    text_only: false,
                     warnings,
                 }
             }
@@ -1033,9 +1038,13 @@ impl Registry {
             } => {
                 let custom = custom_config(config);
                 let configured = custom.is_ok();
-                let (uploads_files, shortens_links) = custom
-                    .map_or((false, false), |(custom, _)| {
-                        (custom.uploads_files(), custom.shortens_links())
+                let (uploads_files, shortens_links, text_only) =
+                    custom.map_or((false, false, false), |(custom, _)| {
+                        (
+                            custom.uploads_files(),
+                            custom.shortens_links(),
+                            custom.uploads_text_only(),
+                        )
                     });
                 DestinationViewDto {
                     id: id.clone(),
@@ -1089,6 +1098,7 @@ impl Registry {
                     imported_from_sxcu: *imported_from_sxcu,
                     uploads_files,
                     shortens_links,
+                    text_only,
                     host: None,
                     port: None,
                     username: None,
@@ -1634,7 +1644,10 @@ impl DestinationOperations for Registry {
                     error_message: optional_text(input.error_message.as_deref()),
                     headers,
                     imported_from_sxcu: input.imported_from_sxcu.unwrap_or(imported_from_sxcu),
-                    destination_type,
+                    destination_type: match input.text_only {
+                        Some(text_only) => with_text_only(&destination_type, text_only),
+                        None => destination_type,
+                    },
                     parameters,
                     arguments,
                     data,
@@ -2006,6 +2019,32 @@ fn s3_config(config: &DestinationConfig) -> Result<S3Config, ServiceError> {
     Ok(s3)
 }
 
+fn with_text_only(destination_type: &str, text_only: bool) -> String {
+    let types: Vec<&str> = destination_type
+        .split(',')
+        .map(str::trim)
+        .filter(|kind| !kind.is_empty())
+        .collect();
+    let is = |kind: &str, name: &str| kind.eq_ignore_ascii_case(name);
+    let has = |name: &str| types.iter().any(|kind| is(kind, name));
+    let was_text_only = has("TextUploader") && !has("ImageUploader") && !has("FileUploader");
+    if text_only == was_text_only {
+        return destination_type.to_owned();
+    }
+    let mut kept: Vec<&str> = types
+        .into_iter()
+        .filter(|kind| {
+            !["None", "ImageUploader", "TextUploader", "FileUploader"]
+                .iter()
+                .any(|name| is(kind, name))
+        })
+        .collect();
+    if text_only {
+        kept.insert(0, "TextUploader");
+    }
+    kept.join(", ")
+}
+
 fn cloud_config(id: String, provider: CloudProvider) -> DestinationConfig {
     DestinationConfig::Cloud {
         id,
@@ -2197,7 +2236,9 @@ pub fn test_file() -> UploadFile {
 }
 
 fn test_file_for(config: &DestinationConfig) -> UploadFile {
-    if matches!(config, DestinationConfig::Gist { .. }) {
+    let text_only = matches!(config, DestinationConfig::Gist { .. })
+        || custom_config(config).is_ok_and(|(custom, _)| custom.uploads_text_only());
+    if text_only {
         return UploadFile::new(
             std::path::PathBuf::from(TEST_GIST_FILE_NAME),
             TEST_GIST_FILE_NAME,
@@ -2437,6 +2478,7 @@ mod tests {
             arguments: None,
             data: None,
             imported_from_sxcu: Some(false),
+            text_only: None,
             host: None,
             port: None,
             username: None,
@@ -2522,6 +2564,7 @@ mod tests {
             arguments: None,
             data: None,
             imported_from_sxcu: None,
+            text_only: None,
             host: None,
             port: None,
             username: None,
@@ -2592,6 +2635,7 @@ mod tests {
             arguments: None,
             data: None,
             imported_from_sxcu: None,
+            text_only: None,
             host: None,
             port: None,
             username: None,
@@ -2859,6 +2903,7 @@ mod tests {
                 arguments: None,
                 data: None,
                 imported_from_sxcu: None,
+                text_only: None,
                 host: None,
                 port: None,
                 username: None,
@@ -2928,6 +2973,7 @@ mod tests {
             arguments: None,
             data: None,
             imported_from_sxcu: None,
+            text_only: None,
             host: None,
             port: None,
             username: None,
@@ -2968,6 +3014,7 @@ mod tests {
             arguments: None,
             data: None,
             imported_from_sxcu: None,
+            text_only: None,
             host: Some("sftp.example.test".to_owned()),
             port: Some(2222),
             username: Some("aaron".to_owned()),
@@ -3441,5 +3488,40 @@ mod tests {
         assert!(view.arguments.is_empty() && view.data.is_none());
         assert!(fixture.secrets.has("custom", "param_token"));
         assert!(!fixture.secrets.has("custom", "arg_key"));
+    }
+
+    #[test]
+    fn a_custom_uploader_can_be_switched_to_text_only_and_back() {
+        let fixture = fixture();
+        let registry = fixture.registry();
+        let added = registry.add(DestinationKindDto::Custom).expect("add");
+        let mut input = sftp_input(&added.id);
+        input.kind = DestinationKindDto::Custom;
+        input.request_url = Some("https://paste.example.com/api".to_owned());
+        input.body = Some("FormURLEncoded".to_owned());
+        input.link = Some("{response}".to_owned());
+        input.text_only = Some(true);
+
+        let saved = registry.save(input.clone()).expect("save");
+
+        assert!(saved.text_only && saved.uploads_files);
+        let (_, file) = registry.test_uploader(&added.id).expect("test");
+        assert_eq!(file.content_type, TEST_GIST_CONTENT_TYPE);
+
+        input.text_only = Some(false);
+        assert!(!registry.save(input).expect("save").text_only);
+    }
+
+    #[test]
+    fn switching_text_only_keeps_the_other_uploader_types() {
+        assert_eq!(
+            with_text_only("ImageUploader, URLShortener", true),
+            "TextUploader, URLShortener"
+        );
+        assert_eq!(with_text_only("TextUploader", false), "");
+        assert_eq!(
+            with_text_only("ImageUploader, FileUploader", false),
+            "ImageUploader, FileUploader"
+        );
     }
 }
