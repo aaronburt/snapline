@@ -11,6 +11,7 @@ use crate::tools::combine::{CombineRequest, PickedImage, Source};
 use crate::tools::pin::PinService;
 use crate::{ServiceError, Services};
 
+pub mod auto_capture;
 pub mod colour;
 pub mod combine;
 pub mod convert;

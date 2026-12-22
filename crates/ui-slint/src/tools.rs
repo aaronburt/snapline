@@ -110,6 +110,14 @@ pub(crate) const TOOL_CATALOGUE: &[ToolCatalogEntry] = &[
         keywords: "convert gif webm mp4 encode ffmpeg",
     },
     ToolCatalogEntry {
+        id: "tool_auto_capture",
+        name: "Auto capture",
+        description: "Take a screenshot again and again at a set interval.",
+        icon: "auto",
+        action: "panel:auto",
+        keywords: "automatic interval timer repeat periodic screenshot",
+    },
+    ToolCatalogEntry {
         id: "tool_hash",
         name: "Hash checker",
         description: "Get a file's checksums and compare one with a published value.",
@@ -1417,6 +1425,9 @@ fn open_panel_inner(
             ts.set_active_panel("convert".into());
             ts.set_convert_error("".into());
             refresh_history_choices(app, backend);
+        }
+        "auto" => {
+            ts.set_active_panel("auto".into());
         }
         "hash" => {
             ts.set_active_panel("hash".into());

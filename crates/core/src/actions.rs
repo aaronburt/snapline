@@ -164,6 +164,13 @@ pub const CATALOGUE: &[ActionDef] = &[
         available_from_milestone: 9,
     },
     ActionDef {
+        id: "tool_auto_capture",
+        label: "Auto capture",
+        default_chord: None,
+        group: "tools",
+        available_from_milestone: 9,
+    },
+    ActionDef {
         id: "tool_hash",
         label: "Hash checker",
         default_chord: None,

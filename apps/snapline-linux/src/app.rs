@@ -144,6 +144,7 @@ fn build_services(
     })?;
     let worker_handle = worker.handle.clone();
     let worker_events = worker.events;
+    snapline_services::tools::auto_capture::install(Arc::new(worker_handle.clone()));
     snapline_services::shell_actions::install_host(Arc::new(ShellHost))?;
     let runner_clipboard: Arc<dyn Clipboard + Send + Sync> = Arc::new(LinuxClipboard::new());
     let runner_ports = snapline_services::workflows::RunnerPorts::service(
