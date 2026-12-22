@@ -45,6 +45,10 @@ pub(crate) fn hint_text(tool: Tool, next_step: u32) -> String {
         Tool::FreehandArrow => "Freehand arrow: draw, the head follows your stroke".to_string(),
         Tool::Redact => "Black out: drag over anything private".to_string(),
         Tool::Spotlight => "Spotlight: drag around what should stay bright".to_string(),
+        Tool::Balloon => {
+            "Speech balloon: drag a box, type, then drag the tail tip to aim it".to_string()
+        }
+        Tool::Magnify => "Magnify: drag over the detail to enlarge".to_string(),
         Tool::Crop => "Crop: drag the selection edges".to_string(),
         Tool::Colour => "Colour picker: click to copy a pixel’s hex value".to_string(),
     }

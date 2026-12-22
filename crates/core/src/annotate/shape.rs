@@ -20,6 +20,9 @@ pub const LABEL_PAD_X: Px = Px(6);
 pub const LABEL_PAD_Y: Px = Px(2);
 pub const BLUR_BLOCK: Px = Px(12);
 pub const LINE_REACH: Px = Px(5);
+pub const BALLOON_PAD: Px = Px(8);
+pub const BALLOON_RADIUS: Px = Px(8);
+pub const MAGNIFY_ZOOM: i32 = 2;
 pub const SPOTLIGHT_SHADE: Rgba = Rgba::new(0, 0, 0, 150);
 pub const GLYPH_ADVANCE: Px = Px(6);
 pub const GLYPH_HEIGHT: Px = Px(7);
@@ -216,6 +219,16 @@ pub enum Shape {
     Spotlight {
         rect: Rect,
     },
+    Balloon {
+        rect: Rect,
+        tail: Point,
+        text: String,
+        style: Style,
+    },
+    Magnify {
+        rect: Rect,
+        style: Style,
+    },
     Text {
         origin: Point,
         text: String,
@@ -273,6 +286,19 @@ impl Shape {
         Self::Spotlight { rect }
     }
 
+    pub const fn balloon(rect: Rect, tail: Point, style: Style) -> Self {
+        Self::Balloon {
+            rect,
+            tail,
+            text: String::new(),
+            style,
+        }
+    }
+
+    pub const fn magnify(rect: Rect, style: Style) -> Self {
+        Self::Magnify { rect, style }
+    }
+
     pub fn text(origin: Point, text: impl Into<String>, colour: Colour) -> Self {
         Self::Text {
             origin,
@@ -301,7 +327,9 @@ impl Shape {
             | Self::Pen { style, .. }
             | Self::Highlight { style, .. }
             | Self::Line { style, .. }
-            | Self::FreehandArrow { style, .. } => Some(*style),
+            | Self::FreehandArrow { style, .. }
+            | Self::Balloon { style, .. }
+            | Self::Magnify { style, .. } => Some(*style),
             Self::Text { colour, .. } | Self::Step { colour, .. } => {
                 Some(Style::new(*colour, Weight::Medium))
             }
@@ -315,7 +343,11 @@ impl Shape {
             | Self::Ellipse { rect, .. }
             | Self::Blur { rect }
             | Self::Redact { rect }
-            | Self::Spotlight { rect } => *rect,
+            | Self::Spotlight { rect }
+            | Self::Magnify { rect, .. } => *rect,
+            Self::Balloon {
+                rect, tail, text, ..
+            } => balloon_box(*rect, text).union(Rect::from_points(*tail, *tail)),
             Self::Line { tail, tip, style } => inflate(
                 Rect::from_points(*tail, *tip),
                 half(style.width()).max(LINE_REACH),
@@ -391,6 +423,21 @@ impl Shape {
             Self::Spotlight { rect } => Self::Spotlight {
                 rect: rect.translated(delta),
             },
+            Self::Balloon {
+                rect,
+                tail,
+                text,
+                style,
+            } => Self::Balloon {
+                rect: rect.translated(delta),
+                tail: point(tail),
+                text,
+                style,
+            },
+            Self::Magnify { rect, style } => Self::Magnify {
+                rect: rect.translated(delta),
+                style,
+            },
             Self::Text {
                 origin,
                 text,
@@ -464,6 +511,21 @@ impl Shape {
             Self::Spotlight { rect } => Self::Spotlight {
                 rect: scale_rect(rect),
             },
+            Self::Balloon {
+                rect,
+                tail,
+                text,
+                style,
+            } => Self::Balloon {
+                rect: scale_rect(rect),
+                tail: scale_point(tail),
+                text,
+                style,
+            },
+            Self::Magnify { rect, style } => Self::Magnify {
+                rect: scale_rect(rect),
+                style,
+            },
             Self::Text {
                 origin,
                 text,
@@ -517,6 +579,15 @@ impl Shape {
             Self::FreehandArrow { points, .. } => Self::FreehandArrow { points, style },
             Self::Redact { rect } => Self::Redact { rect },
             Self::Spotlight { rect } => Self::Spotlight { rect },
+            Self::Balloon {
+                rect, tail, text, ..
+            } => Self::Balloon {
+                rect,
+                tail,
+                text,
+                style,
+            },
+            Self::Magnify { rect, .. } => Self::Magnify { rect, style },
         }
     }
 
@@ -526,6 +597,14 @@ impl Shape {
                 origin,
                 text: value.into(),
                 colour,
+            }),
+            Self::Balloon {
+                rect, tail, style, ..
+            } => Some(Self::Balloon {
+                rect,
+                tail,
+                text: value.into(),
+                style,
             }),
             _ => None,
         }
@@ -561,6 +640,40 @@ pub fn points_bounds(points: &[Point], padding: Px) -> Rect {
         bottom = bottom.max(point.y);
     }
     inflate(Rect::from_edges(left, top, right, bottom), padding)
+}
+
+pub fn balloon_box(rect: Rect, text: &str) -> Rect {
+    if text.is_empty() {
+        return rect;
+    }
+    let lines = text_size(text, TEXT_SIZE);
+    let longest = text
+        .split('\n')
+        .map(|line| line.trim_end_matches('\r').chars().count())
+        .max()
+        .unwrap_or(0) as i32;
+    let needed = Size::new(Px(longest * text_advance(TEXT_SIZE)), lines.height);
+    Rect::new(
+        rect.x,
+        rect.y,
+        rect.width.max(Px(needed.width.0 + BALLOON_PAD.0 * 2)),
+        rect.height.max(Px(needed.height.0 + BALLOON_PAD.0 * 2)),
+    )
+}
+
+pub const fn balloon_text_origin(rect: Rect) -> Point {
+    Point::new(Px(rect.x.0 + BALLOON_PAD.0), Px(rect.y.0 + BALLOON_PAD.0))
+}
+
+pub fn magnify_source(rect: Rect) -> Rect {
+    let width = Px((rect.width.0 / MAGNIFY_ZOOM).max(1));
+    let height = Px((rect.height.0 / MAGNIFY_ZOOM).max(1));
+    Rect::new(
+        Px(rect.x.0 + (rect.width.0 - width.0) / 2),
+        Px(rect.y.0 + (rect.height.0 - height.0) / 2),
+        width,
+        height,
+    )
 }
 
 pub const fn step_rect(center: Point) -> Rect {
