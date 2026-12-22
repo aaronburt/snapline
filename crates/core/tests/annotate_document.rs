@@ -301,3 +301,42 @@ fn redaction_is_opaque_and_stays_black_under_a_spotlight() {
     assert_eq!(output.pixel(2, 20).expect("pixel"), [200, 200, 200, 255]);
     assert!(output.pixel(24, 20).expect("pixel")[0] < 120);
 }
+
+#[test]
+fn magnify_doubles_the_middle_of_its_box() {
+    let mut image = solid(64, 64);
+    for y in 30..34 {
+        for x in 30..34 {
+            image.set_pixel(x, y, [0, 0, 0, 255]).expect("pixel");
+        }
+    }
+    let mut document = Document::new(image);
+    document
+        .add(Shape::magnify(
+            Rect::new(Px(16), Px(16), Px(32), Px(32)),
+            Style::new(Colour::Red, Weight::Thin),
+        ))
+        .expect("add");
+    let output = document.render().expect("render");
+    assert_eq!(output.pixel(28, 28).expect("pixel"), [0, 0, 0, 255]);
+    assert_eq!(output.pixel(35, 35).expect("pixel"), [0, 0, 0, 255]);
+    assert_eq!(output.pixel(40, 40).expect("pixel"), [243, 243, 243, 255]);
+}
+
+#[test]
+fn a_balloon_grows_around_its_text_and_fills_its_tail() {
+    let mut document = Document::new(solid(300, 120));
+    let id = document
+        .add(Shape::balloon(
+            Rect::new(Px(20), Px(20), Px(40), Px(30)),
+            Point::new(Px(40), Px(100)),
+            Style::new(Colour::White, Weight::Thin),
+        ))
+        .expect("add");
+    document.edit_text(id, "a longer label").expect("text");
+    let bounds = document.annotation(id).expect("balloon").shape.bounds();
+    assert!(bounds.width.0 > 40);
+    assert_eq!(bounds.bottom(), Px(100));
+    let output = document.render().expect("render");
+    assert_ne!(output.pixel(76, 74).expect("pixel")[0], 243);
+}
