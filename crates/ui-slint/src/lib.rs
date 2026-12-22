@@ -14,8 +14,10 @@ pub mod prompt;
 pub mod runner;
 pub mod secrets;
 mod tools;
+mod trim;
 pub mod upload_files;
 mod uploads;
+mod viewers;
 mod workflows;
 mod workflows_page;
 
@@ -31,7 +33,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 
 pub use backend::Backend;
 use backend::{patch, report_failure, spawn_bg};
-pub use host::{Host, MonitorInfo, QrScanResult};
+pub use host::{ClipboardView, Host, MonitorInfo, QrScanResult};
 pub use runner::{OpenFailed, UiHandle};
 use snapline_core::chord::{Chord, ChordError, Key, Modifiers};
 use snapline_services::dto::hotkeys::HotkeysResp;
@@ -1191,6 +1193,7 @@ pub(crate) fn create_window_with_cache(
     effects_page::wire(&app, backend.clone());
     auto_capture::wire(&app, backend.clone());
     hash::wire(&app, backend.clone());
+    viewers::wire(&app, backend.clone());
     image_tools::wire(&app, backend.clone());
     directory_index::wire(&app, backend.clone());
 

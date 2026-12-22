@@ -389,6 +389,20 @@ pub enum ConvertFormat {
     Gif(GifSettings),
     WebmVp9,
     Mp4Small,
+    Trim(TrimRange),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrimRange {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub exact: bool,
+}
+
+impl TrimRange {
+    pub const fn length_ms(self) -> u64 {
+        self.end_ms.saturating_sub(self.start_ms)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -689,6 +703,7 @@ pub fn convert_command(request: &ConvertRequest) -> Result<FfmpegCommand, Ffmpeg
             ];
             build(&request.ffmpeg, args)
         }
+        ConvertFormat::Trim(range) => trim_command(request, range),
         ConvertFormat::Mp4Small => {
             let args = vec![
                 os("-y"),
@@ -705,6 +720,91 @@ pub fn convert_command(request: &ConvertRequest) -> Result<FfmpegCommand, Ffmpeg
             build(&request.ffmpeg, args)
         }
     }
+}
+
+fn seconds(millis: u64) -> OsString {
+    OsString::from(format!("{}.{:03}", millis / 1_000, millis % 1_000))
+}
+
+fn trim_command(
+    request: &ConvertRequest,
+    range: TrimRange,
+) -> Result<FfmpegCommand, FfmpegArgsError> {
+    let extension = request
+        .output
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    let mut args = vec![
+        os("-y"),
+        os("-ss"),
+        seconds(range.start_ms),
+        os("-t"),
+        seconds(range.length_ms()),
+        os("-i"),
+        request.input.as_os_str().to_os_string(),
+    ];
+    let options: &[&str] = if extension == "gif" {
+        &[
+            "-filter_complex",
+            "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse",
+            "-loop",
+            "0",
+        ]
+    } else if range.exact {
+        &[
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a?",
+            "-vf",
+            "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            "-c:v",
+            "libx264",
+            "-crf",
+            "18",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+        ]
+    } else {
+        &["-map", "0", "-c", "copy", "-avoid_negative_ts", "make_zero"]
+    };
+    args.extend(options.iter().map(|option| os(option)));
+    args.push(request.output.as_os_str().to_os_string());
+    build(&request.ffmpeg, args)
+}
+
+pub fn probe_command(ffmpeg: &Path, input: &Path) -> Result<FfmpegCommand, FfmpegArgsError> {
+    let args = vec![
+        os("-hide_banner"),
+        os("-i"),
+        input.as_os_str().to_os_string(),
+    ];
+    build(ffmpeg, args)
+}
+
+pub fn frame_command(
+    ffmpeg: &Path,
+    input: &Path,
+    at_ms: u64,
+    output: &Path,
+) -> Result<FfmpegCommand, FfmpegArgsError> {
+    let args = vec![
+        os("-y"),
+        os("-ss"),
+        seconds(at_ms),
+        os("-i"),
+        input.as_os_str().to_os_string(),
+        os("-frames:v"),
+        os("1"),
+        os("-vf"),
+        os("scale=360:-2"),
+        output.as_os_str().to_os_string(),
+    ];
+    build(ffmpeg, args)
 }
 
 pub fn concat_command(
@@ -1615,5 +1715,33 @@ mod tests {
                 ]
             );
         }
+    }
+
+    #[test]
+    fn a_trim_copies_streams_unless_exact_cuts_are_wanted() {
+        let request = |exact, output: &str| ConvertRequest {
+            ffmpeg: ffmpeg(),
+            input: PathBuf::from("in.mp4"),
+            output: PathBuf::from(output),
+            format: ConvertFormat::Trim(TrimRange {
+                start_ms: 1_500,
+                end_ms: 4_000,
+                exact,
+            }),
+        };
+        let args = |request: ConvertRequest| {
+            convert_command(&request)
+                .expect("command")
+                .args()
+                .iter()
+                .map(|argument| argument.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let lossless = args(request(false, "out.mp4"));
+        assert!(lossless.contains("-ss 1.500 -t 2.500 -i in.mp4"));
+        assert!(lossless.contains("-c copy"));
+        assert!(args(request(true, "out.mp4")).contains("-c:v libx264"));
+        assert!(args(request(false, "out.gif")).contains("paletteuse"));
     }
 }

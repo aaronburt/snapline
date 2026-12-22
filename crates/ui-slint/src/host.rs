@@ -4,6 +4,7 @@ use std::sync::Arc;
 use serde_json::Value;
 use snapline_core::effects::TextRenderer;
 use snapline_core::image::Image;
+use snapline_core::scale::{ScaleRequest, ScaledImage};
 use snapline_services::dto::settings::{SettingsDto, SettingsReq, SettingsResp};
 use snapline_services::recording::DEFAULT_MICROPHONE;
 use snapline_services::Services;
@@ -23,6 +24,13 @@ pub struct QrScanResult {
     pub text: String,
     pub link: Option<String>,
     pub is_url: bool,
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct ClipboardView {
+    pub image: Option<Image>,
+    pub files: Vec<String>,
+    pub text: Option<String>,
 }
 
 pub trait Host: Send + Sync {
@@ -56,6 +64,14 @@ pub trait Host: Send + Sync {
         Err("Choosing files is not available here.".to_owned())
     }
 
+    fn clipboard_contents(&self) -> Result<ClipboardView, String> {
+        Err("Reading the clipboard is not available here.".to_owned())
+    }
+
+    fn file_properties(&self, _path: &str) -> Result<Vec<(String, String)>, String> {
+        Ok(Vec::new())
+    }
+
     fn select_region_image(&self) -> Result<Option<Image>, String> {
         Err("Screen capture is not available here.".to_owned())
     }
@@ -73,6 +89,10 @@ pub trait Host: Send + Sync {
     fn configure_window(&self, _hwnd: isize, _light: bool) {}
 
     fn trim_memory(&self) {}
+
+    fn decode_scaled(&self, _bytes: &[u8], _request: ScaleRequest) -> Option<ScaledImage> {
+        None
+    }
 
     fn monitors(&self) -> Vec<MonitorInfo> {
         Vec::new()
