@@ -28,7 +28,11 @@ fn inside(root: &Path, name: &str) -> Option<PathBuf> {
     let plain = relative.components().all(|component| {
         matches!(component, Component::Normal(part) if !part.to_string_lossy().contains(':'))
     });
-    (plain && relative.components().next().is_some()).then(|| root.join(relative))
+    (plain && relative.components().next().is_some()).then(|| {
+        let mut target = root.to_path_buf();
+        target.extend(relative.components());
+        target
+    })
 }
 
 fn fresh_folder(assets: &Path, stem: &str) -> PathBuf {
