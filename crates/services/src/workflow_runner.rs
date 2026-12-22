@@ -130,6 +130,14 @@ impl DesktopPort for UnavailableDesktop {
     fn run_program(&self, _program: &str, _args: &[String]) -> Result<(), WorkflowError> {
         Err(WorkflowError::NotAvailableYet)
     }
+
+    fn save_png(&self, _image: &Image, _path: &Path) -> Result<(), WorkflowError> {
+        Err(WorkflowError::NotAvailableYet)
+    }
+
+    fn confirm_upload(&self) -> Result<bool, WorkflowError> {
+        Err(WorkflowError::NotAvailableYet)
+    }
 }
 
 struct SilentClipboard;
@@ -878,6 +886,7 @@ impl WorkflowRunner {
                     true
                 }
                 step if step.follows_upload() && skipped_upload => false,
+                Step::ConfirmUpload => false,
                 _ => true,
             });
         }
@@ -1230,6 +1239,16 @@ mod tests {
         fn run_program(&self, program: &str, _args: &[String]) -> Result<(), WorkflowError> {
             self.log(format!("run:{program}"));
             Ok(())
+        }
+
+        fn save_png(&self, _image: &Image, path: &Path) -> Result<(), WorkflowError> {
+            self.log(format!("png:{}", path.display()));
+            Ok(())
+        }
+
+        fn confirm_upload(&self) -> Result<bool, WorkflowError> {
+            self.log("confirm");
+            Ok(true)
         }
     }
 

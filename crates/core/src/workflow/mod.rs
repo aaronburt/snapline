@@ -17,7 +17,7 @@ pub use run::{
     resume_after_upload, run, Recorded, RecordingDetails, RunContext, RunError, RunErrorKind,
     RunReport, SaveRequest, StepOutcome, StepStatus, UploadRequest, Uploaded,
 };
-pub use step::{CaptureKind, RecordKind, ShareService, Step};
+pub use step::{CaptureKind, RecordKind, ShareService, Step, DEFAULT_THUMBNAIL_WIDTH};
 
 pub const DEFAULT_WORKFLOW_ID: &str = "default";
 pub const DEFAULT_WORKFLOW_NAME: &str = "Screenshot to link";
@@ -127,6 +127,12 @@ impl Workflow {
                     step: Some(index),
                     error: ValidationError::FileStepWithoutSave,
                 }),
+                Step::SaveThumbnail { .. } if !saved && !saved_as => {
+                    violations.push(Violation {
+                        step: Some(index),
+                        error: ValidationError::FileStepWithoutSave,
+                    });
+                }
                 Step::DeleteFile if !saved || !uploaded => violations.push(Violation {
                     step: Some(index),
                     error: ValidationError::DeleteWithoutSaveAndUpload,
@@ -283,6 +289,8 @@ pub trait DesktopPort {
     fn pin(&self, image: &Image) -> Result<(), WorkflowError>;
     fn print(&self, image: &Image, file: Option<&Path>) -> Result<(), WorkflowError>;
     fn open_url(&self, url: &str) -> Result<(), WorkflowError>;
+    fn save_png(&self, image: &Image, path: &Path) -> Result<(), WorkflowError>;
+    fn confirm_upload(&self) -> Result<bool, WorkflowError>;
     fn run_program(&self, program: &str, args: &[String]) -> Result<(), WorkflowError>;
 }
 

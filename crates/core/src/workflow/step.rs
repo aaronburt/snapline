@@ -42,6 +42,12 @@ impl RecordKind {
     }
 }
 
+pub const DEFAULT_THUMBNAIL_WIDTH: u32 = 200;
+
+fn default_thumbnail_width() -> u32 {
+    DEFAULT_THUMBNAIL_WIDTH
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ShareService {
@@ -144,6 +150,11 @@ pub enum Step {
         #[serde(default)]
         args: String,
     },
+    SaveThumbnail {
+        #[serde(default = "default_thumbnail_width")]
+        width: u32,
+    },
+    ConfirmUpload,
 }
 
 impl Step {
@@ -174,6 +185,8 @@ impl Step {
             Self::ShowQrCode => "Show QR code",
             Self::ShareLink { .. } => "Share link",
             Self::RunProgram { .. } => "Run program",
+            Self::SaveThumbnail { .. } => "Save thumbnail",
+            Self::ConfirmUpload => "Confirm upload",
         }
     }
 
@@ -267,6 +280,8 @@ mod tests {
                 },
                 "Run program",
             ),
+            (Step::SaveThumbnail { width: 200 }, "Save thumbnail"),
+            (Step::ConfirmUpload, "Confirm upload"),
         ];
         for (step, label) in steps {
             assert_eq!(step.label(), label);

@@ -416,6 +416,25 @@ impl DesktopPort for DesktopImpl {
         }
     }
 
+    fn save_png(
+        &self,
+        image: &snapline_core::image::Image,
+        path: &std::path::Path,
+    ) -> Result<(), WorkflowError> {
+        let bytes = snapline_win::wic::WicCodec::new()
+            .map_err(failed)?
+            .encode(image, snapline_core::image::ImageFormat::Png, 100)
+            .map_err(failed)?;
+        std::fs::write(path, bytes).map_err(failed)
+    }
+
+    fn confirm_upload(&self) -> Result<bool, WorkflowError> {
+        snapline_win::task_dialog::TaskDialog::new(None)
+            .confirm_upload("Upload this capture?")
+            .map(|choice| choice == snapline_win::task_dialog::TaskDialogChoice::Upload)
+            .map_err(failed)
+    }
+
     fn open_url(&self, url: &str) -> Result<(), WorkflowError> {
         if url.starts_with("mailto:") {
             snapline_win::shell::open_mail(url).map_err(failed)

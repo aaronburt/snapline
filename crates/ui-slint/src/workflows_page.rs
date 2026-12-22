@@ -8,7 +8,7 @@ use snapline_services::dto::hotkeys::{BlockedReasonDto, HotkeysResp, PreviewDto}
 use snapline_services::dto::settings::LinkFormatDto;
 use snapline_services::dto::workflow::{
     CaptureStepKindDto, DestinationOption, RecordStepKindDto, ShareService, StepDto, WorkflowInfo,
-    WorkflowInput, WorkflowReq, WorkflowResp,
+    WorkflowInput, WorkflowReq, WorkflowResp, DEFAULT_THUMBNAIL_WIDTH,
 };
 
 use crate::backend::Backend;
@@ -42,6 +42,8 @@ pub const STEP_CHOICES: &[(&str, &str)] = &[
     ("show_qr_code", "Show QR code"),
     ("share_link", "Share link"),
     ("run_program", "Run program"),
+    ("save_thumbnail", "Save thumbnail"),
+    ("confirm_upload", "Confirm upload"),
 ];
 
 const CAPTURE_KINDS: &[(CaptureStepKindDto, &str)] = &[
@@ -56,6 +58,8 @@ const RECORD_KINDS: &[(RecordStepKindDto, &str)] = &[
     (RecordStepKindDto::Gif, "Record GIF"),
     (RecordStepKindDto::Window, "Record window"),
 ];
+
+const THUMBNAIL_WIDTHS: [u32; 4] = [100, DEFAULT_THUMBNAIL_WIDTH, 400, 800];
 
 const LINK_FORMATS: &[(LinkFormatDto, &str)] = &[
     (LinkFormatDto::Direct, "Direct link"),
@@ -130,6 +134,8 @@ pub fn step_label(step: &StepDto) -> &'static str {
         StepDto::ShowQrCode => "Show QR code",
         StepDto::ShareLink { .. } => "Share link",
         StepDto::RunProgram { .. } => "Run program",
+        StepDto::SaveThumbnail { .. } => "Save thumbnail",
+        StepDto::ConfirmUpload => "Confirm upload",
     }
 }
 
@@ -169,6 +175,8 @@ pub fn step_icon(step: &StepDto) -> &'static str {
         StepDto::ShowQrCode => "qr",
         StepDto::ShareLink { .. } => "link",
         StepDto::RunProgram { .. } => "code",
+        StepDto::SaveThumbnail { .. } => "image",
+        StepDto::ConfirmUpload => "upload",
     }
 }
 
@@ -203,6 +211,10 @@ fn new_step(choice: &str) -> Option<StepDto> {
         "scan_qr" => StepDto::ScanQr,
         "open_link" => StepDto::OpenLink,
         "show_qr_code" => StepDto::ShowQrCode,
+        "save_thumbnail" => StepDto::SaveThumbnail {
+            width: DEFAULT_THUMBNAIL_WIDTH,
+        },
+        "confirm_upload" => StepDto::ConfirmUpload,
         "run_program" => StepDto::RunProgram {
             program: String::new(),
             args: String::new(),
@@ -497,6 +509,13 @@ fn step_choices(step: &StepDto, destinations: &[DestinationOption]) -> (Vec<Stri
                 .collect(),
             service.label().to_string(),
         ),
+        StepDto::SaveThumbnail { width } => (
+            THUMBNAIL_WIDTHS
+                .iter()
+                .map(|w| format!("{w} px wide"))
+                .collect(),
+            format!("{width} px wide"),
+        ),
         StepDto::Upload { dest } => {
             let mut labels = vec!["Default destination".to_string()];
             labels.extend(destinations.iter().map(|d| d.name.clone()));
@@ -540,6 +559,14 @@ fn set_choice(editor: &mut Editor, index: usize, label: &str) {
                 .find(|service| service.label() == label)
             {
                 *service = next;
+            }
+        }
+        StepDto::SaveThumbnail { width } => {
+            if let Some(next) = THUMBNAIL_WIDTHS
+                .into_iter()
+                .find(|w| format!("{w} px wide") == label)
+            {
+                *width = next;
             }
         }
         StepDto::Upload { dest } => {
