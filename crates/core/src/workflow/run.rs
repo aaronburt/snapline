@@ -69,6 +69,7 @@ pub struct RunContext {
     pub copied_text: Option<String>,
     pub save_as_cancelled: bool,
     pub qr_not_found: bool,
+    pub upload_declined: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -319,7 +320,7 @@ pub fn resume_after_upload(
     }
     let mut outcomes = Vec::new();
     for (index, step) in workflow.steps.iter().enumerate() {
-        if !matches!(step, Step::CopyLink { .. } | Step::DeleteFile) {
+        if !step.follows_upload() {
             continue;
         }
         match execute_step(index, step, workflow, ports, context) {
@@ -438,6 +439,9 @@ fn execute_step(
             Ok(StepStatus::Done)
         }
         Step::Upload { dest } => {
+            if context.upload_declined {
+                return Ok(StepStatus::Done);
+            }
             let request = UploadRequest {
                 dest: dest.as_ref(),
                 image: context.image.as_ref(),
@@ -473,6 +477,7 @@ fn execute_step(
                 Ok(StepStatus::Done)
             }
             None if context.upload_id.is_some() => Ok(StepStatus::Deferred),
+            None if context.upload_declined => Ok(StepStatus::Done),
             None => Err(missing(index, step, "There is no link to copy.")),
         },
         Step::ExtractText => {
@@ -614,6 +619,62 @@ fn execute_step(
             }
             Ok(StepStatus::Done)
         }
+        Step::OpenLink => with_link(index, step, context, |link, _| {
+            ports
+                .desktop
+                .open_url(link)
+                .map_err(|error| port_error(index, step, error))
+        }),
+        Step::ShareLink { service } => with_link(index, step, context, |link, _| {
+            ports
+                .desktop
+                .open_url(&service.url(link))
+                .map_err(|error| port_error(index, step, error))
+        }),
+        Step::ShowQrCode => with_link(index, step, context, |link, _| {
+            let image = crate::qr::make_image(link)
+                .map_err(|error| failure(index, step, error.to_string()))?;
+            ports
+                .desktop
+                .pin(&image)
+                .map_err(|error| port_error(index, step, error))
+        }),
+        Step::RunProgram { program, args } => with_saved_file(index, step, context, |path, _| {
+            let args = program_args(args, &path.to_string_lossy());
+            ports
+                .desktop
+                .run_program(program.trim().trim_matches('"'), &args)
+                .map_err(|error| port_error(index, step, error))
+        }),
+        Step::ConfirmUpload => {
+            if context.explicit_capture_output {
+                return Ok(StepStatus::Done);
+            }
+            context.upload_declined = !ports
+                .desktop
+                .confirm_upload()
+                .map_err(|error| port_error(index, step, error))?;
+            Ok(StepStatus::Done)
+        }
+        Step::SaveThumbnail { width } => {
+            let image = context
+                .image
+                .clone()
+                .ok_or_else(|| missing(index, step, "There is no image to shrink."))?;
+            with_saved_file(index, step, context, |path, _| {
+                let thumbnail = crate::effects::Effect::Resize(crate::effects::Resize {
+                    width: *width,
+                    height: 0,
+                    mode: crate::effects::ResizeMode::IfBigger,
+                })
+                .apply(image)
+                .map_err(|error| failure(index, step, error.to_string()))?;
+                ports
+                    .desktop
+                    .save_png(&thumbnail, &thumbnail_path(path))
+                    .map_err(|error| port_error(index, step, error))
+            })
+        }
         Step::DeleteFile => {
             if context.upload_id.is_none() {
                 return Ok(StepStatus::Done);
@@ -629,6 +690,63 @@ fn execute_step(
             })
         }
     }
+}
+
+fn thumbnail_path(saved: &Path) -> PathBuf {
+    let stem = saved.file_stem().unwrap_or_default().to_string_lossy();
+    saved.with_file_name(format!("{stem}-thumbnail.png"))
+}
+
+fn program_args(template: &str, input: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut quoted = false;
+    let mut started = false;
+    for character in template.chars() {
+        match character {
+            '"' => {
+                quoted = !quoted;
+                started = true;
+            }
+            space if space.is_whitespace() && !quoted => {
+                if std::mem::take(&mut started) {
+                    args.push(std::mem::take(&mut current));
+                }
+            }
+            other => {
+                current.push(other);
+                started = true;
+            }
+        }
+    }
+    if started {
+        args.push(current);
+    }
+    if !args.iter().any(|arg| arg.contains("%input")) {
+        args.push("%input".to_string());
+    }
+    args.into_iter()
+        .map(|arg| arg.replace("%input", input))
+        .collect()
+}
+
+fn with_link(
+    index: usize,
+    step: &Step,
+    context: &mut RunContext,
+    action: impl FnOnce(&str, &mut RunContext) -> Result<(), RunErrorKind>,
+) -> Result<StepStatus, RunErrorKind> {
+    let Some(link) = context.link.clone() else {
+        if context.upload_id.is_some() {
+            return Ok(StepStatus::Deferred);
+        }
+        if context.explicit_capture_output || context.upload_declined {
+            return Ok(StepStatus::Done);
+        }
+        return Err(missing(index, step, "There is no link yet."));
+    };
+    action(&link, context)?;
+    Ok(StepStatus::Done)
 }
 
 fn with_saved_file(
@@ -1007,6 +1125,33 @@ mod tests {
         fn print(&self, _image: &Image, _file: Option<&Path>) -> Result<(), WorkflowError> {
             self.desktop_log.borrow_mut().push("print".to_string());
             Ok(())
+        }
+
+        fn open_url(&self, url: &str) -> Result<(), WorkflowError> {
+            self.desktop_log.borrow_mut().push(format!("open {url}"));
+            Ok(())
+        }
+
+        fn run_program(&self, program: &str, args: &[String]) -> Result<(), WorkflowError> {
+            self.desktop_log
+                .borrow_mut()
+                .push(format!("run {program} {args:?}"));
+            Ok(())
+        }
+
+        fn save_png(&self, image: &Image, path: &Path) -> Result<(), WorkflowError> {
+            self.desktop_log.borrow_mut().push(format!(
+                "png {} {}x{}",
+                path.display(),
+                image.width(),
+                image.height()
+            ));
+            Ok(())
+        }
+
+        fn confirm_upload(&self) -> Result<bool, WorkflowError> {
+            self.desktop_log.borrow_mut().push("confirm".to_string());
+            Ok(false)
         }
     }
 
@@ -1819,5 +1964,80 @@ mod tests {
         run(&workflow, &fake.ports(), &mut RunContext::default()).expect("run");
         assert!(fake.clipboard_texts.borrow().is_empty());
         assert_eq!(fake.sounds.borrow().len(), 1);
+    }
+
+    #[test]
+    fn link_steps_run_once_the_upload_has_a_link() {
+        let fake = Fake::new();
+        let workflow = flow(
+            "Upload and share",
+            vec![
+                capture(CaptureKind::Region),
+                Step::Upload { dest: None },
+                Step::OpenLink,
+                Step::ShowQrCode,
+                Step::ShareLink {
+                    service: crate::workflow::ShareService::X,
+                },
+            ],
+        );
+        let mut context = RunContext::default();
+        let report = run(&workflow, &fake.ports(), &mut context).expect("run");
+        assert_eq!(report.deferred, vec![2, 3, 4]);
+        assert!(fake.desktop_log.borrow().is_empty());
+        let upload_id = report.upload_id.expect("upload").get();
+        resume_after_upload(&workflow, &fake.ports(), &mut context, uploaded(upload_id))
+            .expect("resume");
+        assert_eq!(
+            *fake.desktop_log.borrow(),
+            vec![
+                "open https://example.com/a.png",
+                "pin",
+                "open https://x.com/intent/tweet?url=https%3A%2F%2Fexample.com%2Fa.png",
+            ]
+        );
+    }
+
+    #[test]
+    fn program_arguments_keep_the_file_as_one_argument() {
+        assert_eq!(
+            program_args("", "C:/My Shots/a.png"),
+            vec!["C:/My Shots/a.png"]
+        );
+        assert_eq!(
+            program_args("-o \"two words\" --in=%input \"\"", "a b.png"),
+            vec!["-o", "two words", "--in=a b.png", ""]
+        );
+    }
+
+    #[test]
+    fn a_declined_upload_skips_the_upload_and_its_follow_ups() {
+        let fake = Fake::new();
+        let workflow = flow(
+            "Ask first",
+            vec![
+                capture(CaptureKind::Region),
+                Step::Save,
+                Step::ConfirmUpload,
+                Step::Upload { dest: None },
+                Step::CopyLink {
+                    format: LinkFormat::Direct,
+                },
+                Step::OpenLink,
+                Step::DeleteFile,
+            ],
+        );
+        let report = run(&workflow, &fake.ports(), &mut RunContext::default()).expect("run");
+        assert!(report.deferred.is_empty());
+        assert!(fake.upload_calls.borrow().is_empty());
+        assert_eq!(*fake.desktop_log.borrow(), vec!["confirm"]);
+    }
+
+    #[test]
+    fn a_thumbnail_is_saved_beside_the_file() {
+        assert_eq!(
+            thumbnail_path(Path::new("/shots/a.jpg")),
+            PathBuf::from("/shots/a-thumbnail.png")
+        );
     }
 }

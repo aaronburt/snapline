@@ -393,6 +393,34 @@ impl DesktopPort for LinuxDesktop {
         };
         snapline_linux::shell::print_file(&path).map_err(failed)
     }
+
+    fn run_program(&self, program: &str, args: &[String]) -> Result<(), WorkflowError> {
+        let mut command = std::process::Command::new(program);
+        command.args(args);
+        let status = command.status().map_err(failed)?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(failed(format!("The program ended with {status}.")))
+        }
+    }
+
+    fn save_png(&self, image: &Image, path: &Path) -> Result<(), WorkflowError> {
+        use snapline_core::ports::ImageCodec as _;
+        let bytes = LinuxCodec::new()
+            .encode(image, snapline_core::image::ImageFormat::Png, 100)
+            .map_err(failed)?;
+        std::fs::write(path, bytes).map_err(failed)
+    }
+
+    fn confirm_upload(&self) -> Result<bool, WorkflowError> {
+        snapline_linux::trash::confirm("Upload this capture?")
+            .ok_or_else(|| failed("Install zenity or kdialog to confirm uploads."))
+    }
+
+    fn open_url(&self, url: &str) -> Result<(), WorkflowError> {
+        snapline_linux::shell::open_url(url).map_err(failed)
+    }
 }
 
 struct ShellHost;

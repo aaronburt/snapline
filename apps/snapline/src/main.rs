@@ -403,6 +403,45 @@ impl DesktopPort for DesktopImpl {
         };
         snapline_win::shell::print_file(&path).map_err(failed)
     }
+
+    fn run_program(&self, program: &str, args: &[String]) -> Result<(), WorkflowError> {
+        let mut command = std::process::Command::new(program);
+        command.args(args);
+        command.creation_flags(CREATE_NO_WINDOW.0);
+        let status = command.status().map_err(failed)?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(failed(format!("The program ended with {status}.")))
+        }
+    }
+
+    fn save_png(
+        &self,
+        image: &snapline_core::image::Image,
+        path: &std::path::Path,
+    ) -> Result<(), WorkflowError> {
+        let bytes = snapline_win::wic::WicCodec::new()
+            .map_err(failed)?
+            .encode(image, snapline_core::image::ImageFormat::Png, 100)
+            .map_err(failed)?;
+        std::fs::write(path, bytes).map_err(failed)
+    }
+
+    fn confirm_upload(&self) -> Result<bool, WorkflowError> {
+        snapline_win::task_dialog::TaskDialog::new(None)
+            .confirm_upload("Upload this capture?")
+            .map(|choice| choice == snapline_win::task_dialog::TaskDialogChoice::Upload)
+            .map_err(failed)
+    }
+
+    fn open_url(&self, url: &str) -> Result<(), WorkflowError> {
+        if url.starts_with("mailto:") {
+            snapline_win::shell::open_mail(url).map_err(failed)
+        } else {
+            snapline_win::shell::open_url(url).map_err(failed)
+        }
+    }
 }
 
 struct ShellHostImpl;

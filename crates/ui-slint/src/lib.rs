@@ -1437,6 +1437,20 @@ fn wire_workflows(app: &SnaplineWindow, backend: Rc<Backend>) {
         report_push(&w, &b, &e.borrow());
     });
 
+    let e = editor.clone();
+    ws.on_step_program(move |index, value| {
+        if index >= 0 {
+            workflows_page::set_program(&e, index as usize, &value);
+        }
+    });
+
+    let e = editor.clone();
+    ws.on_step_program_args(move |index, value| {
+        if index >= 0 {
+            workflows_page::set_program_args(&e, index as usize, &value);
+        }
+    });
+
     let (b, w, e) = (backend.clone(), weak.clone(), editor.clone());
     ws.on_step_choice(move |index, label| {
         if index >= 0 {
