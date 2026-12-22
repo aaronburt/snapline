@@ -539,7 +539,7 @@ export component DestinationFormPanel inherits Rectangle {
                         FormField { label: "Name"; value <=> DestinationForm.name; }
                         FormChoice {
                             label: "Request method";
-                            model: ["POST", "PUT", "PATCH"];
+                            model: ["GET", "POST", "PUT", "PATCH", "DELETE"];
                             current: DestinationForm.method;
                             selected(entry) => { DestinationForm.method = entry; DestinationForm.error = ""; DestinationForm.notice = ""; }
                         }
@@ -549,7 +549,7 @@ export component DestinationFormPanel inherits Rectangle {
                         spacing: 16px;
                         FormChoice {
                             label: "Body";
-                            model: ["Multipart form data", "Binary", "Form URL-encoded", "JSON"];
+                            model: ["No body", "Multipart form data", "Binary", "Form URL-encoded", "JSON", "XML"];
                             current: DestinationForm.body;
                             selected(entry) => { DestinationForm.body = entry; DestinationForm.error = ""; DestinationForm.notice = ""; }
                         }
