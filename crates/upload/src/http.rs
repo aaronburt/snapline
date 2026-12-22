@@ -397,6 +397,8 @@ pub struct HttpClient {
     agent: Agent,
 }
 
+const MAX_REDIRECTS: usize = 10;
+
 impl HttpClient {
     pub fn new(timeout: HttpTimeout, proxy: ProxySetting) -> Result<Self, UploadError> {
         Self::build(Duration::from_secs(timeout.seconds()), proxy)
@@ -434,6 +436,47 @@ impl HttpClient {
         Ok(Self {
             agent: Agent::new_with_config(config),
         })
+    }
+
+    pub fn download(
+        &self,
+        url: &str,
+        limit: u64,
+        into: &mut dyn std::io::Write,
+    ) -> Result<String, UploadError> {
+        let mut url = url.to_owned();
+        for _ in 0..=MAX_REDIRECTS {
+            let response = self
+                .agent
+                .get(&url)
+                .call()
+                .map_err(|error| UploadError::from_ureq(&error))?;
+            let status = response.status().as_u16();
+            if (300..400).contains(&status) {
+                url = response
+                    .headers()
+                    .get("location")
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|location| redirect_target(&url, location))
+                    .ok_or_else(|| {
+                        UploadError::Permanent("The link redirects nowhere.".to_owned())
+                    })?;
+                continue;
+            }
+            if !(200..300).contains(&status) {
+                return Err(UploadError::from_status_with_retry_after(status, None));
+            }
+            let mut body = response.into_body().into_reader().take(limit + 1);
+            let copied =
+                std::io::copy(&mut body, into).map_err(|error| UploadError::from_io(&error))?;
+            if copied > limit {
+                return Err(UploadError::TooLarge);
+            }
+            return Ok(url);
+        }
+        Err(UploadError::Permanent(
+            "The link redirects too many times.".to_owned(),
+        ))
     }
 
     #[cfg(test)]
@@ -490,6 +533,28 @@ impl HttpTransport for HttpClient {
             body,
         })
     }
+}
+
+fn redirect_target(from: &str, location: &str) -> Option<String> {
+    let lower = location.to_ascii_lowercase();
+    if lower.starts_with("https://") {
+        return Some(location.to_owned());
+    }
+    if lower.starts_with("http://") {
+        return (!from.starts_with("https://")).then(|| location.to_owned());
+    }
+    let (scheme, rest) = from.split_once("://")?;
+    if let Some(network) = location.strip_prefix("//") {
+        return Some(format!("{scheme}://{network}"));
+    }
+    let path_start = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (host, path) = rest.split_at(path_start);
+    if location.starts_with('/') {
+        return Some(format!("{scheme}://{host}{location}"));
+    }
+    let path = path.split(['?', '#']).next().unwrap_or_default();
+    let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+    Some(format!("{scheme}://{host}{folder}/{location}"))
 }
 
 fn production_tls() -> TlsConfig {

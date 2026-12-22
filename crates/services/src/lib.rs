@@ -33,6 +33,7 @@ pub mod tools;
 pub mod uninstall;
 pub mod upload_journal;
 pub mod uploads;
+pub mod url_upload;
 pub mod watch;
 pub mod worker;
 pub mod workflow_runner;
@@ -83,6 +84,10 @@ pub trait FilePicker: Send + Sync {
     fn pick_files(&self) -> Result<Vec<PathBuf>, ServiceError>;
 
     fn pick_ffmpeg(&self) -> Result<Option<PathBuf>, ServiceError> {
+        Err(ServiceError::NotYet)
+    }
+
+    fn pick_upload_folder(&self) -> Result<Option<PathBuf>, ServiceError> {
         Err(ServiceError::NotYet)
     }
 }
@@ -406,6 +411,17 @@ impl Services {
             .clone()
             .ok_or(ServiceError::NotYet)?;
         picker.pick_files()
+    }
+
+    pub(crate) fn pick_upload_folder(&self) -> Result<Option<PathBuf>, ServiceError> {
+        let picker = self
+            .inner
+            .file_picker
+            .lock()
+            .map_err(|_| ServiceError::Internal("The folder picker is unavailable.".to_owned()))?
+            .clone()
+            .ok_or(ServiceError::NotYet)?;
+        picker.pick_upload_folder()
     }
 
     pub(crate) fn pick_ffmpeg(&self) -> Result<Option<PathBuf>, ServiceError> {

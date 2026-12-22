@@ -24,7 +24,7 @@ use snapline_store::settings::capture::{
 use snapline_store::settings::Settings;
 use thiserror::Error;
 
-use crate::capture::{delay_seconds, Countdown};
+use crate::capture::{delay_seconds, Countdown, LastRegion};
 use crate::dto::record::{RecordKindDto, RecordReq, RecordResp, RecordStateDto, RecordStatusDto};
 use crate::{AppEvent, ServiceError, Services};
 
@@ -41,6 +41,7 @@ use session::{convert_with, Session, SessionControl, SessionMode, SessionPlan, S
 
 pub const TICK: Duration = Duration::from_secs(1);
 pub const TEMP_FOLDER: &str = "snapline";
+pub const LAST_REGION_KEY: &str = "last_record_region";
 pub const DEFAULT_MICROPHONE: &str = "Default microphone";
 pub const RECORDING_TITLE: &str = "Recording";
 
@@ -682,6 +683,9 @@ fn begin_with_target(
     if target.rect.is_empty() {
         return Err(RecordError::NoTarget);
     }
+    if pick_mode == PickMode::Region {
+        remember_region(services, &target);
+    }
     let folder = temp_folder();
     std::fs::create_dir_all(&folder).map_err(|error| RecordError::Save(error.to_string()))?;
     let id = next_id();
@@ -704,6 +708,31 @@ fn begin_with_target(
         ports,
     )
     .map(Some)
+}
+
+fn remember_region(services: &Services, target: &PickedTarget) {
+    let region = LastRegion {
+        monitor: target.monitor,
+        rect: target.rect,
+    };
+    if let Err(error) = services.update_settings(&serde_json::json!({
+        "capture": { LAST_REGION_KEY: region.to_json() }
+    })) {
+        tracing::warn!(%error, "the recorded region could not be remembered");
+    }
+}
+
+pub fn record_last_region(
+    services: &Services,
+    kind: RecordKindDto,
+) -> Result<RecordStatus, RecordError> {
+    let settings = services
+        .settings_snapshot()
+        .map_err(|error| RecordError::Invalid(error.to_string()))?;
+    match LastRegion::stored(&settings, LAST_REGION_KEY) {
+        Some(region) => start_recording_region(services, kind, region.rect, region.monitor),
+        None => start_recording(services, kind),
+    }
 }
 
 fn pick_options(capture: &Capture) -> PickOptions {
@@ -845,6 +874,14 @@ pub fn run(action: &ActionId, services: &Services) -> Result<(), ServiceError> {
         "record_gif" => Some(RecordKindDto::Gif),
         "record_window" => Some(RecordKindDto::Window),
         "record_stop" => None,
+        "record_last_region" => {
+            record_last_region(services, RecordKindDto::Video)?;
+            return Ok(());
+        }
+        "record_last_region_gif" => {
+            record_last_region(services, RecordKindDto::Gif)?;
+            return Ok(());
+        }
         "record_pause" => {
             toggle_pause_recording();
             return Ok(());

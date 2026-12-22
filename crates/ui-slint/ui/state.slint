@@ -518,6 +518,14 @@ export global ToolsState {
     in-out property <[ToolCardData]> cards;
     in-out property <bool> tool-busy: false;
 
+    in-out property <string> upload-link;
+    in-out property <string> upload-body;
+    in-out property <bool> upload-busy: false;
+    in-out property <string> upload-error;
+    in-out property <string> upload-notice;
+    callback upload-url(string);
+    callback upload-text(string);
+
     in-out property <string> qr-text;
     in-out property <image> qr-preview;
     in-out property <bool> qr-has-preview: false;
@@ -579,6 +587,30 @@ export global ToolsState {
     callback hash-pick-file();
     callback hash-expected-edited(string);
     callback hash-copy(string);
+
+    in-out property <bool> image-tool-busy: false;
+    in-out property <string> split-rows: "2";
+    in-out property <string> split-columns: "2";
+    in-out property <string> split-status;
+    in-out property <string> split-error;
+    in-out property <string> thumbnail-width: "200";
+    in-out property <string> thumbnail-height: "200";
+    in-out property <string> thumbnail-status;
+    in-out property <string> thumbnail-error;
+    in-out property <bool> index-busy: false;
+    in-out property <string> index-format: "Text";
+    in-out property <string> index-folder: "No folder chosen";
+    in-out property <string> index-preview;
+    in-out property <string> index-error;
+    in-out property <string> index-notice;
+
+    callback split-run();
+    callback thumbnail-run();
+    callback index-choose();
+    callback index-ready();
+    callback index-format-picked(string);
+    callback index-copy();
+    callback index-save();
 
     callback search-changed(string);
     callback clear-search();
