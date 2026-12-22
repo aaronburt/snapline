@@ -6,7 +6,9 @@ use snapline_core::ports::{Notice, SecretStore as CoreSecretStore};
 use snapline_core::secret::{Secret, SecretKey};
 use snapline_store::settings::uploads::{Destination, Proxy, Timeout};
 use snapline_store::settings::Settings;
-use snapline_upload::custom::{header_secret_field, sxcu, CustomUploader};
+use snapline_upload::custom::{
+    argument_secret_field, header_secret_field, parameter_secret_field, sxcu, CustomUploader,
+};
 use snapline_upload::gist::{GistUploader, TOKEN_FIELD as GIST_TOKEN_FIELD};
 use snapline_upload::http::{HttpClient, HttpTimeout, Method, ProxySetting};
 use snapline_upload::queue::{UploadFile, Uploader};
@@ -86,6 +88,14 @@ pub enum DestinationConfig {
         error_message: Option<String>,
         headers: Vec<HeaderConfig>,
         imported_from_sxcu: bool,
+        #[serde(default)]
+        destination_type: String,
+        #[serde(default)]
+        parameters: Vec<HeaderConfig>,
+        #[serde(default)]
+        arguments: Vec<HeaderConfig>,
+        #[serde(default)]
+        data: Option<String>,
     },
 }
 
@@ -140,9 +150,24 @@ impl DestinationConfig {
                 SFTP_PASSWORD_FIELD.to_owned(),
                 SFTP_PASSPHRASE_FIELD.to_owned(),
             ],
-            Self::Custom { headers, .. } => headers
+            Self::Custom {
+                headers,
+                parameters,
+                arguments,
+                ..
+            } => headers
                 .iter()
                 .map(|header| header_secret_field(&header.name))
+                .chain(
+                    parameters
+                        .iter()
+                        .map(|entry| parameter_secret_field(&entry.name)),
+                )
+                .chain(
+                    arguments
+                        .iter()
+                        .map(|entry| argument_secret_field(&entry.name)),
+                )
                 .collect(),
         }
     }
@@ -683,6 +708,7 @@ impl Registry {
                 error_message,
                 headers,
                 imported_from_sxcu,
+                ..
             } => {
                 let configured = custom_config(config).is_ok();
                 DestinationViewDto {
@@ -815,6 +841,10 @@ impl DestinationOperations for Registry {
                 error_message: None,
                 headers: Vec::new(),
                 imported_from_sxcu: false,
+                destination_type: String::new(),
+                parameters: Vec::new(),
+                arguments: Vec::new(),
+                data: None,
             },
         };
         let view = self.view(&config);
@@ -1043,6 +1073,10 @@ impl DestinationOperations for Registry {
                 id,
                 headers: old_headers,
                 imported_from_sxcu,
+                destination_type,
+                parameters,
+                arguments,
+                data,
                 ..
             } => {
                 let name = input
@@ -1105,6 +1139,10 @@ impl DestinationOperations for Registry {
                     error_message: optional_text(input.error_message.as_deref()),
                     headers,
                     imported_from_sxcu: input.imported_from_sxcu.unwrap_or(imported_from_sxcu),
+                    destination_type,
+                    parameters,
+                    arguments,
+                    data,
                 };
                 custom_config(&config)?;
                 for header in &input.headers {
@@ -1177,14 +1215,15 @@ impl DestinationOperations for Registry {
         let id = self.next_id(DestinationKindDto::Custom, &configs);
         let method = imported.config.method.as_str().to_owned();
         let body = imported.config.body.as_sharex().to_owned();
-        let headers = imported
-            .config
-            .headers
-            .iter()
-            .map(|header| HeaderConfig {
-                name: header.name.clone(),
-            })
-            .collect::<Vec<_>>();
+        let names = |entries: &[sxcu::Header]| {
+            entries
+                .iter()
+                .map(|entry| HeaderConfig {
+                    name: entry.name.clone(),
+                })
+                .collect::<Vec<_>>()
+        };
+        let headers = names(&imported.config.headers);
         let config = DestinationConfig::Custom {
             id: id.clone(),
             name: imported.config.name.clone(),
@@ -1198,11 +1237,31 @@ impl DestinationOperations for Registry {
             error_message: imported.config.error_message.clone(),
             headers,
             imported_from_sxcu: true,
+            destination_type: imported.config.destination_type.clone(),
+            parameters: names(&imported.config.parameters),
+            arguments: names(&imported.config.arguments),
+            data: imported.config.data.clone(),
         };
-        for header in &imported.config.headers {
-            if let Some(value) = imported.header_values.get(&header.name) {
-                if !value.is_empty() {
-                    self.put_secret(&id, &header_secret_field(&header.name), value)?;
+        for (entries, values, field) in [
+            (
+                &imported.config.headers,
+                &imported.values.headers,
+                header_secret_field as fn(&str) -> String,
+            ),
+            (
+                &imported.config.parameters,
+                &imported.values.parameters,
+                parameter_secret_field,
+            ),
+            (
+                &imported.config.arguments,
+                &imported.values.arguments,
+                argument_secret_field,
+            ),
+        ] {
+            for entry in entries {
+                if let Some(value) = values.get(&entry.name).filter(|value| !value.is_empty()) {
+                    self.put_secret(&id, &field(&entry.name), value)?;
                 }
             }
         }
@@ -1229,13 +1288,32 @@ impl DestinationOperations for Registry {
             ));
         };
         let (custom, _) = custom_config(&config)?;
-        let mut values = sxcu::HeaderValues::new();
+        let mut values = sxcu::SecretValues::default();
         if include_header_values {
-            for header in &custom.headers {
-                if let Ok(key) = Self::secret_key(id, &header_secret_field(&header.name)) {
+            for (entries, field, target) in [
+                (
+                    &custom.headers,
+                    header_secret_field as fn(&str) -> String,
+                    &mut values.headers,
+                ),
+                (
+                    &custom.parameters,
+                    parameter_secret_field,
+                    &mut values.parameters,
+                ),
+                (
+                    &custom.arguments,
+                    argument_secret_field,
+                    &mut values.arguments,
+                ),
+            ] {
+                for entry in entries {
+                    let Ok(key) = Self::secret_key(id, &field(&entry.name)) else {
+                        continue;
+                    };
                     if let Ok(Some(secret)) = self.secrets.get(&key) {
                         if let Ok(value) = std::str::from_utf8(secret.expose()) {
-                            values.insert(header.name.clone(), value);
+                            target.insert(entry.name.clone(), value);
                         }
                     }
                 }
@@ -1346,8 +1424,10 @@ fn method_value(value: &str) -> Result<Method, ServiceError> {
         "POST" | "" => Ok(Method::Post),
         "PUT" => Ok(Method::Put),
         "PATCH" => Ok(Method::Patch),
+        "GET" => Ok(Method::Get),
+        "DELETE" => Ok(Method::Delete),
         _ => Err(ServiceError::Invalid(
-            "The request method must be POST, PUT or PATCH.".to_owned(),
+            "The request method must be GET, POST, PUT, PATCH or DELETE.".to_owned(),
         )),
     }
 }
@@ -1362,9 +1442,14 @@ fn body_value(value: &str) -> Result<sxcu::BodyType, ServiceError> {
         Ok(sxcu::BodyType::FormUrlEncoded)
     } else if value.eq_ignore_ascii_case("JSON") {
         Ok(sxcu::BodyType::Json)
+    } else if value.eq_ignore_ascii_case("XML") {
+        Ok(sxcu::BodyType::Xml)
+    } else if value.eq_ignore_ascii_case("None") {
+        Ok(sxcu::BodyType::None)
     } else {
         Err(ServiceError::Invalid(
-            "The body must be Multipart form data, Binary, Form URL-encoded or JSON.".to_owned(),
+            "The body must be No body, Multipart form data, Binary, Form URL-encoded, JSON or XML."
+                .to_owned(),
         ))
     }
 }
@@ -1446,6 +1531,10 @@ fn custom_config(
         deletion,
         error_message,
         headers,
+        destination_type,
+        parameters,
+        arguments,
+        data,
         ..
     } = config
     else {
@@ -1463,10 +1552,11 @@ fn custom_config(
         thumbnail: thumbnail.clone(),
         deletion: deletion.clone(),
         error_message: error_message.clone(),
-        headers: headers
-            .iter()
-            .map(|header| sxcu::Header::new(header.name.clone(), true))
-            .collect(),
+        headers: secret_entries(headers),
+        destination_type: destination_type.clone(),
+        parameters: secret_entries(parameters),
+        arguments: secret_entries(arguments),
+        data: data.clone(),
     };
     let warnings = sxcu::validate_config(&custom)
         .map_err(sxcu_error)?
@@ -1474,6 +1564,13 @@ fn custom_config(
         .map(ToString::to_string)
         .collect();
     Ok((custom, warnings))
+}
+
+fn secret_entries(entries: &[HeaderConfig]) -> Vec<sxcu::Header> {
+    entries
+        .iter()
+        .map(|entry| sxcu::Header::new(entry.name.clone(), true))
+        .collect()
 }
 
 fn custom_warnings(config: &DestinationConfig) -> Vec<String> {
@@ -1964,7 +2061,7 @@ mod tests {
         let registry = fixture.registry();
         registry.add(DestinationKindDto::Custom).expect("add");
         let mut input = custom_input("custom");
-        input.link = Some("{json:}".to_owned());
+        input.link = Some("{json}".to_owned());
         assert!(matches!(
             registry.save(input).expect_err("invalid"),
             ServiceError::Invalid(_)
@@ -2153,7 +2250,7 @@ mod tests {
         assert_eq!(method_value("post").expect("post"), Method::Post);
         assert_eq!(method_value("PUT").expect("put"), Method::Put);
         assert_eq!(method_value("PATCH").expect("patch"), Method::Patch);
-        assert!(method_value("DELETE").is_err());
+        assert!(method_value("TRACE").is_err());
         assert_eq!(
             body_value("MultipartFormData").expect("multipart"),
             sxcu::BodyType::MultipartFormData
@@ -2167,7 +2264,7 @@ mod tests {
             sxcu::BodyType::FormUrlEncoded
         );
         assert_eq!(body_value("JSON").expect("json"), sxcu::BodyType::Json);
-        assert!(body_value("XML").is_err());
+        assert!(body_value("YAML").is_err());
         assert_eq!(safe_file_name("My server"), "My server");
         assert_eq!(safe_file_name("a/b:c"), "a_b_c");
         assert_eq!(test_file().len as usize, TEST_PNG.len());
@@ -2603,5 +2700,24 @@ mod tests {
             algorithm: "ssh-ed25519".to_owned(),
             fingerprint: "SHA256:test".to_owned(),
         }));
+    }
+
+    #[test]
+    fn sxcu_parameters_and_arguments_are_stored_as_secrets() {
+        let file = br#"{"Name":"Args","DestinationType":"FileUploader","RequestURL":"https://example.test/u","Parameters":{"token":"p-secret"},"Body":"MultipartFormData","Arguments":{"key":"a-secret"},"FileFormName":"file"}"#;
+        let fixture = fixture();
+        let registry = fixture.registry_with(
+            Arc::new(FakeDialog::with_file(file.to_vec())),
+            Arc::new(FakeFactory {
+                uploader: FakeUploader::new(),
+            }),
+        );
+        let (view, _) = registry.import_sxcu().expect("import");
+        let id = view.expect("destination").id;
+        assert!(fixture.secrets.has(&id, "param_token"));
+        assert!(fixture.secrets.has(&id, "arg_key"));
+        let settings = fixture.settings_text();
+        assert!(!settings.contains("p-secret") && !settings.contains("a-secret"));
+        assert!(settings.contains("FileUploader"));
     }
 }

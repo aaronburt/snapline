@@ -10,7 +10,7 @@ use thiserror::Error;
 use crate::dto::upload::{UploadReq, UploadResp};
 use crate::saver::{CaptureRequest, SaveOutcome};
 use crate::uploads::UploadService;
-use crate::{CodecFactory, ServiceError, Services};
+use crate::{ServiceError, Services};
 
 pub const SOURCE_APP: &str = "Clipboard";
 pub const WINDOW_TITLE: &str = "Clipboard";
@@ -31,18 +31,14 @@ pub trait ConfirmHost: Send + Sync {
     fn confirm(&self, message: &str) -> Result<Confirmation, ConfirmError>;
 }
 
-#[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum ClipboardUploadError {
-    #[error("There is no image on the clipboard.")]
-    NoImage,
-    #[error("The clipboard has more than one file. Copy a single image and try again.")]
-    MultipleFiles,
+    #[error("There is nothing on the clipboard to upload.")]
+    Empty,
+    #[error("{0}")]
+    Files(String),
     #[error("The clipboard could not be read.")]
     Clipboard,
-    #[error("The image on the clipboard could not be read.")]
-    Read,
-    #[error("The file on the clipboard is not a supported image.")]
-    Decode,
     #[error("Choose an upload destination for images in Settings.")]
     NoDestination,
     #[error("The image could not be saved.")]
@@ -98,6 +94,10 @@ pub enum ClipboardUploadOutcome {
         upload_id: u64,
         destination: String,
     },
+    Files {
+        count: usize,
+    },
+    Text,
     Cancelled,
 }
 
@@ -107,10 +107,50 @@ pub trait ClipboardSource: Send + Sync {
     fn paths(&self) -> Result<Vec<PathBuf>, ClipboardUploadError> {
         Ok(Vec::new())
     }
+
+    fn text(&self) -> Result<Option<String>, ClipboardUploadError> {
+        Ok(None)
+    }
 }
 
 pub trait ClipboardFilePaths: Send + Sync {
     fn paths(&self) -> Result<Vec<PathBuf>, ClipboardUploadError>;
+
+    fn text(&self) -> Result<Option<String>, ClipboardUploadError> {
+        Ok(None)
+    }
+}
+
+pub trait FileUploads: Send + Sync {
+    fn files(&self, paths: Vec<PathBuf>, confirmed: bool) -> Result<(), ServiceError>;
+
+    fn text(&self, text: &str) -> Result<(), ServiceError>;
+}
+
+pub struct ServiceUploads {
+    services: Services,
+    confirm: Arc<dyn ConfirmHost>,
+}
+
+impl ServiceUploads {
+    pub fn new(services: Services, confirm: Arc<dyn ConfirmHost>) -> Self {
+        Self { services, confirm }
+    }
+}
+
+impl FileUploads for ServiceUploads {
+    fn files(&self, paths: Vec<PathBuf>, confirmed: bool) -> Result<(), ServiceError> {
+        if confirmed {
+            crate::gather::upload_now(&self.services, paths)
+        } else {
+            crate::gather::upload_paths(&self.services, self.confirm.as_ref(), paths)
+        }
+    }
+
+    fn text(&self, text: &str) -> Result<(), ServiceError> {
+        let path = crate::text_file::write(&self.services, text)?;
+        crate::gather::upload_now(&self.services, vec![path])
+    }
 }
 
 pub struct CoreClipboardSource<C> {
@@ -147,6 +187,13 @@ impl<C: Clipboard + Send + Sync> ClipboardSource for CoreClipboardSource<C> {
         match &self.paths {
             Some(paths) => paths.paths(),
             None => Ok(Vec::new()),
+        }
+    }
+
+    fn text(&self) -> Result<Option<String>, ClipboardUploadError> {
+        match &self.paths {
+            Some(paths) => paths.text(),
+            None => Ok(None),
         }
     }
 }
@@ -211,7 +258,7 @@ impl UploadQueue for UploadService {
 #[derive(Clone)]
 pub struct ClipboardUpload {
     source: Arc<dyn ClipboardSource>,
-    codec: Arc<CodecFactory>,
+    files: Arc<dyn FileUploads>,
     saver: Arc<dyn CaptureSaver>,
     queue: Arc<dyn UploadQueue>,
     confirm: Arc<dyn ConfirmHost>,
@@ -220,14 +267,14 @@ pub struct ClipboardUpload {
 impl ClipboardUpload {
     pub fn new(
         source: Arc<dyn ClipboardSource>,
-        codec: Arc<CodecFactory>,
+        files: Arc<dyn FileUploads>,
         saver: Arc<dyn CaptureSaver>,
         queue: Arc<dyn UploadQueue>,
         confirm: Arc<dyn ConfirmHost>,
     ) -> Self {
         Self {
             source,
-            codec,
+            files,
             saver,
             queue,
             confirm,
@@ -238,19 +285,16 @@ impl ClipboardUpload {
         &self,
         request: &ClipboardUploadRequest,
     ) -> Result<ClipboardUploadOutcome, ClipboardUploadError> {
+        let Some(image) = self.source.image()? else {
+            return self.run_without_image(request);
+        };
         if !request.has_destination() {
             return Err(ClipboardUploadError::NoDestination);
         }
-        let image = self.read_image()?;
         if request.ask {
             let message = format!("Upload the image on the clipboard to {}?", request.label);
-            match self
-                .confirm
-                .confirm(&message)
-                .map_err(|_| ClipboardUploadError::Confirm)?
-            {
-                Confirmation::Cancel => return Ok(ClipboardUploadOutcome::Cancelled),
-                Confirmation::Upload => {}
+            if !self.confirmed(&message)? {
+                return Ok(ClipboardUploadOutcome::Cancelled);
             }
         }
         let capture =
@@ -292,29 +336,44 @@ impl ClipboardUpload {
         })
     }
 
-    fn read_image(&self) -> Result<Image, ClipboardUploadError> {
-        if let Some(image) = self.source.image()? {
-            return Ok(image);
-        }
+    fn run_without_image(
+        &self,
+        request: &ClipboardUploadRequest,
+    ) -> Result<ClipboardUploadOutcome, ClipboardUploadError> {
+        let failed = |error: ServiceError| ClipboardUploadError::Files(error.to_string());
         let paths = self.source.paths()?;
-        match paths.as_slice() {
-            [] => Err(ClipboardUploadError::NoImage),
-            [path] => {
-                let bytes = std::fs::read(path).map_err(|error| {
-                    tracing::warn!(%error, "the clipboard file could not be read");
-                    ClipboardUploadError::Read
-                })?;
-                let codec = (self.codec)().map_err(|error| {
-                    tracing::warn!(%error, "the image codec is unavailable");
-                    ClipboardUploadError::Decode
-                })?;
-                codec.decode(&bytes).map_err(|error| {
-                    tracing::warn!(%error, "the clipboard file could not be decoded");
-                    ClipboardUploadError::Decode
-                })
+        if !paths.is_empty() {
+            let count = paths.len();
+            if request.ask {
+                let message = match paths.as_slice() {
+                    [path] => format!(
+                        "Upload {} from the clipboard?",
+                        path.file_name().unwrap_or_default().to_string_lossy()
+                    ),
+                    _ => format!("Upload the {count} items on the clipboard?"),
+                };
+                if !self.confirmed(&message)? {
+                    return Ok(ClipboardUploadOutcome::Cancelled);
+                }
             }
-            _ => Err(ClipboardUploadError::MultipleFiles),
+            self.files.files(paths, request.ask).map_err(failed)?;
+            return Ok(ClipboardUploadOutcome::Files { count });
         }
+        let Some(text) = self.source.text()?.filter(|text| !text.trim().is_empty()) else {
+            return Err(ClipboardUploadError::Empty);
+        };
+        if request.ask && !self.confirmed("Upload the text on the clipboard?")? {
+            return Ok(ClipboardUploadOutcome::Cancelled);
+        }
+        self.files.text(&text).map_err(failed)?;
+        Ok(ClipboardUploadOutcome::Text)
+    }
+
+    fn confirmed(&self, message: &str) -> Result<bool, ClipboardUploadError> {
+        self.confirm
+            .confirm(message)
+            .map(|answer| answer == Confirmation::Upload)
+            .map_err(|_| ClipboardUploadError::Confirm)
     }
 }
 
@@ -357,18 +416,15 @@ pub fn run(services: &Services) -> Result<(), ServiceError> {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-
-    use snapline_core::image::ImageFormat;
-    use snapline_core::ports::{CodecError, ImageCodec};
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::*;
 
     struct FakeClipboard {
         image: Mutex<Option<Image>>,
         paths: Mutex<Vec<PathBuf>>,
+        text: Mutex<Option<String>>,
         failed: AtomicBool,
-        image_calls: AtomicUsize,
     }
 
     impl FakeClipboard {
@@ -376,15 +432,14 @@ mod tests {
             Self {
                 image: Mutex::new(image),
                 paths: Mutex::new(paths),
+                text: Mutex::new(None),
                 failed: AtomicBool::new(false),
-                image_calls: AtomicUsize::new(0),
             }
         }
     }
 
     impl ClipboardSource for FakeClipboard {
         fn image(&self) -> Result<Option<Image>, ClipboardUploadError> {
-            self.image_calls.fetch_add(1, Ordering::SeqCst);
             if self.failed.load(Ordering::SeqCst) {
                 return Err(ClipboardUploadError::Clipboard);
             }
@@ -394,40 +449,31 @@ mod tests {
         fn paths(&self) -> Result<Vec<PathBuf>, ClipboardUploadError> {
             Ok(self.paths.lock().expect("paths").clone())
         }
+
+        fn text(&self) -> Result<Option<String>, ClipboardUploadError> {
+            Ok(self.text.lock().expect("text").clone())
+        }
     }
 
-    struct FakeCodec {
-        image: Image,
-        decoded: Mutex<Vec<Vec<u8>>>,
+    #[derive(Default)]
+    struct FakeUploads {
+        files: Mutex<Vec<(Vec<PathBuf>, bool)>>,
+        texts: Mutex<Vec<String>>,
         failed: AtomicBool,
     }
 
-    impl FakeCodec {
-        fn new(image: Image) -> Self {
-            Self {
-                image,
-                decoded: Mutex::new(Vec::new()),
-                failed: AtomicBool::new(false),
-            }
-        }
-    }
-
-    impl ImageCodec for FakeCodec {
-        fn encode(
-            &self,
-            _image: &Image,
-            _format: ImageFormat,
-            _quality: u8,
-        ) -> Result<Vec<u8>, CodecError> {
-            Err(CodecError::Encode("not used".to_owned()))
-        }
-
-        fn decode(&self, bytes: &[u8]) -> Result<Image, CodecError> {
-            self.decoded.lock().expect("decoded").push(bytes.to_vec());
+    impl FileUploads for FakeUploads {
+        fn files(&self, paths: Vec<PathBuf>, confirmed: bool) -> Result<(), ServiceError> {
             if self.failed.load(Ordering::SeqCst) {
-                return Err(CodecError::Decode("not an image".to_owned()));
+                return Err(ServiceError::Invalid("No destination.".to_owned()));
             }
-            Ok(self.image.clone())
+            self.files.lock().expect("files").push((paths, confirmed));
+            Ok(())
+        }
+
+        fn text(&self, text: &str) -> Result<(), ServiceError> {
+            self.texts.lock().expect("texts").push(text.to_owned());
+            Ok(())
         }
     }
 
@@ -554,7 +600,7 @@ mod tests {
 
     struct Fixture {
         source: Arc<FakeClipboard>,
-        codec: Arc<FakeCodec>,
+        uploads: Arc<FakeUploads>,
         confirm: Arc<FakeConfirm>,
         saver: Arc<FakeSaver>,
         queue: Arc<FakeQueue>,
@@ -564,26 +610,17 @@ mod tests {
         fn new(image: Option<Image>, paths: Vec<PathBuf>, choice: Confirmation) -> Self {
             Self {
                 source: Arc::new(FakeClipboard::new(image, paths)),
-                codec: Arc::new(FakeCodec::new(Self::decoded())),
+                uploads: Arc::default(),
                 confirm: Arc::new(FakeConfirm::new(choice)),
                 saver: Arc::new(FakeSaver::new(Some(7))),
                 queue: Arc::new(FakeQueue::new(11)),
             }
         }
 
-        fn decoded() -> Image {
-            let mut image = Image::bgra(3, 1).expect("image");
-            image.set_pixel(0, 0, [9, 9, 9, 255]).expect("pixel");
-            image
-        }
-
         fn service(&self) -> ClipboardUpload {
-            let codec = Arc::clone(&self.codec);
-            let factory: Arc<CodecFactory> =
-                Arc::new(move || Ok(Arc::clone(&codec) as Arc<dyn ImageCodec>));
             ClipboardUpload::new(
                 Arc::clone(&self.source) as Arc<dyn ClipboardSource>,
-                factory,
+                Arc::clone(&self.uploads) as Arc<dyn FileUploads>,
                 Arc::clone(&self.saver) as Arc<dyn CaptureSaver>,
                 Arc::clone(&self.queue) as Arc<dyn UploadQueue>,
                 Arc::clone(&self.confirm) as Arc<dyn ConfirmHost>,
@@ -631,32 +668,33 @@ mod tests {
     }
 
     #[test]
-    fn a_single_file_path_is_decoded_and_queued() {
-        let directory = tempfile::tempdir().expect("temp");
-        let path = directory.path().join("clip.png");
-        std::fs::write(&path, b"pixels").expect("write");
-        let fixture = Fixture::new(None, vec![path], Confirmation::Upload);
+    fn a_copied_file_is_uploaded_as_it_is() {
+        let path = PathBuf::from("clip.png");
+        let fixture = Fixture::new(None, vec![path.clone()], Confirmation::Upload);
         let outcome = fixture.service().run(&request(true)).expect("upload");
-        assert!(matches!(
-            outcome,
-            ClipboardUploadOutcome::Queued {
-                capture_id: 7,
-                upload_id: 11,
-                ..
-            }
-        ));
+        assert_eq!(outcome, ClipboardUploadOutcome::Files { count: 1 });
         assert_eq!(
-            fixture.codec.decoded.lock().expect("decoded").as_slice(),
-            [b"pixels".to_vec()].as_slice()
+            fixture.confirm_messages(),
+            vec!["Upload clip.png from the clipboard?".to_owned()]
         );
-        let requests = fixture.saver_requests();
-        assert_eq!(requests.len(), 1);
         assert_eq!(
-            (requests[0].image.width(), requests[0].image.height()),
-            (3, 1)
+            *fixture.uploads.files.lock().expect("files"),
+            vec![(vec![path], true)]
         );
-        assert_eq!(requests[0].source_app.as_deref(), Some(SOURCE_APP));
-        assert_eq!(fixture.queue_calls(), vec![(7, "imgur".to_owned())]);
+        assert!(fixture.saver_requests().is_empty());
+    }
+
+    #[test]
+    fn copied_text_is_uploaded_without_an_image_destination() {
+        let fixture = Fixture::new(None, Vec::new(), Confirmation::Upload);
+        *fixture.source.text.lock().expect("text") = Some("notes".to_owned());
+        let outcome = fixture
+            .service()
+            .run(&ClipboardUploadRequest::new(false, ""))
+            .expect("upload");
+        assert_eq!(outcome, ClipboardUploadOutcome::Text);
+        assert_eq!(*fixture.uploads.texts.lock().expect("texts"), vec!["notes"]);
+        assert!(fixture.confirm_messages().is_empty());
     }
 
     #[test]
@@ -670,32 +708,24 @@ mod tests {
     }
 
     #[test]
-    fn no_image_is_a_typed_error() {
+    fn an_empty_clipboard_is_a_typed_error() {
         let fixture = Fixture::new(None, Vec::new(), Confirmation::Upload);
-        let error = fixture.service().run(&request(true)).expect_err("no image");
-        assert_eq!(error, ClipboardUploadError::NoImage);
-        assert_eq!(error.to_string(), "There is no image on the clipboard.");
+        *fixture.source.text.lock().expect("text") = Some("  \n".to_owned());
+        let error = fixture.service().run(&request(true)).expect_err("empty");
+        assert_eq!(error, ClipboardUploadError::Empty);
         assert!(fixture.confirm_messages().is_empty());
-        assert!(fixture.saver_requests().is_empty());
-        assert!(fixture.queue_calls().is_empty());
     }
 
     #[test]
-    fn a_multi_file_clipboard_is_rejected() {
-        let fixture = Fixture::new(
-            None,
-            vec![PathBuf::from("one.png"), PathBuf::from("two.png")],
-            Confirmation::Upload,
-        );
-        let error = fixture.service().run(&request(true)).expect_err("files");
-        assert_eq!(error, ClipboardUploadError::MultipleFiles);
+    fn several_copied_files_are_uploaded_together() {
+        let paths = vec![PathBuf::from("one.png"), PathBuf::from("two.zip")];
+        let fixture = Fixture::new(None, paths.clone(), Confirmation::Upload);
+        let outcome = fixture.service().run(&request(false)).expect("upload");
+        assert_eq!(outcome, ClipboardUploadOutcome::Files { count: 2 });
         assert_eq!(
-            error.to_string(),
-            "The clipboard has more than one file. Copy a single image and try again."
+            *fixture.uploads.files.lock().expect("files"),
+            vec![(paths, false)]
         );
-        assert!(fixture.confirm_messages().is_empty());
-        assert!(fixture.saver_requests().is_empty());
-        assert!(fixture.queue_calls().is_empty());
     }
 
     #[test]
@@ -765,7 +795,6 @@ mod tests {
                 ClipboardUploadError::NoDestination,
                 "{destination:?}"
             );
-            assert_eq!(fixture.source.image_calls.load(Ordering::SeqCst), 0);
             assert!(fixture.confirm_messages().is_empty());
         }
     }
@@ -785,32 +814,20 @@ mod tests {
     }
 
     #[test]
-    fn no_bytes_or_paths_are_reported_in_errors() {
-        let directory = tempfile::tempdir().expect("temp");
-        let path = directory.path().join("secret-file-name.png");
-        std::fs::write(&path, b"TOP-SECRET-BYTES").expect("write");
-        let fixture = Fixture::new(None, vec![path.clone()], Confirmation::Upload);
-        fixture.codec.failed.store(true, Ordering::SeqCst);
-        let error = fixture.service().run(&request(true)).expect_err("decode");
-        let message = error.to_string();
-        assert_eq!(
-            message,
-            "The file on the clipboard is not a supported image."
-        );
-        assert!(!message.contains("TOP-SECRET-BYTES"));
-        assert!(!message.contains("secret-file-name"));
+    fn a_refused_file_upload_reports_its_reason() {
+        let fixture = Fixture::new(None, vec![PathBuf::from("a.zip")], Confirmation::Upload);
+        fixture.uploads.failed.store(true, Ordering::SeqCst);
+        let error = fixture.service().run(&request(false)).expect_err("refused");
+        assert_eq!(error.to_string(), "No destination.");
     }
 
     #[test]
     fn a_missing_capture_id_is_a_save_error() {
         let fixture = Fixture::new(Some(image()), Vec::new(), Confirmation::Upload);
         let saver = Arc::new(FakeSaver::new(None));
-        let codec = Arc::clone(&fixture.codec);
-        let factory: Arc<CodecFactory> =
-            Arc::new(move || Ok(Arc::clone(&codec) as Arc<dyn ImageCodec>));
         let service = ClipboardUpload::new(
             Arc::clone(&fixture.source) as Arc<dyn ClipboardSource>,
-            factory,
+            Arc::clone(&fixture.uploads) as Arc<dyn FileUploads>,
             saver as Arc<dyn CaptureSaver>,
             Arc::clone(&fixture.queue) as Arc<dyn UploadQueue>,
             Arc::clone(&fixture.confirm) as Arc<dyn ConfirmHost>,

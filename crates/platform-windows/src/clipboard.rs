@@ -151,6 +151,19 @@ impl Clipboard {
         result
     }
 
+    pub fn get_text(&self) -> Result<Option<String>, ClipboardError> {
+        let _session = ClipboardSession::open()?;
+        if !available(text_format()) {
+            return Ok(None);
+        }
+        let units: Vec<u16> = read_blob(text_format())?
+            .chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .take_while(|unit| *unit != 0)
+            .collect();
+        Ok(Some(String::from_utf16_lossy(&units)))
+    }
+
     pub fn get_image(&self) -> Result<Option<Image>, ClipboardError> {
         let _session = ClipboardSession::open()?;
         let mut png_error = None;

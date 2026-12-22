@@ -28,11 +28,12 @@ export component GeneralPage inherits VerticalLayout {
     property <bool> launch-visible: SettingsState.text-matches("Launch at sign-in", "Start Snapline in the tray when you sign in to Windows", root.filter);
     property <bool> minimise-visible: SettingsState.text-matches("Start minimised to tray", "Don't open the main window on launch", root.filter);
     property <bool> tray-click-visible: SettingsState.text-matches("Open capture on tray click", "When off, clicking the tray icon opens the Snapline window", root.filter);
+    property <bool> explorer-visible: SettingsState.text-matches("Upload from Explorer", "Add Upload with Snapline to the right-click menu in Windows Explorer", root.filter);
     property <bool> notifications-visible: SettingsState.text-matches("Notifications", "Show a toast when an upload finishes or a link is copied", root.filter);
     property <bool> show-appearance: SettingsState.text-matches("Appearance", "", root.filter)
         || SettingsState.text-matches("Zoom", "Scale the whole window. Ctrl+= and Ctrl+- step, Ctrl+0 resets", root.filter);
     property <bool> show-startup: SettingsState.text-matches("Startup", "", root.filter)
-        || launch-visible || minimise-visible || tray-click-visible || notifications-visible;
+        || launch-visible || minimise-visible || tray-click-visible || explorer-visible || notifications-visible;
 
     property <bool> watch-visible: SettingsState.text-matches("Watch folders", "New files that appear in these folders are uploaded", root.filter);
     property <bool> folder-visible: SettingsState.text-matches("Save captures to", "Captures are kept on this PC even after they are uploaded", root.filter);
@@ -114,6 +115,8 @@ export component GeneralPage inherits VerticalLayout {
             Toggle { label: "Start minimised to tray"; checked: SettingsState.start-minimised; toggled(v) => { SettingsState.update-bool("general.start_minimised", v); } } }
         if tray-click-visible: Row { icon: Icons.tray; title: "Open capture on tray click"; description: "When off, clicking the tray icon opens the Snapline window";
             Toggle { label: "Open capture on tray click"; checked: SettingsState.tray-click-capture; toggled(v) => { SettingsState.update-bool("general.tray_click_capture", v); } } }
+        if explorer-visible: Row { icon: Icons.upload; title: "Upload from Explorer"; description: "Add Upload with Snapline to the right-click menu in Windows Explorer";
+            Toggle { label: "Upload from Explorer"; checked: SettingsState.explorer-menu; toggled(v) => { SettingsState.update-bool("general.explorer_menu", v); } } }
         if notifications-visible: Row { icon: Icons.bell; title: "Notifications"; description: "Show a toast when an upload finishes or a link is copied";
             Toggle { label: "Notifications"; checked: SettingsState.notifications; toggled(v) => { SettingsState.update-bool("general.notifications", v); } } }
     }

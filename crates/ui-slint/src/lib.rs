@@ -66,6 +66,12 @@ const HOTKEY_ROWS: &[(&str, &str, &str, &str)] = &[
     ("capture", "capture_window", "Capture window", ""),
     ("capture", "capture_screen", "Capture full screen", ""),
     ("capture", "capture_last_region", "Last region again", ""),
+    (
+        "capture",
+        "capture_multi_region",
+        "Capture multiple regions",
+        "Drag each area, then press Esc",
+    ),
     ("recording", "record_video", "Record video", ""),
     ("recording", "record_gif", "Record GIF", ""),
     ("recording", "record_window", "Record active window", ""),
@@ -341,6 +347,7 @@ fn apply_settings(s: &SettingsState, v: &Value, mics: Vec<String>, monitors: &[M
             .map(|folders| folders.iter().map(string_of).collect())
             .unwrap_or_default(),
     ));
+    s.set_explorer_menu(bool_of(&general["explorerMenu"]));
     s.set_start_minimised(bool_of(&general["startMinimised"]));
     s.set_tray_click_capture(bool_of(&general["trayClickCapture"]));
     s.set_click_to_preview(bool_of(&general["clickToPreview"]));

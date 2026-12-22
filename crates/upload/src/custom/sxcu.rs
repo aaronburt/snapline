@@ -1,15 +1,16 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use thiserror::Error;
 
 use crate::http::Method;
 
-use super::template;
+use super::syntax;
 
 pub const MAX_FILE_BYTES: usize = 64 * 1024;
-pub const SHAREX_VERSION: &str = "13.7.0";
+pub const SHAREX_VERSION: &str = "17.0.0";
+const LAST_LEGACY_VERSION: [u32; 3] = [13, 7, 1];
 pub const DEFAULT_FILE_FORM_FIELD: &str = "file";
 
 const DESTINATION_TYPE: &str = "ImageUploader";
@@ -18,9 +19,12 @@ const LINK_FIELD: &str = "Link from response";
 const THUMBNAIL_FIELD: &str = "Thumbnail from response";
 const DELETION_FIELD: &str = "Deletion link from response";
 const ERROR_MESSAGE_FIELD: &str = "Error message from response";
+const DATA_FIELD: &str = "Request data";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BodyType {
+    None,
+    Xml,
     MultipartFormData,
     Binary,
     FormUrlEncoded,
@@ -30,6 +34,8 @@ pub enum BodyType {
 impl BodyType {
     pub const fn as_sharex(self) -> &'static str {
         match self {
+            Self::None => "None",
+            Self::Xml => "XML",
             Self::MultipartFormData => "MultipartFormData",
             Self::Binary => "Binary",
             Self::FormUrlEncoded => "FormURLEncoded",
@@ -39,6 +45,8 @@ impl BodyType {
 
     pub const fn label(self) -> &'static str {
         match self {
+            Self::None => "No body",
+            Self::Xml => "XML",
             Self::MultipartFormData => "Multipart form data",
             Self::Binary => "Binary",
             Self::FormUrlEncoded => "Form URL-encoded",
@@ -61,8 +69,12 @@ impl BodyType {
             Some(Self::FormUrlEncoded)
         } else if value.eq_ignore_ascii_case("JSON") {
             Some(Self::Json)
+        } else if value.eq_ignore_ascii_case("XML") {
+            Some(Self::Xml)
+        } else if value.eq_ignore_ascii_case("None") {
+            Some(Self::None)
         } else {
-            None
+            Option::None
         }
     }
 }
@@ -104,6 +116,42 @@ pub struct CustomUploaderConfig {
     pub deletion: Option<String>,
     pub error_message: Option<String>,
     pub headers: Vec<Header>,
+    pub destination_type: String,
+    pub parameters: Vec<Header>,
+    pub arguments: Vec<Header>,
+    pub data: Option<String>,
+}
+
+impl CustomUploaderConfig {
+    pub fn uploads_files(&self) -> bool {
+        let types = self.destination_types();
+        types.is_empty()
+            || types.iter().any(|kind| {
+                ["None", "ImageUploader", "TextUploader", "FileUploader"]
+                    .iter()
+                    .any(|known| kind.eq_ignore_ascii_case(known))
+            })
+    }
+
+    pub fn uploads_text_only(&self) -> bool {
+        let types = self.destination_types();
+        let has = |name: &str| types.iter().any(|kind| kind.eq_ignore_ascii_case(name));
+        has("TextUploader") && !has("ImageUploader") && !has("FileUploader")
+    }
+
+    pub fn shortens_links(&self) -> bool {
+        self.destination_types()
+            .iter()
+            .any(|kind| kind.eq_ignore_ascii_case("URLShortener"))
+    }
+
+    fn destination_types(&self) -> Vec<&str> {
+        self.destination_type
+            .split(',')
+            .map(str::trim)
+            .filter(|kind| !kind.is_empty())
+            .collect()
+    }
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -158,23 +206,29 @@ impl fmt::Debug for HeaderValues {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SxcuWarning {
     InsecureHttp(&'static str),
+    NeedsPrompt(&'static str),
 }
 
 impl SxcuWarning {
     pub fn field(&self) -> &'static str {
         match self {
-            Self::InsecureHttp(field) => field,
+            Self::InsecureHttp(field) | Self::NeedsPrompt(field) => field,
         }
     }
 }
 
 impl fmt::Display for SxcuWarning {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "The {} uses http://, so the connection is not encrypted.",
-            self.field()
-        )
+        match self {
+            Self::InsecureHttp(field) => write!(
+                formatter,
+                "The {field} uses http://, so the connection is not encrypted."
+            ),
+            Self::NeedsPrompt(field) => write!(
+                formatter,
+                "The {field} asks for a choice or some text, which Snapline cannot do yet."
+            ),
+        }
     }
 }
 
@@ -184,9 +238,9 @@ pub enum SxcuError {
     TooLarge,
     #[error("The .sxcu file is not valid JSON.")]
     InvalidJson,
-    #[error("The request method \"{0}\" is not supported. Use POST, PUT or PATCH.")]
+    #[error("The request method \"{0}\" is not supported. Use GET, POST, PUT, PATCH or DELETE.")]
     UnsupportedMethod(String),
-    #[error("The body type \"{0}\" is not supported. Use Multipart form data, Binary, Form URL-encoded or JSON.")]
+    #[error("The body type \"{0}\" is not supported. Use No body, Multipart form data, Binary, Form URL-encoded, JSON or XML.")]
     UnsupportedBody(String),
     #[error("The request URL is missing.")]
     MissingRequestUrl,
@@ -196,8 +250,8 @@ pub enum SxcuError {
     InvalidUrl { field: &'static str },
     #[error("The {field} uses a scheme other than http or https.")]
     UnsupportedScheme { field: &'static str },
-    #[error("The {field} contains a placeholder that could not be read.")]
-    InvalidTemplate { field: &'static str },
+    #[error("The {field} contains a placeholder that could not be read. {reason}")]
+    InvalidTemplate { field: &'static str, reason: String },
     #[error("The header name \"{0}\" is not valid.")]
     InvalidHeaderName(String),
 }
@@ -206,31 +260,128 @@ pub enum SxcuError {
 pub struct ImportedSxcu {
     pub config: CustomUploaderConfig,
     pub warnings: Vec<SxcuWarning>,
-    pub header_values: HeaderValues,
+    pub values: SecretValues,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SecretValues {
+    pub headers: HeaderValues,
+    pub parameters: HeaderValues,
+    pub arguments: HeaderValues,
+}
+
+#[derive(Default)]
 struct RawSxcu {
-    #[serde(rename = "Name", default)]
+    version: String,
     name: String,
-    #[serde(rename = "RequestMethod", default)]
+    destination_type: String,
     request_method: String,
-    #[serde(rename = "RequestURL", default)]
     request_url: String,
-    #[serde(rename = "Headers", default)]
+    parameters: BTreeMap<String, String>,
     headers: BTreeMap<String, String>,
-    #[serde(rename = "Body", default)]
     body: String,
-    #[serde(rename = "FileFormName", default)]
+    arguments: BTreeMap<String, String>,
     file_form_name: String,
-    #[serde(rename = "URL", default)]
+    data: String,
     url: String,
-    #[serde(rename = "ThumbnailURL", default)]
     thumbnail_url: String,
-    #[serde(rename = "DeletionURL", default)]
     deletion_url: String,
-    #[serde(rename = "ErrorMessage", default)]
     error_message: String,
+}
+
+impl RawSxcu {
+    fn read(value: serde_json::Value) -> Result<Self, SxcuError> {
+        let serde_json::Value::Object(fields) = value else {
+            return Err(SxcuError::InvalidJson);
+        };
+        let mut raw = Self::default();
+        for (key, value) in fields {
+            match key.to_ascii_lowercase().as_str() {
+                "version" => raw.version = text(value)?,
+                "name" => raw.name = text(value)?,
+                "destinationtype" => raw.destination_type = text(value)?,
+                "requestmethod" => raw.request_method = text(value)?,
+                "requesturl" => raw.request_url = text(value)?,
+                "parameters" => raw.parameters = map(value)?,
+                "headers" => raw.headers = map(value)?,
+                "body" => raw.body = text(value)?,
+                "arguments" => raw.arguments = map(value)?,
+                "fileformname" => raw.file_form_name = text(value)?,
+                "data" => raw.data = text(value)?,
+                "url" => raw.url = text(value)?,
+                "thumbnailurl" => raw.thumbnail_url = text(value)?,
+                "deletionurl" => raw.deletion_url = text(value)?,
+                "errormessage" => raw.error_message = text(value)?,
+                _ => {}
+            }
+        }
+        Ok(raw)
+    }
+
+    fn migrate(&mut self) {
+        if !self.is_legacy() {
+            return;
+        }
+        for value in [
+            &mut self.request_url,
+            &mut self.url,
+            &mut self.thumbnail_url,
+            &mut self.deletion_url,
+            &mut self.error_message,
+        ] {
+            *value = syntax::migrate_legacy(value);
+        }
+        for values in [&mut self.parameters, &mut self.headers, &mut self.arguments] {
+            for value in values.values_mut() {
+                *value = syntax::migrate_legacy(value);
+            }
+        }
+        self.data = self
+            .data
+            .replace("$input$", "{input}")
+            .replace("$filename$", "{filename}");
+    }
+
+    fn is_legacy(&self) -> bool {
+        let mut parts = [0; 3];
+        for (part, text) in parts.iter_mut().zip(self.version.split('.')) {
+            *part = text.trim().parse().unwrap_or(0);
+        }
+        parts <= LAST_LEGACY_VERSION
+            && [
+                &self.request_url,
+                &self.url,
+                &self.thumbnail_url,
+                &self.deletion_url,
+                &self.error_message,
+            ]
+            .into_iter()
+            .chain(self.parameters.values())
+            .chain(self.headers.values())
+            .chain(self.arguments.values())
+            .any(|value| syntax::has_legacy_token(value))
+    }
+}
+
+fn text(value: serde_json::Value) -> Result<String, SxcuError> {
+    match value {
+        serde_json::Value::Null => Ok(String::new()),
+        serde_json::Value::String(value) => Ok(value),
+        serde_json::Value::Bool(value) => Ok(value.to_string()),
+        serde_json::Value::Number(value) => Ok(value.to_string()),
+        _ => Err(SxcuError::InvalidJson),
+    }
+}
+
+fn map(value: serde_json::Value) -> Result<BTreeMap<String, String>, SxcuError> {
+    match value {
+        serde_json::Value::Null => Ok(BTreeMap::new()),
+        serde_json::Value::Object(fields) => fields
+            .into_iter()
+            .map(|(key, value)| Ok((key, text(value)?)))
+            .collect(),
+        _ => Err(SxcuError::InvalidJson),
+    }
 }
 
 #[derive(Serialize)]
@@ -245,12 +396,18 @@ struct ExportSxcu<'a> {
     request_method: &'a str,
     #[serde(rename = "RequestURL")]
     request_url: &'a str,
+    #[serde(rename = "Parameters", skip_serializing_if = "BTreeMap::is_empty")]
+    parameters: BTreeMap<&'a str, &'a str>,
     #[serde(rename = "Headers", skip_serializing_if = "BTreeMap::is_empty")]
     headers: BTreeMap<&'a str, &'a str>,
     #[serde(rename = "Body")]
     body: &'a str,
+    #[serde(rename = "Arguments", skip_serializing_if = "BTreeMap::is_empty")]
+    arguments: BTreeMap<&'a str, &'a str>,
     #[serde(rename = "FileFormName", skip_serializing_if = "str::is_empty")]
     file_form_name: &'a str,
+    #[serde(rename = "Data", skip_serializing_if = "str::is_empty")]
+    data: &'a str,
     #[serde(rename = "URL")]
     url: &'a str,
     #[serde(rename = "ThumbnailURL", skip_serializing_if = "str::is_empty")]
@@ -266,8 +423,8 @@ pub fn import(bytes: &[u8]) -> Result<ImportedSxcu, SxcuError> {
         return Err(SxcuError::TooLarge);
     }
     let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
-    let raw: RawSxcu = serde_json::from_slice(bytes).map_err(|_| SxcuError::InvalidJson)?;
-    from_raw(raw)
+    let value = serde_json::from_slice(bytes).map_err(|_| SxcuError::InvalidJson)?;
+    from_raw(RawSxcu::read(value)?)
 }
 
 pub fn import_str(text: &str) -> Result<ImportedSxcu, SxcuError> {
@@ -276,31 +433,30 @@ pub fn import_str(text: &str) -> Result<ImportedSxcu, SxcuError> {
 
 pub fn export(
     config: &CustomUploaderConfig,
-    include_header_values: bool,
-    header_values: &HeaderValues,
+    include_values: bool,
+    values: &SecretValues,
 ) -> Result<String, SxcuError> {
     validate_config(config)?;
-    let headers = config
-        .headers
-        .iter()
-        .map(|header| {
-            let value = if include_header_values {
-                header_values.get(&header.name).unwrap_or("")
-            } else {
-                ""
-            };
-            (header.name.as_str(), value)
-        })
-        .collect();
     let file = ExportSxcu {
         version: SHAREX_VERSION,
         name: &config.name,
-        destination_type: DESTINATION_TYPE,
+        destination_type: if config.destination_type.is_empty() {
+            DESTINATION_TYPE
+        } else {
+            &config.destination_type
+        },
         request_method: config.method.as_str(),
         request_url: &config.request_url,
-        headers,
+        parameters: pairs(&config.parameters, include_values, &values.parameters),
+        headers: pairs(&config.headers, include_values, &values.headers),
         body: config.body.as_sharex(),
-        file_form_name: &config.file_form_field,
+        arguments: pairs(&config.arguments, include_values, &values.arguments),
+        file_form_name: if config.body == BodyType::MultipartFormData {
+            &config.file_form_field
+        } else {
+            ""
+        },
+        data: config.data.as_deref().unwrap_or(""),
         url: &config.link,
         thumbnail_url: config.thumbnail.as_deref().unwrap_or(""),
         deletion_url: config.deletion.as_deref().unwrap_or(""),
@@ -309,46 +465,59 @@ pub fn export(
     serde_json::to_string_pretty(&file).map_err(|_| SxcuError::InvalidJson)
 }
 
+fn pairs<'a>(
+    names: &'a [Header],
+    include_values: bool,
+    values: &'a HeaderValues,
+) -> BTreeMap<&'a str, &'a str> {
+    names
+        .iter()
+        .map(|entry| {
+            let value = if include_values {
+                values.get(&entry.name).unwrap_or("")
+            } else {
+                ""
+            };
+            (entry.name.as_str(), value)
+        })
+        .collect()
+}
+
 pub fn validate_config(config: &CustomUploaderConfig) -> Result<Vec<SxcuWarning>, SxcuError> {
-    if !matches!(config.method, Method::Post | Method::Put | Method::Patch) {
-        return Err(SxcuError::UnsupportedMethod(
-            config.method.as_str().to_owned(),
-        ));
-    }
     if config.request_url.trim().is_empty() {
         return Err(SxcuError::MissingRequestUrl);
     }
-    if config.body == BodyType::MultipartFormData && config.file_form_field.trim().is_empty() {
+    if config.body == BodyType::MultipartFormData
+        && config.file_form_field.trim().is_empty()
+        && config.uploads_files()
+        && !config.uploads_text_only()
+    {
         return Err(SxcuError::MissingFileFormField);
     }
     let mut warnings = Vec::new();
-    if let Some(field_warning) = validate_url(REQUEST_URL_FIELD, &config.request_url, true, false)?
-    {
-        warnings.push(field_warning);
-    }
-    if let Some(field_warning) = validate_url(LINK_FIELD, &config.link, true, true)? {
-        warnings.push(field_warning);
-    }
+    warnings.extend(validate_url(REQUEST_URL_FIELD, &config.request_url, true)?);
+    warnings.extend(validate_url(LINK_FIELD, &config.link, true)?);
     if let Some(thumbnail) = config.thumbnail.as_deref() {
-        if let Some(field_warning) = validate_url(THUMBNAIL_FIELD, thumbnail, false, true)? {
-            warnings.push(field_warning);
-        }
+        warnings.extend(validate_url(THUMBNAIL_FIELD, thumbnail, false)?);
     }
     if let Some(deletion) = config.deletion.as_deref() {
-        if let Some(field_warning) = validate_url(DELETION_FIELD, deletion, false, true)? {
-            warnings.push(field_warning);
+        warnings.extend(validate_url(DELETION_FIELD, deletion, false)?);
+    }
+    for (field, value) in [
+        (REQUEST_URL_FIELD, Some(config.request_url.as_str())),
+        (LINK_FIELD, Some(config.link.as_str())),
+        (THUMBNAIL_FIELD, config.thumbnail.as_deref()),
+        (DELETION_FIELD, config.deletion.as_deref()),
+        (ERROR_MESSAGE_FIELD, config.error_message.as_deref()),
+    ] {
+        let Some(value) = value else { continue };
+        validate_template(field, value)?;
+        if syntax::needs_prompt(value) {
+            warnings.push(SxcuWarning::NeedsPrompt(field));
         }
     }
-    validate_template(REQUEST_URL_FIELD, &config.request_url)?;
-    validate_template(LINK_FIELD, &config.link)?;
-    if let Some(thumbnail) = config.thumbnail.as_deref() {
-        validate_template(THUMBNAIL_FIELD, thumbnail)?;
-    }
-    if let Some(deletion) = config.deletion.as_deref() {
-        validate_template(DELETION_FIELD, deletion)?;
-    }
-    if let Some(error_message) = config.error_message.as_deref() {
-        validate_template(ERROR_MESSAGE_FIELD, error_message)?;
+    if config.data.as_deref().is_some_and(syntax::needs_prompt) {
+        warnings.push(SxcuWarning::NeedsPrompt(DATA_FIELD));
     }
     for header in &config.headers {
         if !valid_header_name(&header.name) {
@@ -373,40 +542,32 @@ pub(crate) fn url_scheme(value: &str) -> Option<&str> {
     }
 }
 
-fn from_raw(raw: RawSxcu) -> Result<ImportedSxcu, SxcuError> {
+fn from_raw(mut raw: RawSxcu) -> Result<ImportedSxcu, SxcuError> {
+    raw.migrate();
     let method = method_from_sharex(&raw.request_method)?;
-    let body = body_from_sharex(&raw.body)?;
-    let request_url = template::migrate_legacy(raw.request_url.trim());
+    let file_form_field = raw.file_form_name.trim().to_owned();
+    let body = body_from_sharex(&raw.body, &file_form_field)?;
+    let request_url = with_prefix(raw.request_url.trim());
     if request_url.is_empty() {
         return Err(SxcuError::MissingRequestUrl);
     }
-    let file_form_field = raw.file_form_name.trim().to_owned();
-    let file_form_field = if file_form_field.is_empty() {
-        if body == BodyType::MultipartFormData {
-            return Err(SxcuError::MissingFileFormField);
-        }
-        DEFAULT_FILE_FORM_FIELD.to_owned()
-    } else {
-        file_form_field
-    };
     let link = if raw.url.trim().is_empty() {
         "{response}".to_owned()
     } else {
-        template::migrate_legacy(raw.url.trim())
+        raw.url.trim().to_owned()
     };
-    let thumbnail = optional_template(raw.thumbnail_url);
-    let deletion = optional_template(raw.deletion_url);
-    let error_message = optional_template(raw.error_message);
+    let mut values = SecretValues::default();
     let mut headers = Vec::with_capacity(raw.headers.len());
-    let mut header_values = HeaderValues::new();
     for (name, value) in raw.headers {
         let name = name.trim().to_owned();
         if !valid_header_name(&name) {
             return Err(SxcuError::InvalidHeaderName(name));
         }
-        header_values.insert(name.clone(), value);
+        values.headers.insert(name.clone(), value);
         headers.push(Header::new(name, true));
     }
+    let parameters = entries(raw.parameters, &mut values.parameters);
+    let arguments = entries(raw.arguments, &mut values.arguments);
     let name = if raw.name.trim().is_empty() {
         default_name(&request_url)
     } else {
@@ -419,54 +580,95 @@ fn from_raw(raw: RawSxcu) -> Result<ImportedSxcu, SxcuError> {
         body,
         file_form_field,
         link,
-        thumbnail,
-        deletion,
-        error_message,
+        thumbnail: optional_template(&raw.thumbnail_url),
+        deletion: optional_template(&raw.deletion_url),
+        error_message: optional_template(&raw.error_message),
         headers,
+        destination_type: raw.destination_type.trim().to_owned(),
+        parameters,
+        arguments,
+        data: optional_template(&raw.data),
     };
-    let warnings = validate_config(&config)?;
+    let mut warnings = validate_config(&config)?;
+    for (field, group) in [
+        ("URL parameters", &values.parameters),
+        ("headers", &values.headers),
+        ("body arguments", &values.arguments),
+    ] {
+        for value in group.values.values() {
+            validate_template(field, value)?;
+        }
+        if group
+            .values
+            .values()
+            .any(|value| syntax::needs_prompt(value))
+        {
+            warnings.push(SxcuWarning::NeedsPrompt(field));
+        }
+    }
     Ok(ImportedSxcu {
         config,
         warnings,
-        header_values,
+        values,
     })
+}
+
+fn entries(source: BTreeMap<String, String>, values: &mut HeaderValues) -> Vec<Header> {
+    source
+        .into_iter()
+        .map(|(name, value)| {
+            values.insert(name.clone(), value);
+            Header::new(name, true)
+        })
+        .collect()
+}
+
+pub(crate) fn with_prefix(url: &str) -> String {
+    if url.is_empty() || url.contains("://") || url.starts_with('{') || url_scheme(url).is_some() {
+        url.to_owned()
+    } else {
+        format!("https://{url}")
+    }
 }
 
 fn method_from_sharex(value: &str) -> Result<Method, SxcuError> {
     let value = value.trim();
-    if value.is_empty() || value.eq_ignore_ascii_case("POST") {
-        Ok(Method::Post)
-    } else if value.eq_ignore_ascii_case("PUT") {
-        Ok(Method::Put)
-    } else if value.eq_ignore_ascii_case("PATCH") {
-        Ok(Method::Patch)
-    } else {
-        Err(SxcuError::UnsupportedMethod(value.to_owned()))
+    if value.is_empty() {
+        return Ok(Method::Post);
     }
+    [
+        Method::Get,
+        Method::Post,
+        Method::Put,
+        Method::Patch,
+        Method::Delete,
+    ]
+    .into_iter()
+    .find(|method| value.eq_ignore_ascii_case(method.as_str()))
+    .ok_or_else(|| SxcuError::UnsupportedMethod(value.to_owned()))
 }
 
-fn body_from_sharex(value: &str) -> Result<BodyType, SxcuError> {
+fn body_from_sharex(value: &str, file_form_field: &str) -> Result<BodyType, SxcuError> {
     let value = value.trim();
     if value.is_empty() {
-        return Ok(BodyType::MultipartFormData);
+        return Ok(if file_form_field.is_empty() {
+            BodyType::None
+        } else {
+            BodyType::MultipartFormData
+        });
     }
     BodyType::from_sharex(value).ok_or_else(|| SxcuError::UnsupportedBody(value.to_owned()))
 }
 
-fn optional_template(value: String) -> Option<String> {
+fn optional_template(value: &str) -> Option<String> {
     let value = value.trim();
-    if value.is_empty() {
-        None
-    } else {
-        Some(template::migrate_legacy(value))
-    }
+    (!value.is_empty()).then(|| value.to_owned())
 }
 
 fn validate_url(
     field: &'static str,
     value: &str,
     required: bool,
-    allow_template: bool,
 ) -> Result<Option<SxcuWarning>, SxcuError> {
     let value = value.trim();
     if value.is_empty() {
@@ -476,7 +678,7 @@ fn validate_url(
             Ok(None)
         };
     }
-    if allow_template && (value.starts_with('{') || value.starts_with('$')) {
+    if value.starts_with('{') || value.starts_with('$') {
         return Ok(None);
     }
     match url_scheme(value) {
@@ -485,12 +687,16 @@ fn validate_url(
             Ok(Some(SxcuWarning::InsecureHttp(field)))
         }
         Some(_) => Err(SxcuError::UnsupportedScheme { field }),
+        None if field != REQUEST_URL_FIELD && value.contains('{') => Ok(None),
         None => Err(SxcuError::InvalidUrl { field }),
     }
 }
 
 fn validate_template(field: &'static str, value: &str) -> Result<(), SxcuError> {
-    template::validate(value).map_err(|_| SxcuError::InvalidTemplate { field })
+    syntax::validate(value).map_err(|error| SxcuError::InvalidTemplate {
+        field,
+        reason: error.to_string(),
+    })
 }
 
 fn valid_header_name(name: &str) -> bool {
@@ -573,7 +779,7 @@ mod tests {
     #[test]
     fn sharex_example_round_trips() {
         let first = imported();
-        let exported = match export(&first.config, false, &first.header_values) {
+        let exported = match export(&first.config, false, &first.values) {
             Ok(exported) => exported,
             Err(error) => panic!("the example did not export: {error}"),
         };
@@ -594,7 +800,7 @@ mod tests {
     #[test]
     fn export_blanks_header_values_unless_requested() {
         let imported = imported();
-        let blank = export(&imported.config, false, &imported.header_values);
+        let blank = export(&imported.config, false, &imported.values);
         assert!(blank.is_ok());
         let blank = match blank {
             Ok(blank) => blank,
@@ -609,7 +815,7 @@ mod tests {
         assert_eq!(parsed["Headers"]["Authorization"], "");
         assert_eq!(parsed["Headers"]["X-Client"], "");
 
-        let included = export(&imported.config, true, &imported.header_values);
+        let included = export(&imported.config, true, &imported.values);
         let included = match included {
             Ok(included) => included,
             Err(error) => panic!("export failed: {error}"),
@@ -672,19 +878,26 @@ mod tests {
         );
         assert!(matches!(link, Err(SxcuError::UnsupportedScheme { .. })));
         let relative = import_str(
-            r#"{"Name":"A","RequestURL":"example.test/upload","Body":"Binary","URL":"{response}"}"#,
+            r#"{"Name":"A","RequestURL":"https://example.test/upload","Body":"Binary","URL":"/file"}"#,
         );
         assert!(matches!(relative, Err(SxcuError::InvalidUrl { .. })));
+        let bare = import_str(
+            r#"{"Name":"A","RequestURL":"example.test/upload","Body":"Binary","URL":"{response}"}"#,
+        );
+        assert_eq!(
+            bare.expect("bare host").config.request_url,
+            "https://example.test/upload"
+        );
     }
 
     #[test]
     fn unsupported_methods_and_bodies_are_rejected() {
         let method = import_str(
-            r#"{"Name":"A","RequestMethod":"DELETE","RequestURL":"https://example.test/upload","Body":"Binary","URL":"{response}"}"#,
+            r#"{"Name":"A","RequestMethod":"TRACE","RequestURL":"https://example.test/upload","Body":"Binary","URL":"{response}"}"#,
         );
         assert!(matches!(method, Err(SxcuError::UnsupportedMethod(_))));
         let body = import_str(
-            r#"{"Name":"A","RequestMethod":"POST","RequestURL":"https://example.test/upload","Body":"XML","URL":"{response}"}"#,
+            r#"{"Name":"A","RequestMethod":"POST","RequestURL":"https://example.test/upload","Body":"YAML","URL":"{response}"}"#,
         );
         assert!(matches!(body, Err(SxcuError::UnsupportedBody(_))));
     }
@@ -754,7 +967,7 @@ mod tests {
     fn invalid_json_paths_are_rejected() {
         assert!(matches!(
             import_str(
-                r#"{"Name":"A","RequestURL":"https://example.test/upload","Body":"Binary","URL":"{json:}"}"#
+                r#"{"Name":"A","RequestURL":"https://example.test/upload","Body":"Binary","URL":"{json}"}"#
             ),
             Err(SxcuError::InvalidTemplate { .. })
         ));
@@ -790,5 +1003,57 @@ mod tests {
         assert_eq!(BodyType::Binary.label(), "Binary");
         assert_eq!(BodyType::FormUrlEncoded.label(), "Form URL-encoded");
         assert_eq!(BodyType::Json.label(), "JSON");
+    }
+
+    #[test]
+    fn sharex_fields_survive_a_round_trip() {
+        let first = import_str(
+            r#"{"Version":"17.0.0","Name":"S","DestinationType":"URLShortener, URLSharingService","RequestMethod":"GET","RequestURL":"https://s.test/new","Parameters":{"url":"{input}","key":"k1"},"Body":"None","URL":"{xml:/r/url}"}"#,
+        )
+        .expect("import");
+        assert!(first.config.shortens_links() && !first.config.uploads_files());
+        assert_eq!(first.values.parameters.get("key"), Some("k1"));
+        let exported = export(&first.config, true, &first.values).expect("export");
+        let second = import_str(&exported).expect("reimport");
+        assert_eq!(first.config, second.config);
+        assert_eq!(first.values, second.values);
+        let blank = export(&first.config, false, &first.values).expect("export");
+        assert!(!blank.contains("k1"));
+    }
+
+    #[test]
+    fn a_text_uploader_needs_no_file_field_and_keeps_its_data() {
+        let imported = import_str(
+            r#"{"Name":"T","DestinationType":"TextUploader","RequestURL":"https://t.test/","Body":"JSON","Data":"{\"c\":\"{input}\"}","URL":"{json:url}"}"#,
+        )
+        .expect("import");
+        assert!(imported.config.uploads_text_only());
+        assert_eq!(imported.config.data.as_deref(), Some(r#"{"c":"{input}"}"#));
+    }
+
+    #[test]
+    fn keys_are_read_whatever_their_case() {
+        let imported = import_str(
+            r#"{"name":"A","requesturl":"https://example.test/u","body":"binary","headers":null}"#,
+        )
+        .expect("import");
+        assert_eq!(imported.config.body, BodyType::Binary);
+    }
+
+    #[test]
+    fn unknown_functions_are_rejected_and_pop_ups_are_warned_about() {
+        assert!(matches!(
+            import_str(
+                r#"{"Name":"A","RequestURL":"https://example.test/u","Body":"Binary","URL":"{nope}"}"#
+            ),
+            Err(SxcuError::InvalidTemplate { .. })
+        ));
+        let prompted = import_str(
+            r#"{"Name":"A","RequestURL":"https://{select:a.test|b.test}/u","Body":"Binary"}"#,
+        );
+        assert_eq!(
+            prompted.expect("import").warnings,
+            vec![SxcuWarning::NeedsPrompt(REQUEST_URL_FIELD)]
+        );
     }
 }
