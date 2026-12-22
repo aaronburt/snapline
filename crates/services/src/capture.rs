@@ -378,6 +378,36 @@ impl CaptureService {
         }))
     }
 
+    pub(crate) fn quiet_shot(&self, kind: CaptureRequestKind) -> Result<Image, ServiceError> {
+        let mut desktop = self.freeze()?;
+        match kind {
+            CaptureRequestKind::LastRegion => {
+                let region = self.last_region()?;
+                let frozen = monitor_for(&desktop, Some(region.monitor), region.rect.center())
+                    .ok_or_else(display_changed)?;
+                crop_to_monitor(frozen, region.rect).map(|(image, _)| image)
+            }
+            CaptureRequestKind::FullScreen => {
+                let settings = self.inner.context.capture_settings()?;
+                match settings.capture.fullscreen_capture_uses {
+                    FullscreenCapture::AllMonitors => compose_all(&desktop),
+                    FullscreenCapture::PrimaryMonitor => {
+                        let index = primary_index(&desktop);
+                        take_monitor(&mut desktop, index)
+                    }
+                    FullscreenCapture::MonitorUnderCursor => {
+                        let index = cursor_index(&desktop, self.inner.context.cursor_position());
+                        take_monitor(&mut desktop, index)
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn choose_auto_region(&self) -> Result<bool, ServiceError> {
+        Ok(self.region_result(false)?.is_some())
+    }
+
     fn take_monitor_shot(
         &self,
         desktop: &mut FrozenDesktop,
@@ -514,6 +544,12 @@ pub fn installed() -> Result<CaptureService, ServiceError> {
         .map_err(|_| ServiceError::Internal("The capture service is unavailable.".to_owned()))?
         .clone()
         .ok_or(ServiceError::NotYet)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureRequestKind {
+    FullScreen,
+    LastRegion,
 }
 
 enum Routed {
