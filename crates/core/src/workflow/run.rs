@@ -67,6 +67,8 @@ pub struct RunContext {
     pub capture_action: Option<crate::ports::OverlayAction>,
     pub explicit_capture_output: bool,
     pub copied_text: Option<String>,
+    pub save_as_cancelled: bool,
+    pub qr_not_found: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -249,6 +251,9 @@ fn is_capture_output(step: &Step) -> bool {
             | Step::Upload { .. }
             | Step::CopyLink { .. }
             | Step::PlaySound
+            | Step::CopyFile
+            | Step::CopyFilePath
+            | Step::CopyFolderPath
     )
 }
 
@@ -314,36 +319,30 @@ pub fn resume_after_upload(
     }
     let mut outcomes = Vec::new();
     for (index, step) in workflow.steps.iter().enumerate() {
-        let Step::CopyLink { format } = step else {
+        if !matches!(step, Step::CopyLink { .. } | Step::DeleteFile) {
             continue;
-        };
-        let link = context.link.as_deref().unwrap_or_default();
-        let file_name = context.file_name.as_deref().unwrap_or("");
-        let formatted = format.format(link, file_name, context.page_link.as_deref());
-        if let Err(error) = ports.clipboard.set_text(&formatted) {
-            let finished_at = ports.clock.now_local();
-            return Err(RunError {
-                kind: RunErrorKind::Step {
-                    number: index + 1,
-                    step: step.label(),
-                    message: error.to_string(),
-                },
-                report: build_report(
-                    workflow,
-                    started_at,
-                    finished_at,
-                    outcomes,
-                    Vec::new(),
-                    context,
-                ),
-            });
         }
-        context.copied_text = Some(formatted);
-        outcomes.push(StepOutcome {
-            index,
-            step: step.clone(),
-            status: StepStatus::Done,
-        });
+        match execute_step(index, step, workflow, ports, context) {
+            Ok(status) => outcomes.push(StepOutcome {
+                index,
+                step: step.clone(),
+                status,
+            }),
+            Err(kind) => {
+                let finished_at = ports.clock.now_local();
+                return Err(RunError {
+                    kind,
+                    report: build_report(
+                        workflow,
+                        started_at,
+                        finished_at,
+                        outcomes,
+                        Vec::new(),
+                        context,
+                    ),
+                });
+            }
+        }
     }
     let finished_at = ports.clock.now_local();
     Ok(build_report(
@@ -491,6 +490,9 @@ fn execute_step(
             Ok(StepStatus::Done)
         }
         Step::CopyText => {
+            if context.text.is_none() && context.qr_not_found {
+                return Ok(StepStatus::Done);
+            }
             let text = context
                 .text
                 .as_deref()
@@ -527,7 +529,154 @@ fn execute_step(
             ports.sound.play(SoundId::Done);
             Ok(StepStatus::Done)
         }
+        Step::SaveAs => {
+            let file = context
+                .saved_file
+                .as_deref()
+                .or(context.converted.as_deref())
+                .or(context.recording.as_deref());
+            let image = context.image.as_ref();
+            if file.is_none() && image.is_none() {
+                return Err(missing(index, step, "There is nothing to save."));
+            }
+            let chosen = ports
+                .desktop
+                .save_as(&suggested_name(ports, file), image, file)
+                .map_err(|error| port_error(index, step, error))?;
+            match chosen {
+                Some(path) => {
+                    context.saved_file.get_or_insert(path);
+                }
+                None => context.save_as_cancelled = true,
+            }
+            Ok(StepStatus::Done)
+        }
+        Step::CopyFile => with_saved_file(index, step, context, |path, _| {
+            ports
+                .desktop
+                .copy_file(path)
+                .map_err(|error| port_error(index, step, error))
+        }),
+        Step::CopyFilePath => with_saved_file(index, step, context, |path, context| {
+            copy_path(index, step, ports, context, path)
+        }),
+        Step::CopyFolderPath => with_saved_file(index, step, context, |path, context| {
+            let folder = path.parent().unwrap_or(path);
+            copy_path(index, step, ports, context, folder)
+        }),
+        Step::ShowInFolder => with_saved_file(index, step, context, |path, _| {
+            ports
+                .desktop
+                .show_in_folder(path)
+                .map_err(|error| port_error(index, step, error))
+        }),
+        Step::Pin => {
+            let image = context
+                .image
+                .as_ref()
+                .ok_or_else(|| missing(index, step, "There is no image to pin."))?;
+            ports
+                .desktop
+                .pin(image)
+                .map_err(|error| port_error(index, step, error))?;
+            Ok(StepStatus::Done)
+        }
+        Step::Print => {
+            let image = context
+                .image
+                .as_ref()
+                .ok_or_else(|| missing(index, step, "There is no image to print."))?;
+            ports
+                .desktop
+                .print(image, context.saved_file.as_deref())
+                .map_err(|error| port_error(index, step, error))?;
+            Ok(StepStatus::Done)
+        }
+        Step::ScanQr => {
+            let image = context
+                .image
+                .as_ref()
+                .ok_or_else(|| missing(index, step, "There is no image to scan."))?;
+            match crate::qr::scan(image) {
+                Ok(found) => {
+                    ports
+                        .notify
+                        .toast(Notice::new("QR code found", found.text.clone()));
+                    context.text = Some(found.text);
+                }
+                Err(crate::qr::QrError::NotFound | crate::qr::QrError::UnsupportedImage) => {
+                    ports
+                        .notify
+                        .toast(Notice::new("No QR code found", workflow.name.clone()));
+                    context.qr_not_found = true;
+                }
+                Err(error) => return Err(failure(index, step, error.to_string())),
+            }
+            Ok(StepStatus::Done)
+        }
+        Step::DeleteFile => {
+            if context.upload_id.is_none() {
+                return Ok(StepStatus::Done);
+            }
+            if context.link.is_none() {
+                return Ok(StepStatus::Deferred);
+            }
+            with_saved_file(index, step, context, |path, _| {
+                ports
+                    .desktop
+                    .delete_file(path)
+                    .map_err(|error| port_error(index, step, error))
+            })
+        }
     }
+}
+
+fn with_saved_file(
+    index: usize,
+    step: &Step,
+    context: &mut RunContext,
+    action: impl FnOnce(&Path, &mut RunContext) -> Result<(), RunErrorKind>,
+) -> Result<StepStatus, RunErrorKind> {
+    let Some(path) = context.saved_file.clone() else {
+        if context.explicit_capture_output || context.save_as_cancelled {
+            return Ok(StepStatus::Done);
+        }
+        return Err(missing(index, step, "There is no saved file."));
+    };
+    action(&path, context)?;
+    Ok(StepStatus::Done)
+}
+
+fn copy_path(
+    index: usize,
+    step: &Step,
+    ports: &WorkflowPorts<'_>,
+    context: &mut RunContext,
+    path: &Path,
+) -> Result<(), RunErrorKind> {
+    let text = path.to_string_lossy().into_owned();
+    ports
+        .clipboard
+        .set_text(&text)
+        .map_err(|error| failure(index, step, error.to_string()))?;
+    context.copied_text = Some(text);
+    Ok(())
+}
+
+fn suggested_name(ports: &WorkflowPorts<'_>, file: Option<&Path>) -> String {
+    if let Some(name) = file.and_then(Path::file_name) {
+        return name.to_string_lossy().into_owned();
+    }
+    let now = ports.clock.now_local();
+    format!(
+        "Screenshot {:04}-{:02}-{:02} {:02}{:02}{:02}.png",
+        now.year(),
+        u8::from(now.month()),
+        now.day(),
+        now.hour(),
+        now.minute(),
+        now.second()
+    )
 }
 
 fn failure(index: usize, step: &Step, message: impl Into<String>) -> RunErrorKind {
@@ -589,8 +738,8 @@ mod tests {
     use crate::link_format::LinkFormat;
     use crate::ports::{Clipboard, ClipboardError, Clock, Notifier, Sound, SoundId};
     use crate::workflow::{
-        AnnotatePort, CaptureKind, CapturePort, GifPort, RecordKind, RecordPort, SavePort,
-        TextPort, UploadPort, DEFAULT_WORKFLOW_ID, DEFAULT_WORKFLOW_NAME,
+        AnnotatePort, CaptureKind, CapturePort, DesktopPort, GifPort, RecordKind, RecordPort,
+        SavePort, TextPort, UploadPort, DEFAULT_WORKFLOW_ID, DEFAULT_WORKFLOW_NAME,
     };
 
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -629,6 +778,8 @@ mod tests {
         gif_mode: Cell<Mode>,
         clipboard_mode: Cell<Mode>,
         next_upload: Cell<u64>,
+        desktop_log: RefCell<Vec<String>>,
+        save_as_choice: RefCell<Option<PathBuf>>,
     }
 
     impl Fake {
@@ -662,6 +813,8 @@ mod tests {
                 gif_mode: Cell::new(Mode::Ready),
                 clipboard_mode: Cell::new(Mode::Ready),
                 next_upload: Cell::new(7),
+                desktop_log: RefCell::new(Vec::new()),
+                save_as_choice: RefCell::new(Some(PathBuf::from("/chosen/shot.png"))),
             }
         }
 
@@ -678,6 +831,7 @@ mod tests {
                 notify: self,
                 sound: self,
                 clock: self,
+                desktop: self,
             }
         }
     }
@@ -808,6 +962,51 @@ mod tests {
 
         fn get_image(&self) -> Result<Option<Image>, ClipboardError> {
             Ok(None)
+        }
+    }
+
+    impl DesktopPort for Fake {
+        fn save_as(
+            &self,
+            suggested_name: &str,
+            _image: Option<&Image>,
+            _file: Option<&Path>,
+        ) -> Result<Option<PathBuf>, WorkflowError> {
+            self.desktop_log
+                .borrow_mut()
+                .push(format!("save-as {suggested_name}"));
+            Ok(self.save_as_choice.borrow().clone())
+        }
+
+        fn copy_file(&self, path: &Path) -> Result<(), WorkflowError> {
+            self.desktop_log
+                .borrow_mut()
+                .push(format!("copy {}", path.display()));
+            Ok(())
+        }
+
+        fn show_in_folder(&self, path: &Path) -> Result<(), WorkflowError> {
+            self.desktop_log
+                .borrow_mut()
+                .push(format!("show {}", path.display()));
+            Ok(())
+        }
+
+        fn delete_file(&self, path: &Path) -> Result<(), WorkflowError> {
+            self.desktop_log
+                .borrow_mut()
+                .push(format!("delete {}", path.display()));
+            Ok(())
+        }
+
+        fn pin(&self, _image: &Image) -> Result<(), WorkflowError> {
+            self.desktop_log.borrow_mut().push("pin".to_string());
+            Ok(())
+        }
+
+        fn print(&self, _image: &Image, _file: Option<&Path>) -> Result<(), WorkflowError> {
+            self.desktop_log.borrow_mut().push("print".to_string());
+            Ok(())
         }
     }
 
@@ -1467,5 +1666,158 @@ mod tests {
         let workflow = Workflow::new(DEFAULT_WORKFLOW_ID, DEFAULT_WORKFLOW_NAME);
         assert!(workflow.is_default());
         assert_eq!(workflow.hotkey, None);
+    }
+
+    fn uploaded(upload_id: u64) -> Uploaded {
+        Uploaded {
+            upload_id: UploadId::new(upload_id),
+            link: "https://example.com/a.png".to_string(),
+            page_link: None,
+            file_name: None,
+        }
+    }
+
+    #[test]
+    fn file_steps_act_on_the_saved_file() {
+        let fake = Fake::new();
+        let workflow = flow(
+            "Files",
+            vec![
+                capture(CaptureKind::Region),
+                Step::Save,
+                Step::CopyFile,
+                Step::ShowInFolder,
+                Step::CopyFilePath,
+            ],
+        );
+        let mut context = RunContext::default();
+        let report = run(&workflow, &fake.ports(), &mut context).expect("run");
+        let saved = report.saved_file.expect("saved");
+        assert_eq!(
+            *fake.desktop_log.borrow(),
+            vec![
+                format!("copy {}", saved.display()),
+                format!("show {}", saved.display()),
+            ]
+        );
+        assert_eq!(
+            *fake.clipboard_texts.borrow(),
+            vec![saved.to_string_lossy().into_owned()]
+        );
+    }
+
+    #[test]
+    fn delete_waits_for_the_upload_to_finish() {
+        let fake = Fake::new();
+        let workflow = flow(
+            "Upload and delete",
+            vec![
+                capture(CaptureKind::Region),
+                Step::Save,
+                Step::Upload { dest: None },
+                Step::DeleteFile,
+            ],
+        );
+        let mut context = RunContext::default();
+        let report = run(&workflow, &fake.ports(), &mut context).expect("run");
+        assert_eq!(report.deferred, vec![3]);
+        assert!(fake.desktop_log.borrow().is_empty());
+        let upload_id = report.upload_id.expect("upload").get();
+        resume_after_upload(&workflow, &fake.ports(), &mut context, uploaded(upload_id))
+            .expect("resume");
+        assert_eq!(fake.desktop_log.borrow().len(), 1);
+        assert!(fake.desktop_log.borrow()[0].starts_with("delete "));
+    }
+
+    #[test]
+    fn delete_keeps_the_file_when_the_overlay_skips_the_upload() {
+        let fake = Fake::new();
+        fake.capture_action
+            .set(Some(crate::ports::OverlayAction::Save));
+        let workflow = flow(
+            "Upload and delete",
+            vec![
+                capture(CaptureKind::Region),
+                Step::Save,
+                Step::Upload { dest: None },
+                Step::DeleteFile,
+            ],
+        );
+        run(&workflow, &fake.ports(), &mut RunContext::default()).expect("run");
+        assert!(fake.desktop_log.borrow().is_empty());
+        assert_eq!(fake.save_calls.get(), 1);
+    }
+
+    #[test]
+    fn a_cancelled_save_as_skips_the_file_steps() {
+        let fake = Fake::new();
+        fake.save_as_choice.replace(None);
+        let workflow = flow(
+            "Save as",
+            vec![
+                capture(CaptureKind::Region),
+                Step::SaveAs,
+                Step::CopyFile,
+                Step::PlaySound,
+            ],
+        );
+        run(&workflow, &fake.ports(), &mut RunContext::default()).expect("run");
+        assert_eq!(
+            *fake.desktop_log.borrow(),
+            vec!["save-as Screenshot 2026-11-09 120000.png".to_string()]
+        );
+        assert_eq!(fake.sounds.borrow().len(), 1);
+    }
+
+    #[test]
+    fn file_steps_are_rejected_without_a_save() {
+        let workflow = flow(
+            "Files",
+            vec![
+                capture(CaptureKind::Region),
+                Step::CopyFile,
+                Step::DeleteFile,
+            ],
+        );
+        let errors: Vec<_> = workflow
+            .validate()
+            .into_iter()
+            .map(|violation| violation.error)
+            .collect();
+        assert_eq!(
+            errors,
+            vec![
+                crate::workflow::ValidationError::FileStepWithoutSave,
+                crate::workflow::ValidationError::DeleteWithoutSaveAndUpload,
+            ]
+        );
+    }
+
+    #[test]
+    fn pin_and_print_act_on_the_captured_image() {
+        let fake = Fake::new();
+        let workflow = flow(
+            "Pin",
+            vec![capture(CaptureKind::Region), Step::Pin, Step::Print],
+        );
+        run(&workflow, &fake.ports(), &mut RunContext::default()).expect("run");
+        assert_eq!(*fake.desktop_log.borrow(), vec!["pin", "print"]);
+    }
+
+    #[test]
+    fn a_missed_qr_scan_does_not_stop_the_workflow() {
+        let fake = Fake::new();
+        let workflow = flow(
+            "Scan",
+            vec![
+                capture(CaptureKind::Region),
+                Step::ScanQr,
+                Step::CopyText,
+                Step::PlaySound,
+            ],
+        );
+        run(&workflow, &fake.ports(), &mut RunContext::default()).expect("run");
+        assert!(fake.clipboard_texts.borrow().is_empty());
+        assert_eq!(fake.sounds.borrow().len(), 1);
     }
 }

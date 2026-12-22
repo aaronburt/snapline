@@ -243,6 +243,20 @@ pub fn save_sxcu(suggested_name: &str, contents: &str) -> Result<Option<PathBuf>
     Ok(Some(path))
 }
 
+pub fn choose_save_path(suggested_name: &str) -> Result<Option<PathBuf>, DialogError> {
+    let extension = Path::new(suggested_name)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or("png");
+    save_file(
+        "Save as",
+        &format!("{} file (*.{extension})", extension.to_ascii_uppercase()),
+        &format!("*.{extension}"),
+        extension,
+        suggested_name,
+    )
+}
+
 pub fn save_png(suggested_name: &str, bytes: &[u8]) -> Result<Option<PathBuf>, DialogError> {
     let Some(path) = save_file(
         "Save PNG image",

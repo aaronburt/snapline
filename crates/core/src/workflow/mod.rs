@@ -87,11 +87,27 @@ impl Workflow {
         let mut uploaded = false;
         let mut extracted = false;
         let mut recorded = false;
+        let mut saved = false;
+        let mut saved_as = false;
         for (index, step) in self.steps.iter().enumerate() {
             match step {
                 Step::Upload { .. } => uploaded = true,
-                Step::ExtractText => extracted = true,
+                Step::ExtractText | Step::ScanQr => extracted = true,
                 Step::Record { .. } => recorded = true,
+                Step::Save => saved = true,
+                Step::SaveAs => saved_as = true,
+                Step::CopyFile | Step::CopyFilePath | Step::CopyFolderPath | Step::ShowInFolder
+                    if !saved && !saved_as =>
+                {
+                    violations.push(Violation {
+                        step: Some(index),
+                        error: ValidationError::FileStepWithoutSave,
+                    });
+                }
+                Step::DeleteFile if !saved || !uploaded => violations.push(Violation {
+                    step: Some(index),
+                    error: ValidationError::DeleteWithoutSaveAndUpload,
+                }),
                 Step::CopyLink { .. } if !uploaded => violations.push(Violation {
                     step: Some(index),
                     error: ValidationError::CopyLinkWithoutUpload,
@@ -123,10 +139,14 @@ pub enum ValidationError {
     FirstStep,
     #[error("Copy link requires an earlier Upload step.")]
     CopyLinkWithoutUpload,
-    #[error("Copy text requires an earlier Extract text step.")]
+    #[error("Copy text requires an earlier Extract text or Scan QR code step.")]
     CopyTextWithoutExtractText,
     #[error("Convert to GIF requires an earlier Record step.")]
     ConvertToGifWithoutRecord,
+    #[error("This step requires an earlier Save or Save as step.")]
+    FileStepWithoutSave,
+    #[error("Delete file requires earlier Save and Upload steps.")]
+    DeleteWithoutSaveAndUpload,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,6 +237,20 @@ pub trait GifPort {
     fn convert(&self, recording: &Path) -> Result<PathBuf, WorkflowError>;
 }
 
+pub trait DesktopPort {
+    fn save_as(
+        &self,
+        suggested_name: &str,
+        image: Option<&Image>,
+        file: Option<&Path>,
+    ) -> Result<Option<PathBuf>, WorkflowError>;
+    fn copy_file(&self, path: &Path) -> Result<(), WorkflowError>;
+    fn show_in_folder(&self, path: &Path) -> Result<(), WorkflowError>;
+    fn delete_file(&self, path: &Path) -> Result<(), WorkflowError>;
+    fn pin(&self, image: &Image) -> Result<(), WorkflowError>;
+    fn print(&self, image: &Image, file: Option<&Path>) -> Result<(), WorkflowError>;
+}
+
 pub struct WorkflowPorts<'a> {
     pub capture: &'a dyn CapturePort,
     pub record: &'a dyn RecordPort,
@@ -229,6 +263,7 @@ pub struct WorkflowPorts<'a> {
     pub notify: &'a dyn Notifier,
     pub sound: &'a dyn Sound,
     pub clock: &'a dyn Clock,
+    pub desktop: &'a dyn DesktopPort,
 }
 
 pub(crate) mod serde_chord {

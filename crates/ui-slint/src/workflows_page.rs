@@ -29,6 +29,15 @@ pub const STEP_CHOICES: &[(&str, &str)] = &[
     ("convert_to_gif", "Convert to GIF"),
     ("notify", "Notify"),
     ("play_sound", "Play sound"),
+    ("save_as", "Save as"),
+    ("copy_file", "Copy file"),
+    ("copy_file_path", "Copy file path"),
+    ("copy_folder_path", "Copy folder path"),
+    ("show_in_folder", "Show in folder"),
+    ("delete_file", "Delete file"),
+    ("pin", "Pin to screen"),
+    ("print", "Print"),
+    ("scan_qr", "Scan QR code"),
 ];
 
 const CAPTURE_KINDS: &[(CaptureStepKindDto, &str)] = &[
@@ -104,6 +113,15 @@ pub fn step_label(step: &StepDto) -> &'static str {
         StepDto::ConvertToGif => "Convert to GIF",
         StepDto::Notify => "Notify",
         StepDto::PlaySound => "Play sound",
+        StepDto::SaveAs => "Save as",
+        StepDto::CopyFile => "Copy file",
+        StepDto::CopyFilePath => "Copy file path",
+        StepDto::CopyFolderPath => "Copy folder path",
+        StepDto::ShowInFolder => "Show in folder",
+        StepDto::DeleteFile => "Delete file",
+        StepDto::Pin => "Pin to screen",
+        StepDto::Print => "Print",
+        StepDto::ScanQr => "Scan QR code",
     }
 }
 
@@ -130,6 +148,15 @@ pub fn step_icon(step: &StepDto) -> &'static str {
         StepDto::ConvertToGif => "gif",
         StepDto::Notify => "bell",
         StepDto::PlaySound => "speaker",
+        StepDto::SaveAs => "save",
+        StepDto::CopyFile => "file",
+        StepDto::CopyFilePath => "clip",
+        StepDto::CopyFolderPath => "clip",
+        StepDto::ShowInFolder => "folder",
+        StepDto::DeleteFile => "trash",
+        StepDto::Pin => "pin",
+        StepDto::Print => "print",
+        StepDto::ScanQr => "qr",
     }
 }
 
@@ -153,6 +180,15 @@ fn new_step(choice: &str) -> Option<StepDto> {
         "convert_to_gif" => StepDto::ConvertToGif,
         "notify" => StepDto::Notify,
         "play_sound" => StepDto::PlaySound,
+        "save_as" => StepDto::SaveAs,
+        "copy_file" => StepDto::CopyFile,
+        "copy_file_path" => StepDto::CopyFilePath,
+        "copy_folder_path" => StepDto::CopyFolderPath,
+        "show_in_folder" => StepDto::ShowInFolder,
+        "delete_file" => StepDto::DeleteFile,
+        "pin" => StepDto::Pin,
+        "print" => StepDto::Print,
+        "scan_qr" => StepDto::ScanQr,
         _ => return None,
     })
 }

@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
+use time::OffsetDateTime;
 
 use crate::error::UploadError;
 use crate::http::{HttpTransport, Method, Multipart, Request};
@@ -9,11 +10,12 @@ use crate::queue::{
     DeletionLink, SecretStore, UploadFile, Uploaded, Uploader, MAX_BUFFERED_UPLOAD_BYTES,
 };
 
+mod nameparser;
 pub mod sxcu;
-pub mod template;
+pub mod syntax;
 
-const BASE64_ALPHABET: &[u8; 64] =
-    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const MAX_REDIRECTS: usize = 5;
+const TEST_INPUT: &str = "https://example.com/";
 const DEFAULT_CONTENT_TYPE: &str = "application/octet-stream";
 const MAX_ERROR_CHARS: usize = 400;
 
@@ -21,6 +23,14 @@ const MAX_ERROR_CHARS: usize = 400;
 pub struct CustomUploaded {
     pub uploaded: Uploaded,
     pub thumbnail_link: Option<String>,
+}
+
+pub fn parameter_secret_field(name: &str) -> String {
+    format!("param_{name}")
+}
+
+pub fn argument_secret_field(name: &str) -> String {
+    format!("arg_{name}")
 }
 
 pub fn header_secret_field(name: &str) -> String {
@@ -75,24 +85,46 @@ impl CustomUploader {
         file: &UploadFile,
         secrets: &dyn SecretStore,
     ) -> Result<Uploaded, UploadError> {
-        self.upload_custom(file, secrets)
-            .map(|result| result.uploaded)
+        if self.config.uploads_files() {
+            self.upload_custom(file, secrets)
+                .map(|result| result.uploaded)
+        } else {
+            self.run_input(TEST_INPUT, secrets)
+        }
     }
 
     pub fn export(
         &self,
-        include_header_values: bool,
+        include_values: bool,
         secrets: &dyn SecretStore,
     ) -> Result<String, UploadError> {
-        let mut values = sxcu::HeaderValues::new();
-        if include_header_values {
-            for header in &self.config.headers {
-                if let Some(value) = secret_text(secrets, &self.dest_id, &header.name)? {
-                    values.insert(header.name.clone(), value);
+        let mut values = sxcu::SecretValues::default();
+        if include_values {
+            for (entries, field, target) in [
+                (
+                    &self.config.headers,
+                    header_secret_field as fn(&str) -> String,
+                    &mut values.headers,
+                ),
+                (
+                    &self.config.parameters,
+                    parameter_secret_field,
+                    &mut values.parameters,
+                ),
+                (
+                    &self.config.arguments,
+                    argument_secret_field,
+                    &mut values.arguments,
+                ),
+            ] {
+                for entry in entries {
+                    if let Some(value) = secret_text(secrets, &self.dest_id, &field(&entry.name))? {
+                        target.insert(entry.name.clone(), value);
+                    }
                 }
             }
         }
-        sxcu::export(&self.config, include_header_values, &values)
+        sxcu::export(&self.config, include_values, &values)
             .map_err(|error| UploadError::Permanent(error.to_string()))
     }
 
@@ -101,28 +133,61 @@ impl CustomUploader {
         file: &UploadFile,
         secrets: &dyn SecretStore,
     ) -> Result<CustomUploaded, UploadError> {
-        let random = template::random_token();
-        let request = self.build_request(file, secrets, &random)?;
-        let reply = self.transport.execute(request)?;
-        if !reply.is_success() {
-            return Err(response_error(
-                &self.config,
-                &reply,
-                &file.file_name,
-                &random,
+        if !self.config.uploads_files() {
+            return Err(UploadError::Permanent(
+                "This uploader only shortens or shares links, so it cannot upload files."
+                    .to_owned(),
             ));
         }
-        let text = reply.text()?;
-        let json = serde_json::from_str::<Value>(&text).ok();
-        let context = template::TemplateContext {
-            file_name: &file.file_name,
-            random: &random,
-            response: Some(&text),
-            response_json: json.as_ref(),
+        let bytes = file.read_all(MAX_BUFFERED_UPLOAD_BYTES)?;
+        let input = if self.config.uploads_text_only() {
+            String::from_utf8_lossy(&bytes).into_owned()
+        } else {
+            String::new()
         };
+        self.send(&input, &file.file_name, Some((file, bytes)), secrets)
+    }
+
+    pub fn run_input(
+        &self,
+        input: &str,
+        secrets: &dyn SecretStore,
+    ) -> Result<Uploaded, UploadError> {
+        self.send(input, "", None, secrets)
+            .map(|result| result.uploaded)
+    }
+
+    fn send(
+        &self,
+        input: &str,
+        file_name: &str,
+        file: Option<(&UploadFile, Vec<u8>)>,
+        secrets: &dyn SecretStore,
+    ) -> Result<CustomUploaded, UploadError> {
+        let request = self.build_request(input, file_name, file, secrets)?;
+        let (reply, final_url) = self.follow(request)?;
+        let text = reply.text();
+        let data = syntax::ResponseData {
+            text: text.as_deref().unwrap_or(""),
+            url: &final_url,
+            headers: &reply.headers,
+        };
+        let context = syntax::Context {
+            file_name,
+            input: "",
+            response: Some(data),
+            url_encode: true,
+            names: None,
+        };
+        if !reply.is_success() {
+            return Err(response_error(&self.config, &reply, &context));
+        }
+        if text.is_err() {
+            reply.text()?;
+        }
         let link = expand_link(&self.config.link, &context)?;
-        let thumbnail = expand_optional(self.config.thumbnail.as_deref(), &context)?;
-        let deletion = expand_optional(self.config.deletion.as_deref(), &context)?;
+        let thumbnail = expand_optional(self.config.thumbnail.as_deref(), &context);
+        let deletion = expand_optional(self.config.deletion.as_deref(), &context);
         let uploaded = match deletion {
             Some(url) => {
                 Uploaded::new(link).with_deletion_link(DeletionLink::new(self.dest_id.clone(), url))
@@ -135,49 +200,86 @@ impl CustomUploader {
         })
     }
 
-    fn build_request(
-        &self,
-        file: &UploadFile,
-        secrets: &dyn SecretStore,
-        random: &str,
-    ) -> Result<Request, UploadError> {
-        let context = template::TemplateContext {
-            file_name: &file.file_name,
-            random,
-            response: None,
-            response_json: None,
-        };
-        let url =
-            template::expand(&self.config.request_url, &context, true).map_err(template_error)?;
-        let url = outgoing_url(&url)?;
-        let method = match self.config.method {
-            Method::Post => Request::post(url),
-            Method::Put => Request::put(url),
-            Method::Patch => Request::patch(url),
-            Method::Get => {
-                return Err(UploadError::Permanent(
-                    "The request method must be POST, PUT or PATCH.".to_owned(),
-                ));
-            }
-        };
-        let request = self.apply_headers(method, secrets)?;
-        apply_body(request, &self.config, file)
-    }
-
-    fn apply_headers(
-        &self,
-        request: Request,
-        secrets: &dyn SecretStore,
-    ) -> Result<Request, UploadError> {
+    fn follow(&self, request: Request) -> Result<(HttpReply, String), UploadError> {
         let mut request = request;
-        for header in &self.config.headers {
-            if let Some(value) = secret_text(secrets, &self.dest_id, &header.name)? {
-                if !value.is_empty() {
-                    request = request.header(header.name.clone(), value);
-                }
+        for _ in 0..MAX_REDIRECTS {
+            let previous = request.clone();
+            let reply = self.transport.execute(request)?;
+            match redirect(&previous, &reply) {
+                Some(next) => request = next,
+                None => return Ok((reply, previous.url().to_owned())),
             }
         }
+        Err(UploadError::Permanent(
+            "The server redirected too many times.".to_owned(),
+        ))
+    }
+
+    fn build_request(
+        &self,
+        input: &str,
+        file_name: &str,
+        file: Option<(&UploadFile, Vec<u8>)>,
+        secrets: &dyn SecretStore,
+    ) -> Result<Request, UploadError> {
+        let now = OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc());
+        let plain = syntax::Context {
+            file_name,
+            input,
+            response: None,
+            url_encode: false,
+            names: Some(now),
+        };
+        let url_context = syntax::Context {
+            url_encode: true,
+            names: None,
+            ..plain
+        };
+        let url = syntax::expand(&self.config.request_url, &url_context).map_err(template_error)?;
+        let url = outgoing_url(&sxcu::with_prefix(url.trim()))?;
+        let parameters = self.values(
+            &self.config.parameters,
+            parameter_secret_field,
+            &plain,
+            secrets,
+        )?;
+        let url = with_query(url, &parameters);
+        let request = Request::new(self.config.method, url);
+        let arguments = self.values(
+            &self.config.arguments,
+            argument_secret_field,
+            &plain,
+            secrets,
+        )?;
+        let (request, multipart) = apply_body(request, &self.config, &plain, arguments, file)?;
+        let mut request = request;
+        for (name, value) in
+            self.values(&self.config.headers, header_secret_field, &plain, secrets)?
+        {
+            if value.is_empty() || (multipart && name.eq_ignore_ascii_case("content-type")) {
+                continue;
+            }
+            request = request.header(name, value);
+        }
         Ok(request)
+    }
+
+    fn values(
+        &self,
+        entries: &[sxcu::Header],
+        field: fn(&str) -> String,
+        context: &syntax::Context<'_>,
+        secrets: &dyn SecretStore,
+    ) -> Result<Vec<(String, String)>, UploadError> {
+        entries
+            .iter()
+            .map(|entry| {
+                let saved = secret_text(secrets, &self.dest_id, &field(&entry.name))?;
+                let value = syntax::expand(saved.as_deref().unwrap_or(""), context)
+                    .map_err(template_error)?;
+                Ok((entry.name.clone(), value))
+            })
+            .collect()
     }
 }
 
@@ -193,7 +295,15 @@ impl Uploader for CustomUploader {
 
     fn delete(&self, link: &DeletionLink, secrets: &dyn SecretStore) -> Result<(), UploadError> {
         let url = outgoing_url(&link.url)?;
-        let request = self.apply_headers(Request::get(url), secrets)?;
+        let mut request = Request::get(url);
+        let context = syntax::Context::default();
+        for (name, value) in
+            self.values(&self.config.headers, header_secret_field, &context, secrets)?
+        {
+            if !value.is_empty() {
+                request = request.header(name, value);
+            }
+        }
         let reply = self.transport.execute(request)?;
         if reply.is_success() {
             Ok(())
@@ -204,6 +314,91 @@ impl Uploader for CustomUploader {
             ))
         }
     }
+}
+
+fn with_query(url: String, parameters: &[(String, String)]) -> String {
+    if parameters.is_empty() {
+        return url;
+    }
+    let query = parameters
+        .iter()
+        .map(|(name, value)| {
+            let name = syntax::encode_component(name);
+            if value.is_empty() {
+                name
+            } else {
+                format!("{name}={}", syntax::encode_component(value))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("&");
+    let separator = if url.contains('?') { '&' } else { '?' };
+    format!("{url}{separator}{query}")
+}
+
+fn origin(url: &str) -> Option<&str> {
+    let start = url.find("://")? + 3;
+    let end = url[start..]
+        .find(['/', '?', '#'])
+        .map_or(url.len(), |end| start + end);
+    Some(&url[..end])
+}
+
+fn resolve_location(base: &str, location: &str) -> Option<String> {
+    if location.contains("://") {
+        return Some(location.to_owned());
+    }
+    if location.starts_with("//") {
+        let scheme = sxcu::url_scheme(base)?;
+        return Some(format!("{scheme}:{location}"));
+    }
+    let origin = origin(base)?;
+    if location.starts_with('/') {
+        return Some(format!("{origin}{location}"));
+    }
+    let path = &base[origin.len()..];
+    let path = path.split(['?', '#']).next().unwrap_or("");
+    let folder = path.rfind('/').map_or("/", |index| &path[..=index]);
+    Some(format!("{origin}{folder}{location}"))
+}
+
+fn redirect(previous: &Request, reply: &HttpReply) -> Option<Request> {
+    if !matches!(reply.status, 301 | 302 | 303 | 307 | 308) {
+        return None;
+    }
+    let url = resolve_location(previous.url(), reply.header("location")?.trim())?;
+    let url = outgoing_url(&url).ok()?;
+    let downgrade = sxcu::url_scheme(previous.url()) == Some("https")
+        && sxcu::url_scheme(&url) != Some("https");
+    if downgrade {
+        return None;
+    }
+    let rewrite = reply.status == 303
+        || (matches!(reply.status, 301 | 302) && previous.method() == Method::Post);
+    let method = if rewrite {
+        Method::Get
+    } else {
+        previous.method()
+    };
+    let same_origin = origin(previous.url()) == origin(&url);
+    let mut next = Request::new(method, url);
+    if !rewrite {
+        let content_type = previous
+            .headers()
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-type"));
+        if let Some((_, value)) = content_type {
+            next = next.body(value, previous.body_bytes().to_vec());
+        }
+    }
+    if same_origin {
+        for (name, value) in previous.headers() {
+            if !name.eq_ignore_ascii_case("content-type") {
+                next = next.header(name.clone(), value.clone());
+            }
+        }
+    }
+    Some(next)
 }
 
 trait Transport: Send + Sync {
@@ -264,33 +459,131 @@ impl From<crate::http::Response> for HttpReply {
 fn apply_body(
     request: Request,
     config: &sxcu::CustomUploaderConfig,
-    file: &UploadFile,
-) -> Result<Request, UploadError> {
-    let field = if config.file_form_field.trim().is_empty() {
+    context: &syntax::Context<'_>,
+    arguments: Vec<(String, String)>,
+    file: Option<(&UploadFile, Vec<u8>)>,
+) -> Result<(Request, bool), UploadError> {
+    let field = config.file_form_field.trim();
+    let text_only = file.is_none() || config.uploads_text_only();
+    let unsupported = || {
+        UploadError::Permanent(format!(
+            "An uploader with the body type \"{}\" cannot send this.",
+            config.body.label()
+        ))
+    };
+    let plain = arguments.is_empty() && config.data.is_none();
+    match config.body {
+        sxcu::BodyType::MultipartFormData => {
+            let mut form = Multipart::new();
+            for (name, value) in arguments {
+                form = form.text(name, value);
+            }
+            if let Some((file, bytes)) = file {
+                if !field.is_empty() || !text_only {
+                    let field = if field.is_empty() {
+                        sxcu::DEFAULT_FILE_FORM_FIELD
+                    } else {
+                        field
+                    };
+                    form = form.file(field, &file.file_name, content_type(file), bytes);
+                }
+            }
+            Ok((request.multipart(form), true))
+        }
+        sxcu::BodyType::Binary => {
+            let (file, bytes) = file.ok_or_else(unsupported)?;
+            Ok((request.body(content_type(file), bytes), false))
+        }
+        sxcu::BodyType::None if text_only => Ok((request, false)),
+        sxcu::BodyType::FormUrlEncoded if text_only => {
+            let fields: Vec<(&str, &str)> = arguments
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str()))
+                .collect();
+            Ok((request.form(&fields), false))
+        }
+        sxcu::BodyType::Json if text_only => Ok((
+            request.body("application/json", data_body(config, context)),
+            false,
+        )),
+        sxcu::BodyType::Xml if text_only => Ok((
+            request.body("application/xml", data_body(config, context)),
+            false,
+        )),
+        sxcu::BodyType::FormUrlEncoded if plain => {
+            let (_, bytes) = file.ok_or_else(unsupported)?;
+            let field = non_empty_field(field);
+            let encoded = syntax::base64_encode(&bytes);
+            Ok((request.form(&[(field, &encoded)]), false))
+        }
+        sxcu::BodyType::Json if plain => {
+            let (_, bytes) = file.ok_or_else(unsupported)?;
+            let mut object = serde_json::Map::new();
+            object.insert(
+                non_empty_field(field).to_owned(),
+                Value::String(syntax::base64_encode(&bytes)),
+            );
+            Ok((request.json(&Value::Object(object))?, false))
+        }
+        _ => Err(unsupported()),
+    }
+}
+
+fn non_empty_field(field: &str) -> &str {
+    if field.is_empty() {
         sxcu::DEFAULT_FILE_FORM_FIELD
     } else {
-        config.file_form_field.as_str()
-    };
-    let content_type = content_type(file);
-    let bytes = file.read_all(MAX_BUFFERED_UPLOAD_BYTES)?;
-    match config.body {
-        sxcu::BodyType::MultipartFormData => Ok(request.multipart(Multipart::new().file(
-            field,
-            &file.file_name,
-            content_type,
-            bytes.clone(),
-        ))),
-        sxcu::BodyType::Binary => Ok(request.body(content_type, bytes)),
-        sxcu::BodyType::FormUrlEncoded => {
-            let encoded = base64_encode(&bytes);
-            Ok(request.form(&[(field, &encoded)]))
-        }
-        sxcu::BodyType::Json => {
-            let mut object = serde_json::Map::new();
-            object.insert(field.to_owned(), Value::String(base64_encode(&bytes)));
-            request.json(&Value::Object(object))
-        }
+        field
     }
+}
+
+fn data_body(config: &sxcu::CustomUploaderConfig, context: &syntax::Context<'_>) -> Vec<u8> {
+    let data = config.data.as_deref().unwrap_or("");
+    let data = match context.names {
+        Some(now) => nameparser::parse(data, now),
+        None => data.to_owned(),
+    };
+    let encode = |value: &str| match config.body {
+        sxcu::BodyType::Json => {
+            let quoted = Value::String(value.to_owned()).to_string();
+            quoted[1..quoted.len() - 1].to_owned()
+        }
+        sxcu::BodyType::Xml => value
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+            .replace('\'', "&apos;"),
+        _ => value.to_owned(),
+    };
+    replace_tokens(
+        &data,
+        &[
+            ("{input}", &encode(context.input)),
+            ("{filename}", &encode(context.file_name)),
+        ],
+    )
+    .into_bytes()
+}
+
+fn replace_tokens(text: &str, tokens: &[(&str, &str)]) -> String {
+    let mut output = String::with_capacity(text.len());
+    let mut rest = text;
+    'outer: while let Some(character) = rest.chars().next() {
+        for (token, value) in tokens {
+            let matches = rest
+                .get(..token.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(token));
+            if matches {
+                output.push_str(value);
+                rest = &rest[token.len()..];
+                continue 'outer;
+            }
+        }
+        output.push(character);
+        rest = &rest[character.len_utf8()..];
+    }
+    output
 }
 
 fn content_type(file: &UploadFile) -> &str {
@@ -304,47 +597,50 @@ fn content_type(file: &UploadFile) -> &str {
 fn secret_text(
     secrets: &dyn SecretStore,
     dest_id: &str,
-    header: &str,
+    field: &str,
 ) -> Result<Option<String>, UploadError> {
-    match secrets.get(dest_id, &header_secret_field(header)) {
+    match secrets.get(dest_id, field) {
         Ok(Some(bytes)) => String::from_utf8(bytes).map(Some).map_err(|_| {
-            UploadError::Permanent("A saved header value is not valid text.".to_owned())
+            UploadError::Permanent("A saved uploader value is not valid text.".to_owned())
         }),
         Ok(None) => Ok(None),
         Err(_) => Err(UploadError::Permanent(
-            "A saved header value could not be read.".to_owned(),
+            "A saved uploader value could not be read.".to_owned(),
         )),
     }
 }
 
-fn expand_link(
-    template_text: &str,
-    context: &template::TemplateContext<'_>,
-) -> Result<String, UploadError> {
-    let value = template::expand(template_text, context, false).map_err(template_error)?;
+fn expand_link(template: &str, context: &syntax::Context<'_>) -> Result<String, UploadError> {
+    let value = syntax::expand(template, context).map_err(template_error)?;
     let value = value.trim();
     if value.is_empty() {
         return Err(UploadError::Permanent(
             "The server did not return a link.".to_owned(),
         ));
     }
-    outgoing_url(value)
+    returned_url(value)
 }
 
-fn expand_optional(
-    template_text: Option<&str>,
-    context: &template::TemplateContext<'_>,
-) -> Result<Option<String>, UploadError> {
-    let Some(template_text) = template_text else {
-        return Ok(None);
-    };
-    let value = template::expand(template_text, context, false).map_err(template_error)?;
+fn expand_optional(template: Option<&str>, context: &syntax::Context<'_>) -> Option<String> {
+    let value = syntax::expand(template?, context).ok()?;
     let value = value.trim();
     if value.is_empty() {
-        Ok(None)
+        None
     } else {
-        outgoing_url(value).map(Some)
+        returned_url(value).ok()
     }
+}
+
+fn returned_url(value: &str) -> Result<String, UploadError> {
+    let looks_like_host = !value.contains("://")
+        && !value.contains(char::is_whitespace)
+        && value
+            .split_once('/')
+            .is_some_and(|(host, _)| host.contains('.') && !host.starts_with('.'));
+    if looks_like_host && sxcu::url_scheme(value).is_none() {
+        return outgoing_url(&format!("https://{value}"));
+    }
+    outgoing_url(value)
 }
 
 fn outgoing_url(value: &str) -> Result<String, UploadError> {
@@ -361,22 +657,21 @@ fn outgoing_url(value: &str) -> Result<String, UploadError> {
 fn response_error(
     config: &sxcu::CustomUploaderConfig,
     reply: &HttpReply,
-    file_name: &str,
-    random: &str,
+    context: &syntax::Context<'_>,
 ) -> UploadError {
     let message = config
         .error_message
         .as_deref()
-        .and_then(|template_text| {
-            let text = reply.text().ok()?;
-            let json = serde_json::from_str::<Value>(&text).ok();
-            let context = template::TemplateContext {
-                file_name,
-                random,
-                response: Some(&text),
-                response_json: json.as_ref(),
-            };
-            template::expand(template_text, &context, false).ok()
+        .and_then(|template| {
+            reply.text().ok()?;
+            syntax::expand(
+                template,
+                &syntax::Context {
+                    url_encode: false,
+                    ..*context
+                },
+            )
+            .ok()
         })
         .map(|message| sanitise_message(message.trim().trim_matches('"')))
         .filter(|message| !message.is_empty());
@@ -407,39 +702,8 @@ fn sanitise_message(message: &str) -> String {
     cleaned.trim().chars().take(MAX_ERROR_CHARS).collect()
 }
 
-fn template_error(error: template::TemplateError) -> UploadError {
-    let message = match error {
-        template::TemplateError::InvalidJson => "The server response is not valid JSON.",
-        template::TemplateError::InvalidPath => "The JSON path in the uploader is not valid.",
-        template::TemplateError::InvalidTemplate => "The uploader template is not valid.",
-    };
-    UploadError::Permanent(message.to_owned())
-}
-
-fn base64_encode(bytes: &[u8]) -> String {
-    let mut encoded = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let first = chunk[0];
-        let second = chunk.get(1).copied().unwrap_or(0);
-        let third = chunk.get(2).copied().unwrap_or(0);
-        encoded.push(char::from(BASE64_ALPHABET[(first >> 2) as usize]));
-        encoded.push(char::from(
-            BASE64_ALPHABET[(((first & 0x03) << 4) | (second >> 4)) as usize],
-        ));
-        if chunk.len() > 1 {
-            encoded.push(char::from(
-                BASE64_ALPHABET[(((second & 0x0f) << 2) | (third >> 6)) as usize],
-            ));
-        } else {
-            encoded.push('=');
-        }
-        if chunk.len() > 2 {
-            encoded.push(char::from(BASE64_ALPHABET[(third & 0x3f) as usize]));
-        } else {
-            encoded.push('=');
-        }
-    }
-    encoded
+fn template_error(error: syntax::TemplateError) -> UploadError {
+    UploadError::Permanent(error.to_string())
 }
 
 #[cfg(test)]
@@ -538,6 +802,10 @@ mod tests {
             thumbnail: Some("{json:$.data.thumb}".to_owned()),
             deletion: Some("{json:$.data.delete}".to_owned()),
             error_message: Some("{json:$.error}".to_owned()),
+            destination_type: "ImageUploader".to_owned(),
+            parameters: Vec::new(),
+            arguments: Vec::new(),
+            data: None,
             headers: vec![Header::new("Authorization", true)],
         }
     }
@@ -834,10 +1102,136 @@ mod tests {
 
     #[test]
     fn base64_matches_known_values() {
-        assert_eq!(base64_encode(b""), "");
-        assert_eq!(base64_encode(b"f"), "Zg==");
-        assert_eq!(base64_encode(b"fo"), "Zm8=");
-        assert_eq!(base64_encode(b"foo"), "Zm9v");
-        assert_eq!(base64_encode(b"hello"), "aGVsbG8=");
+        assert_eq!(syntax::base64_encode(b""), "");
+        assert_eq!(syntax::base64_encode(b"f"), "Zg==");
+        assert_eq!(syntax::base64_encode(b"fo"), "Zm8=");
+        assert_eq!(syntax::base64_encode(b"foo"), "Zm9v");
+        assert_eq!(syntax::base64_encode(b"hello"), "aGVsbG8=");
+    }
+
+    struct NamedSecrets(Vec<(&'static str, &'static str)>);
+
+    impl SecretStore for NamedSecrets {
+        fn get(&self, _dest_id: &str, field: &str) -> Result<Option<Vec<u8>>, SecretError> {
+            Ok(self
+                .0
+                .iter()
+                .find(|(name, _)| *name == field)
+                .map(|(_, value)| value.as_bytes().to_vec()))
+        }
+    }
+
+    fn reply(status: u16, headers: &[(&str, &str)], body: &str) -> HttpReply {
+        HttpReply {
+            status,
+            headers: headers
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect(),
+            body: body.as_bytes().to_vec(),
+        }
+    }
+
+    fn entry(name: &str) -> Header {
+        Header::new(name, true)
+    }
+
+    fn sent_body(request: &Request) -> String {
+        String::from_utf8_lossy(request.body_bytes()).into_owned()
+    }
+
+    #[test]
+    fn multipart_sends_arguments_parameters_and_templated_headers() {
+        let mut config = config(BodyType::MultipartFormData);
+        config.link = "{response}".to_owned();
+        config.headers = vec![entry("Authorization")];
+        config.parameters = vec![entry("name"), entry("raw")];
+        config.arguments = vec![entry("title")];
+        let (uploader, transport) = uploader(config, vec![reply(200, &[], "https://i.test/a.png")]);
+        let secrets = NamedSecrets(vec![
+            ("header_authorization", "Basic {base64:user:pass}"),
+            ("param_name", "{filename}"),
+            ("arg_title", "shot {filename}"),
+        ]);
+        uploader.upload_custom(&file(), &secrets).expect("upload");
+        let request = &transport.requests()[0];
+        assert!(request
+            .url()
+            .ends_with(&format!("name={}&raw", file().file_name)));
+        assert!(request
+            .headers()
+            .iter()
+            .any(|(name, value)| name == "Authorization" && value == "Basic dXNlcjpwYXNz"));
+        let body = sent_body(request);
+        assert!(body.contains("name=\"title\""));
+        assert!(body.contains(&format!("shot {}", file().file_name)));
+        assert!(body.contains("filename=\""));
+    }
+
+    #[test]
+    fn a_shortener_sends_the_link_in_json_data() {
+        let mut config = config(BodyType::Json);
+        config.destination_type = "URLShortener".to_owned();
+        config.data = Some(r#"{"url":"{input}","keep":{"n":1}}"#.to_owned());
+        config.link = "https://s.test/{json:id}".to_owned();
+        let (uploader, transport) = uploader(config, vec![reply(200, &[], r#"{"id":"x1"}"#)]);
+        let link = uploader
+            .run_input("https://a.test/?q=\"v\"", &NamedSecrets(Vec::new()))
+            .expect("shorten");
+        assert_eq!(link, Uploaded::new("https://s.test/x1".to_owned()));
+        assert_eq!(
+            sent_body(&transport.requests()[0]),
+            r#"{"url":"https://a.test/?q=\"v\"","keep":{"n":1}}"#
+        );
+        assert!(uploader
+            .upload_custom(&file(), &NamedSecrets(Vec::new()))
+            .is_err());
+    }
+
+    #[test]
+    fn a_get_shortener_encodes_the_input_in_the_url() {
+        let mut config = config(BodyType::None);
+        config.method = Method::Get;
+        config.destination_type = "URLShortener".to_owned();
+        config.request_url = "https://s.test/new?u={input}".to_owned();
+        config.link = "{response}".to_owned();
+        let (uploader, transport) = uploader(config, vec![reply(200, &[], "https://s.test/y")]);
+        uploader
+            .run_input("https://a.test/b c", &NamedSecrets(Vec::new()))
+            .expect("shorten");
+        let request = &transport.requests()[0];
+        assert_eq!(request.method(), Method::Get);
+        assert_eq!(
+            request.url(),
+            "https://s.test/new?u=https%3A%2F%2Fa.test%2Fb%20c"
+        );
+        assert!(request.body_bytes().is_empty());
+    }
+
+    #[test]
+    fn redirects_are_followed_without_leaking_headers_to_other_hosts() {
+        let mut config = config(BodyType::Binary);
+        config.link = "{responseurl}".to_owned();
+        config.headers = vec![entry("Authorization")];
+        let (uploader, transport) = uploader(
+            config,
+            vec![
+                reply(302, &[("Location", "https://other.test/done")], ""),
+                reply(200, &[], ""),
+            ],
+        );
+        let result = uploader
+            .upload_custom(
+                &file(),
+                &NamedSecrets(vec![("header_authorization", "key")]),
+            )
+            .expect("upload");
+        assert_eq!(
+            result.uploaded,
+            Uploaded::new("https://other.test/done".to_owned())
+        );
+        let requests = transport.requests();
+        assert_eq!(requests[1].method(), Method::Get);
+        assert!(requests[1].headers().is_empty());
     }
 }

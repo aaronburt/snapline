@@ -595,7 +595,7 @@ mod tests {
                         StepDto::ExtractText,
                     ],
                 ),
-                "Copy text requires an earlier Extract text step.",
+                "Copy text requires an earlier Extract text or Scan QR code step.",
             ),
             (
                 input(

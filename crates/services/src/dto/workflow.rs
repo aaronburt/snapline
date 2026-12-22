@@ -127,6 +127,15 @@ pub enum StepDto {
     ConvertToGif,
     Notify,
     PlaySound,
+    SaveAs,
+    CopyFile,
+    CopyFilePath,
+    CopyFolderPath,
+    ShowInFolder,
+    DeleteFile,
+    Pin,
+    Print,
+    ScanQr,
 }
 
 impl From<CaptureKind> for CaptureStepKindDto {
@@ -214,6 +223,15 @@ impl From<Step> for StepDto {
             Step::ConvertToGif => Self::ConvertToGif,
             Step::Notify => Self::Notify,
             Step::PlaySound => Self::PlaySound,
+            Step::SaveAs => Self::SaveAs,
+            Step::CopyFile => Self::CopyFile,
+            Step::CopyFilePath => Self::CopyFilePath,
+            Step::CopyFolderPath => Self::CopyFolderPath,
+            Step::ShowInFolder => Self::ShowInFolder,
+            Step::DeleteFile => Self::DeleteFile,
+            Step::Pin => Self::Pin,
+            Step::Print => Self::Print,
+            Step::ScanQr => Self::ScanQr,
         }
     }
 }
@@ -237,6 +255,15 @@ impl From<StepDto> for Step {
             StepDto::ConvertToGif => Self::ConvertToGif,
             StepDto::Notify => Self::Notify,
             StepDto::PlaySound => Self::PlaySound,
+            StepDto::SaveAs => Self::SaveAs,
+            StepDto::CopyFile => Self::CopyFile,
+            StepDto::CopyFilePath => Self::CopyFilePath,
+            StepDto::CopyFolderPath => Self::CopyFolderPath,
+            StepDto::ShowInFolder => Self::ShowInFolder,
+            StepDto::DeleteFile => Self::DeleteFile,
+            StepDto::Pin => Self::Pin,
+            StepDto::Print => Self::Print,
+            StepDto::ScanQr => Self::ScanQr,
         }
     }
 }
@@ -339,6 +366,15 @@ mod tests {
             Step::ConvertToGif,
             Step::Notify,
             Step::PlaySound,
+            Step::SaveAs,
+            Step::CopyFile,
+            Step::CopyFilePath,
+            Step::CopyFolderPath,
+            Step::ShowInFolder,
+            Step::DeleteFile,
+            Step::Pin,
+            Step::Print,
+            Step::ScanQr,
         ];
         for step in steps {
             let dto = StepDto::from(step.clone());
