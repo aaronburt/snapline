@@ -232,6 +232,9 @@ export global DestinationForm {
     in-out property <string> error-message;
     in-out property <[FormHeaderData]> headers;
     in-out property <bool> include-header-values: false;
+    in-out property <[FormHeaderData]> parameters;
+    in-out property <[FormHeaderData]> arguments;
+    in-out property <string> request-data;
 
     callback save-destination();
     callback test-destination();
@@ -240,6 +243,9 @@ export global DestinationForm {
     callback add-header();
     callback header-name-edited(int, string);
     callback header-value-edited(int, string);
+    callback add-entry(string);
+    callback entry-name-edited(string, int, string);
+    callback entry-value-edited(string, int, string);
 }
 
 export struct WorkflowRowData {
