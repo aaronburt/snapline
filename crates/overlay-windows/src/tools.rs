@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use snapline_core::annotate::{
-    label_rect, text_size, Annotation, Colour, Command, Document, Shape, ShapeId, Sticker, Style,
-    TEXT_SIZE,
+    label_rect, text_size, Annotation, Colour, Command, Document, Rgba, Shape, ShapeId, Sticker,
+    Style, TEXT_SIZE,
 };
 use snapline_core::geometry::{Grip, Point, Px, Rect};
 use snapline_core::image::Image;
@@ -74,6 +74,7 @@ struct Drag {
     style: Style,
     steps: usize,
     square: bool,
+    fill: Rgba,
 }
 
 #[derive(Debug, Clone)]
@@ -184,11 +185,19 @@ impl Session {
                             style,
                             steps: 0,
                             square: false,
+                            fill: Rgba::WHITE,
                         });
                         return Press::Handled;
                     }
                 }
                 self.start_create(tool, point, style);
+                Press::Handled
+            }
+            Tool::Eraser => {
+                self.start_create(tool, point, style);
+                if let (Some(drag), Some(rgb)) = (&mut self.drag, sample(document, point)) {
+                    drag.fill = Rgba::new(rgb.r, rgb.g, rgb.b, 255);
+                }
                 Press::Handled
             }
             Tool::Image => Press::PickImage(point),
@@ -231,7 +240,9 @@ impl Session {
             | Tool::Blur
             | Tool::Redact
             | Tool::Spotlight
-            | Tool::Magnify => {
+            | Tool::Magnify
+            | Tool::SmoothBlur
+            | Tool::CutOut => {
                 self.start_create(tool, point, style);
                 Press::Handled
             }
@@ -324,6 +335,12 @@ impl Session {
             }
         }
         match drag.kind {
+            DragKind::Create(Tool::CutOut) => {
+                let rect = Rect::from_points(drag.start, drag.current);
+                if document.cut_out(rect).is_ok() {
+                    self.selected = None;
+                }
+            }
             DragKind::Create(tool) => {
                 if let Some(shape) = create_shape(tool, &drag) {
                     if let Ok(id) = document.add(shape) {
@@ -406,9 +423,16 @@ impl Session {
     pub(crate) fn preview(&self) -> Option<Shape> {
         let drag = self.drag.as_ref()?;
         match drag.kind {
+            DragKind::Create(Tool::CutOut) => None,
             DragKind::Create(tool) => create_shape(tool, drag),
             _ => None,
         }
+    }
+
+    pub(crate) fn strip_preview(&self, crop: Rect) -> Option<Rect> {
+        let drag = self.drag.as_ref()?;
+        matches!(drag.kind, DragKind::Create(Tool::CutOut))
+            .then(|| cut_strip(Rect::from_points(drag.start, drag.current), crop))
     }
 
     pub(crate) fn crop_preview(&self) -> Option<Rect> {
@@ -464,6 +488,7 @@ impl Session {
             style,
             steps: 0,
             square: false,
+            fill: Rgba::WHITE,
         });
     }
 
@@ -484,6 +509,7 @@ impl Session {
             style,
             steps: 0,
             square: false,
+            fill: Rgba::WHITE,
         });
     }
 }
@@ -626,6 +652,8 @@ fn create_shape(tool: Tool, drag: &Drag) -> Option<Shape> {
             );
             Shape::balloon(rect, tail, drag.style)
         }),
+        Tool::SmoothBlur => (!rect.is_empty()).then(|| Shape::smooth_blur(rect)),
+        Tool::Eraser => (!rect.is_empty()).then(|| Shape::eraser(rect, drag.fill)),
         Tool::Line => {
             let end = if drag.square {
                 snap_angle(drag.start, drag.current)
@@ -667,7 +695,8 @@ fn create_shape(tool: Tool, drag: &Drag) -> Option<Shape> {
         | Tool::Colour
         | Tool::Image
         | Tool::Sticker
-        | Tool::Cursor => None,
+        | Tool::Cursor
+        | Tool::CutOut => None,
     }
 }
 
@@ -682,6 +711,14 @@ fn picture_rect(crop: Rect, at: Point, width: u32, height: u32) -> Rect {
     let x = at.x.0.min(crop.right().0 - width.0).max(crop.left().0);
     let y = at.y.0.min(crop.bottom().0 - height.0).max(crop.top().0);
     Rect::new(Px(x), Px(y), width, height)
+}
+
+fn cut_strip(drag: Rect, crop: Rect) -> Rect {
+    if drag.width >= drag.height {
+        Rect::new(drag.x, crop.y, drag.width, crop.height)
+    } else {
+        Rect::new(crop.x, drag.y, crop.width, drag.height)
+    }
 }
 
 fn snap_angle(start: Point, current: Point) -> Point {
@@ -1033,6 +1070,23 @@ mod tests {
             document.annotations()[1].shape,
             Shape::cursor(point(20, 30))
         );
+    }
+
+    #[test]
+    fn cut_out_removes_the_dragged_strip_and_undoes() {
+        let mut document = blank(300, 200);
+        let mut session = Session::default();
+        drag(
+            &mut session,
+            &mut document,
+            Tool::CutOut,
+            point(50, 20),
+            point(150, 30),
+        );
+        assert_eq!(document.crop(), rect(0, 0, 200, 200));
+        let _ = document.undo();
+        assert_eq!(document.crop(), rect(0, 0, 300, 200));
+        assert_eq!(document.image().width(), 300);
     }
 
     #[test]
