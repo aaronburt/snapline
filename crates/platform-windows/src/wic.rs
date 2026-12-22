@@ -1,15 +1,20 @@
 use std::mem::ManuallyDrop;
 
 use snapline_core::image::{Image, ImageFormat};
+#[cfg(test)]
+use snapline_core::scale::Fit;
+use snapline_core::scale::{ScaleRequest, ScaledImage};
 use thiserror::Error;
+use windows::core::Interface as _;
 use windows::core::{GUID, PWSTR};
 use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_ContainerFormatJpeg, GUID_ContainerFormatPng,
-    GUID_ContainerFormatWebp, GUID_WICPixelFormat32bppBGRA, IWICBitmap, IWICBitmapScaler,
-    IWICImagingFactory, WICBitmapDitherTypeNone, WICBitmapEncoderNoCache,
-    WICBitmapInterpolationModeHighQualityCubic, WICBitmapPaletteTypeCustom,
-    WICDecodeMetadataCacheOnDemand,
+    GUID_ContainerFormatWebp, GUID_WICPixelFormat24bppBGR, GUID_WICPixelFormat24bppRGB,
+    GUID_WICPixelFormat32bppBGRA, GUID_WICPixelFormat32bppRGBA, IWICBitmap, IWICBitmapScaler,
+    IWICBitmapSource, IWICBitmapSourceTransform, IWICImagingFactory, WICBitmapDitherTypeNone,
+    WICBitmapEncoderNoCache, WICBitmapInterpolationModeHighQualityCubic,
+    WICBitmapPaletteTypeCustom, WICBitmapTransformRotate0, WICDecodeMetadataCacheOnDemand, WICRect,
 };
 use windows::Win32::System::Com::StructuredStorage::{IPropertyBag2, PROPBAG2};
 use windows::Win32::System::Com::{
@@ -164,6 +169,164 @@ impl WicCodec {
         unsafe { converter.CopyPixels(std::ptr::null(), stride_u32, &mut pixels) }
             .map_err(|_| WicError::Decode)?;
         Image::new(width, height, stride, pixels).map_err(|_| WicError::Decode)
+    }
+
+    pub fn decode_scaled(
+        &self,
+        bytes: &[u8],
+        request: ScaleRequest,
+    ) -> Result<ScaledImage, WicError> {
+        if u32::try_from(bytes.len()).is_err() {
+            return Err(WicError::Decode);
+        }
+        // SAFETY: the factory is live and returns an owned memory stream interface.
+        let stream = unsafe { self.factory.CreateStream() }.map_err(|_| WicError::Decode)?;
+        // SAFETY: the stream is live and borrows the byte slice for the duration of the call.
+        unsafe { stream.InitializeFromMemory(bytes) }.map_err(|_| WicError::Decode)?;
+        // SAFETY: the stream is live and a null vendor GUID asks for any installed decoder.
+        let decoder = unsafe {
+            self.factory.CreateDecoderFromStream(
+                &stream,
+                std::ptr::null(),
+                WICDecodeMetadataCacheOnDemand,
+            )
+        }
+        .map_err(|_| WicError::Decode)?;
+        // SAFETY: the decoder is live and frame zero is the first image in the container.
+        let frame = unsafe { decoder.GetFrame(0) }.map_err(|_| WicError::Decode)?;
+        let mut width = 0_u32;
+        let mut height = 0_u32;
+        // SAFETY: both out pointers refer to live u32 values for the duration of the call.
+        unsafe { frame.GetSize(&mut width, &mut height) }.map_err(|_| WicError::Decode)?;
+        if width == 0 || height == 0 {
+            return Err(WicError::Decode);
+        }
+        let plan = request.plan(width, height);
+        let mut source: IWICBitmapSource = frame.cast().map_err(|_| WicError::Decode)?;
+        let mut source_width = width;
+        let mut source_height = height;
+        if plan.scaled_width < width || plan.scaled_height < height {
+            if let Some((native, native_width, native_height)) =
+                self.native_downscale(&frame, plan.scaled_width, plan.scaled_height)
+            {
+                source = native;
+                source_width = native_width;
+                source_height = native_height;
+            }
+        }
+        if plan.scaled_width != source_width || plan.scaled_height != source_height {
+            // SAFETY: the factory is live and returns an owned scaler interface.
+            let scaler =
+                unsafe { self.factory.CreateBitmapScaler() }.map_err(|_| WicError::Decode)?;
+            // SAFETY: the source and scaler are live and the target size comes from the plan.
+            unsafe {
+                scaler.Initialize(
+                    &source,
+                    plan.scaled_width,
+                    plan.scaled_height,
+                    WICBitmapInterpolationModeHighQualityCubic,
+                )
+            }
+            .map_err(|_| WicError::Decode)?;
+            source = scaler.cast().map_err(|_| WicError::Decode)?;
+        }
+        let (format, channels) = if request.alpha {
+            (&GUID_WICPixelFormat32bppRGBA, 4_usize)
+        } else {
+            (&GUID_WICPixelFormat24bppRGB, 3_usize)
+        };
+        let converter = {
+            // SAFETY: the factory is live and returns an owned format converter interface.
+            unsafe { self.factory.CreateFormatConverter() }.map_err(|_| WicError::Decode)?
+        };
+        // SAFETY: the source and converter are live and the destination format is a valid WIC GUID.
+        unsafe {
+            converter.Initialize(
+                &source,
+                format,
+                WICBitmapDitherTypeNone,
+                None,
+                0.0,
+                WICBitmapPaletteTypeCustom,
+            )
+        }
+        .map_err(|_| WicError::Decode)?;
+        let stride = usize::try_from(plan.out_width)
+            .ok()
+            .and_then(|value| value.checked_mul(channels))
+            .ok_or(WicError::Dimensions)?;
+        let length = stride
+            .checked_mul(usize::try_from(plan.out_height).map_err(|_| WicError::Dimensions)?)
+            .ok_or(WicError::Dimensions)?;
+        let stride_u32 = u32::try_from(stride).map_err(|_| WicError::Dimensions)?;
+        let rect = WICRect {
+            X: i32::try_from(plan.crop_x).map_err(|_| WicError::Dimensions)?,
+            Y: i32::try_from(plan.crop_y).map_err(|_| WicError::Dimensions)?,
+            Width: i32::try_from(plan.out_width).map_err(|_| WicError::Dimensions)?,
+            Height: i32::try_from(plan.out_height).map_err(|_| WicError::Dimensions)?,
+        };
+        let mut pixels = vec![0_u8; length];
+        // SAFETY: the converter is live, the rectangle is inside the image and the buffer fits.
+        unsafe { converter.CopyPixels(&rect, stride_u32, &mut pixels) }
+            .map_err(|_| WicError::Decode)?;
+        Ok(ScaledImage {
+            width: plan.out_width,
+            height: plan.out_height,
+            alpha: request.alpha,
+            pixels,
+        })
+    }
+
+    fn native_downscale(
+        &self,
+        frame: &windows::Win32::Graphics::Imaging::IWICBitmapFrameDecode,
+        want_width: u32,
+        want_height: u32,
+    ) -> Option<(IWICBitmapSource, u32, u32)> {
+        let transform: IWICBitmapSourceTransform = frame.cast().ok()?;
+        let mut width = want_width;
+        let mut height = want_height;
+        // SAFETY: both out pointers refer to live u32 values for the duration of the call.
+        unsafe { transform.GetClosestSize(&mut width, &mut height) }.ok()?;
+        if width < want_width || height < want_height {
+            return None;
+        }
+        let mut format = GUID_WICPixelFormat24bppBGR;
+        // SAFETY: the pixel format pointer is writable for negotiation.
+        unsafe { transform.GetClosestPixelFormat(&mut format) }.ok()?;
+        if format != GUID_WICPixelFormat24bppBGR && format != GUID_WICPixelFormat32bppBGRA {
+            return None;
+        }
+        let channels = if format == GUID_WICPixelFormat24bppBGR {
+            3_usize
+        } else {
+            4_usize
+        };
+        let stride = usize::try_from(width).ok()?.checked_mul(channels)?;
+        let length = stride.checked_mul(usize::try_from(height).ok()?)?;
+        let stride_u32 = u32::try_from(stride).ok()?;
+        let mut buffer = vec![0_u8; length];
+        // SAFETY: the buffer is exactly stride times height bytes and the size was negotiated above.
+        unsafe {
+            transform.CopyPixels(
+                std::ptr::null(),
+                width,
+                height,
+                &format,
+                WICBitmapTransformRotate0,
+                stride_u32,
+                &mut buffer,
+            )
+        }
+        .ok()?;
+        // SAFETY: the buffer is live for the call, which copies it into the bitmap.
+        let bitmap = unsafe {
+            self.factory
+                .CreateBitmapFromMemory(width, height, &format, stride_u32, &buffer)
+        }
+        .ok()?;
+        let source: IWICBitmapSource = bitmap.cast().ok()?;
+        Some((source, width, height))
     }
 
     pub fn encode_thumbnail(
@@ -398,6 +561,66 @@ mod tests {
             }
         }
         image
+    }
+
+    fn scaled(bytes: &[u8], width: u32, height: u32, fit: Fit, alpha: bool) -> ScaledImage {
+        let codec = WicCodec::new().expect("codec");
+        codec
+            .decode_scaled(
+                bytes,
+                ScaleRequest {
+                    width,
+                    height,
+                    fit,
+                    alpha,
+                },
+            )
+            .expect("scaled decode")
+    }
+
+    #[test]
+    fn scaled_decode_covers_the_box_without_upscaling() {
+        let codec = WicCodec::new().expect("codec");
+        let png = codec
+            .encode(&test_image(640, 400), ImageFormat::Png, 90)
+            .expect("png");
+        let tile = scaled(&png, 188, 117, Fit::Cover, false);
+        assert_eq!((tile.width, tile.height), (188, 117));
+        assert_eq!(tile.pixels.len(), 188 * 117 * 3);
+        let small = scaled(&png, 2000, 2000, Fit::Inside, true);
+        assert_eq!((small.width, small.height), (640, 400));
+        assert_eq!(small.pixels.len(), 640 * 400 * 4);
+    }
+
+    #[test]
+    fn scaled_decode_keeps_colours_in_rgb_order() {
+        let codec = WicCodec::new().expect("codec");
+        let png = codec
+            .encode(
+                &solid_image(64, 64, [10, 20, 200, 255]),
+                ImageFormat::Png,
+                90,
+            )
+            .expect("png");
+        let out = scaled(&png, 32, 32, Fit::Inside, true);
+        assert_eq!(&out.pixels[..4], &[200, 20, 10, 255]);
+    }
+
+    #[test]
+    fn scaled_decode_shrinks_jpeg_and_rejects_garbage() {
+        let codec = WicCodec::new().expect("codec");
+        let jpeg = codec
+            .encode(&test_image(800, 600), ImageFormat::Jpeg, 90)
+            .expect("jpeg");
+        let out = scaled(&jpeg, 100, 100, Fit::Inside, false);
+        assert_eq!((out.width, out.height), (100, 75));
+        let request = ScaleRequest {
+            width: 10,
+            height: 10,
+            fit: Fit::Inside,
+            alpha: false,
+        };
+        assert!(codec.decode_scaled(b"not an image", request).is_err());
     }
 
     #[test]

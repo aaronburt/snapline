@@ -593,6 +593,9 @@ impl UploadService {
                 operations.remove(&id)?;
                 DestinationResp::Removed { id }
             }
+            DestinationReq::Connect { id } => {
+                DestinationResp::Destination(operations.connect(&id)?)
+            }
             DestinationReq::ImportSxcu => {
                 let (destination, warnings) = operations.import_sxcu()?;
                 DestinationResp::Imported {

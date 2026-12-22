@@ -8,7 +8,7 @@ use snapline_linux::clipboard::LinuxClipboard;
 use snapline_linux::codec::LinuxCodec;
 use snapline_services::dto::settings::{SettingsDto, SettingsResp};
 use snapline_services::{ServiceError, Services};
-use snapline_ui::Host;
+use snapline_ui::{ClipboardView, Host};
 
 pub struct LinuxHost {
     services: Services,
@@ -29,6 +29,16 @@ impl Host for LinuxHost {
                 None
             }
         }
+    }
+
+    fn clipboard_contents(&self) -> Result<ClipboardView, String> {
+        use snapline_core::ports::Clipboard as _;
+        Ok(ClipboardView {
+            image: LinuxClipboard::new()
+                .get_image()
+                .map_err(|error| error.to_string())?,
+            ..ClipboardView::default()
+        })
     }
 
     fn pick_file(&self, title: &str) -> Result<Option<String>, String> {

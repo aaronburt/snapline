@@ -28,6 +28,13 @@ pub enum ToolReq {
         link: String,
     },
     ConvertPickFile,
+    TrimProbe {
+        source: ConvertSource,
+    },
+    TrimFrame {
+        source: ConvertSource,
+        at_ms: u64,
+    },
     ConvertStart {
         source: ConvertSource,
         format: ConvertFormatDto,
@@ -166,6 +173,12 @@ pub enum ConvertFormatDto {
     Gif,
     WebmVp9,
     Mp4Small,
+    #[serde(rename_all = "camelCase")]
+    Trim {
+        start_ms: u64,
+        end_ms: u64,
+        exact: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -218,6 +231,12 @@ pub enum ToolResp {
     QrCopied,
     QrOpened,
     QrSaved {
+        path: String,
+    },
+    TrimProbed {
+        duration_ms: u64,
+    },
+    TrimFrame {
         path: String,
     },
     ConvertFilePicked {
