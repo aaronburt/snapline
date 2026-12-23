@@ -38,6 +38,7 @@ windows = { version = "=0.62.2", features = [
     "Win32_Graphics_Imaging",
     "Win32_Media_Audio",
     "Win32_Media_KernelStreaming",
+    "Win32_Media_MediaFoundation",
     "Win32_Media_Multimedia",
     "Win32_Security",
     "Win32_Security_Credentials",
@@ -88,8 +89,6 @@ serde_json_path = "=0.7.2"
 ureq = { version = "=3.5.1", features = ["rustls", "platform-verifier"] }
 hmac = "=0.13.0"
 sha2 = "=0.11.1"
-sha1 = "=0.11.0"
-md-5 = "=0.11.0"
 ssh2 = "=0.9.7"
 suppaftp = { version = "=13.1.0", features = ["rustls-ring", "deprecated", "no-log"] }
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }

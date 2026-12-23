@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{bounded, unbounded, Receiver, RecvTimeoutError, Sender};
 use snapline_core::ffmpeg_args::{
-    self, GifCaptureRequest, GifConvertRequest, GifSettings, VideoFormat, VideoFrameRate,
-    VideoQuality, VideoRequest,
+    self, AudioSource, GifCaptureRequest, GifConvertRequest, GifSettings, VideoFormat,
+    VideoFrameRate, VideoQuality, VideoRequest,
 };
 use snapline_core::ports::OverlayTheme;
 use snapline_core::record_place;
@@ -37,6 +37,7 @@ pub(super) struct SessionSettings {
     pub(super) gif: GifSettings,
     pub(super) border: bool,
     pub(super) cursor: bool,
+    pub(super) camera: Option<ffmpeg_args::CameraOverlay>,
     pub(super) delay_seconds: u8,
     pub(super) limit_ms: Option<u64>,
     pub(super) audio: AudioOptions,
@@ -221,7 +222,13 @@ impl Segments<'_> {
                 .audio
                 .start(&self.plan.settings.audio)
                 .map_err(|error| RecordError::Audio(error.to_string()))?;
-            let pipes = session.pipes();
+            let mut pipes = session.pipes();
+            for pipe in &mut pipes {
+                pipe.volume = match pipe.source {
+                    AudioSource::System => self.plan.settings.audio.system_volume,
+                    AudioSource::Microphone => self.plan.settings.audio.microphone_volume,
+                };
+            }
             resources.audio = Some(session);
             pipes
         } else {
@@ -244,6 +251,13 @@ impl Segments<'_> {
                 quality: settings.quality,
                 audio: pipes,
                 cursor: settings.cursor,
+                camera: settings.camera.as_ref().and_then(|camera| {
+                    let device = self.ports.media.camera_device(&camera.device)?;
+                    Some(ffmpeg_args::CameraOverlay {
+                        device,
+                        ..camera.clone()
+                    })
+                }),
             })
             .map_err(|error| RecordError::Invalid(error.to_string()))?,
             RecordedKind::Gif => ffmpeg_args::gif_capture_command(&GifCaptureRequest {

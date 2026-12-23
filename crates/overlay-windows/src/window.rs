@@ -1,10 +1,11 @@
 use std::time::Instant;
 
 use snapline_core::annotate::{
-    balloon_box, balloon_text_origin, crop_image, Document, Shape, ShapeId,
+    balloon_box, balloon_text_origin, crop_image, Document, Shape, ShapeId, Style,
 };
 use snapline_core::geometry::{Point, Px, Rect, Size};
 use snapline_core::image::Image;
+use snapline_core::overlay::shape::{self, RegionShape};
 use snapline_core::overlay::{
     Effect, Input, Overlay, Selection, SnapCandidate, SnapSet, State, Tool,
 };
@@ -57,6 +58,7 @@ use crate::readout;
 use crate::record_border::{
     is_click, resolve_record_target, RecordPickRequest, RecordTarget, RecordWindow,
 };
+use crate::remembered;
 use crate::text_input::{self, TextInput};
 use crate::tokens::Palette;
 use crate::toolbar::{self, DrawOptions, ToolbarAction, ToolbarHit, ToolbarState};
@@ -71,22 +73,6 @@ const SNAP_TIMER_ID: usize = 1;
 const PILL_TIMER_ID: usize = 2;
 const SNAP_DEADLINE_MS: u32 = 30;
 const PICK_MESSAGE: u32 = WM_APP + 4;
-
-static OPTIONS: std::sync::Mutex<Option<DrawOptions>> = std::sync::Mutex::new(None);
-
-fn remembered_options() -> DrawOptions {
-    OPTIONS
-        .lock()
-        .ok()
-        .and_then(|held| *held)
-        .unwrap_or_default()
-}
-
-fn remember_options(options: DrawOptions) {
-    if let Ok(mut held) = OPTIONS.lock() {
-        *held = Some(options);
-    }
-}
 
 pub(crate) struct ScreenSource {
     pub monitor: Monitor,
@@ -147,6 +133,8 @@ impl SnapFeed {
 
 pub(crate) struct Scene {
     pub overlay: Overlay,
+    pub shape: RegionShape,
+    pub trail: Vec<Point>,
     pub annotate: bool,
     pub editing: bool,
     pub upload_on_finish: bool,
@@ -169,6 +157,9 @@ pub(crate) struct Scene {
 impl Scene {
     pub(crate) fn live_rect(&self) -> Option<Rect> {
         match &self.overlay.state {
+            State::Dragging { .. } if self.shape == RegionShape::Freehand => {
+                shape::bounds(&self.trail)
+            }
             State::Dragging { from } => self
                 .overlay
                 .pointer
@@ -179,6 +170,19 @@ impl Scene {
 
     pub(crate) fn shown_selection(&self) -> Option<Rect> {
         self.overlay.selected_rect()
+    }
+
+    fn shown_style(&self, selected: Option<ShapeId>) -> (Tool, Style) {
+        let chosen = tools::style(self.colour, self.stroke, self.options);
+        if self.tool != Tool::Move {
+            return (self.tool, chosen);
+        }
+        selected
+            .and_then(|id| {
+                let shape = &self.document.as_ref()?.annotation(id)?.shape;
+                Some((tools::options_tool(shape), shape.style()?))
+            })
+            .unwrap_or((self.tool, chosen))
     }
 }
 
@@ -236,6 +240,7 @@ pub(crate) struct Context {
 impl Context {
     pub(crate) fn build_select(req: SelectRequest) -> Result<Self, OverlayError> {
         let SelectRequest {
+            shape,
             desktop,
             annotate,
             upload_on_finish,
@@ -268,6 +273,10 @@ impl Context {
             theme,
         )?;
         context.scene.upload_on_finish = upload_on_finish;
+        context.scene.shape = shape;
+        if shape != RegionShape::Rectangle {
+            context.snap_worker = None;
+        }
         Ok(context)
     }
 
@@ -362,12 +371,14 @@ impl Context {
         }
         let (overlay, _) = overlay.on(Input::SnapCandidates(snap.set()));
         let tool = overlay.tool;
-        let colour = if tool == Tool::Highlighter {
-            AnnotationColour::Yellow
-        } else {
-            AnnotationColour::Red
+        let remembered = remembered::load();
+        let colour = match tools::toolbar_colour(remembered.colour) {
+            AnnotationColour::Red if tool == Tool::Highlighter => AnnotationColour::Yellow,
+            colour => colour,
         };
         let scene = Scene {
+            shape: RegionShape::Rectangle,
+            trail: Vec::new(),
             overlay,
             annotate,
             editing,
@@ -380,8 +391,8 @@ impl Context {
             theme,
             tool,
             colour,
-            stroke: StrokeSize::default(),
-            options: remembered_options(),
+            stroke: tools::toolbar_stroke(remembered.weight),
+            options: tools::toolbar_options(remembered),
             pending_action: None,
             document: None,
             document_rect: Rect::ZERO,
@@ -440,6 +451,7 @@ impl Context {
             &self.windows,
             &self.scene,
             self.pill.as_ref(),
+            self.tools.selected(),
             &mut self.gpu,
         );
         self.redraw();
@@ -448,6 +460,9 @@ impl Context {
     }
 
     fn feed_windows(&mut self) {
+        if self.scene.shape != RegionShape::Rectangle {
+            return;
+        }
         let exclude: Vec<HWND> = self.windows.iter().map(|window| window.hwnd).collect();
         if self.scene.record {
             let entries = windows_enum::enumerate(&exclude);
@@ -981,6 +996,7 @@ impl Context {
             &self.windows,
             &self.scene,
             self.pill.as_ref(),
+            self.tools.selected(),
             &mut self.gpu,
         );
         if self.layout.toolbar.is_none() {
@@ -1100,6 +1116,23 @@ impl Context {
         });
         // SAFETY: posts a quit message to this thread's queue.
         unsafe { PostQuitMessage(0) };
+    }
+
+    fn drawing_freehand(&self) -> bool {
+        self.scene.shape == RegionShape::Freehand
+            && matches!(self.scene.overlay.state, State::Dragging { .. })
+    }
+
+    fn finish_freehand(&mut self, point: Point) {
+        match shape::bounds(&self.scene.trail) {
+            Some(area) if area.width.get() > 2 && area.height.get() > 2 => {
+                self.finish(None, Selection::new(area));
+            }
+            _ => {
+                self.scene.trail.clear();
+                self.apply(Input::Release(point));
+            }
+        }
     }
 
     fn finish_record_window(&mut self, point: Point) -> bool {
@@ -1270,11 +1303,12 @@ impl Context {
     }
 
     fn toolbar_state(&self) -> ToolbarState {
+        let (_, style) = self.scene.shown_style(self.tools.selected());
         ToolbarState {
             tool: self.scene.tool,
-            colour: self.scene.colour,
-            stroke: self.scene.stroke,
-            options: self.scene.options,
+            colour: tools::toolbar_colour(style.colour),
+            stroke: tools::toolbar_stroke(style.weight),
+            options: tools::toolbar_options(style),
             can_undo: self
                 .scene
                 .document
@@ -1307,16 +1341,13 @@ impl Context {
     fn run_action(&mut self, action: ToolbarAction) {
         match action {
             ToolbarAction::Tool(tool) => self.set_tool(tool),
-            ToolbarAction::Fill(_)
+            ToolbarAction::Colour(_)
+            | ToolbarAction::Stroke(_)
+            | ToolbarAction::Fill(_)
             | ToolbarAction::Square(_)
             | ToolbarAction::Size(_)
             | ToolbarAction::Bold
-            | ToolbarAction::Italic => {
-                self.scene.options.apply(action);
-                remember_options(self.scene.options);
-            }
-            ToolbarAction::Colour(colour) => self.scene.colour = colour,
-            ToolbarAction::Stroke(stroke) => self.scene.stroke = stroke,
+            | ToolbarAction::Italic => self.change_style(action),
             ToolbarAction::Undo => {
                 self.undo();
             }
@@ -1351,6 +1382,22 @@ impl Context {
                 self.apply(Input::Cancel);
             }
         }
+    }
+
+    fn change_style(&mut self, action: ToolbarAction) {
+        let current = tools::style(self.scene.colour, self.scene.stroke, self.scene.options);
+        let restyled = match self.scene.document.as_mut() {
+            Some(document) if self.scene.tool == Tool::Move => {
+                self.tools.restyle_selected(document, action)
+            }
+            _ => None,
+        };
+        let changed = restyled.unwrap_or_else(|| tools::restyled(current, action));
+        let next = tools::with_property(current, changed, action);
+        self.scene.colour = tools::toolbar_colour(next.colour);
+        self.scene.stroke = tools::toolbar_stroke(next.weight);
+        self.scene.options = tools::toolbar_options(next);
+        remembered::store(tools::with_property(remembered::load(), changed, action));
     }
 
     fn on_toolbar(&mut self, point: Point) -> bool {
@@ -1614,6 +1661,9 @@ impl Context {
                 let point = self.pointer(index, lparam);
                 self.scene.cursor = Some(point);
                 self.scene.pointer_monitor = self.monitor_index(point);
+                if self.drawing_freehand() && self.scene.trail.last() != Some(&point) {
+                    self.scene.trail.push(point);
+                }
                 if self.annotating() {
                     if self.tools.is_active() {
                         let local = self.document_point(point);
@@ -1724,6 +1774,8 @@ impl Context {
                         SetCapture(hwnd);
                     }
                     self.apply(Input::Press(point));
+                    self.scene.trail.clear();
+                    self.scene.trail.push(point);
                 }
                 self.refresh();
                 return LRESULT(0);
@@ -1734,6 +1786,11 @@ impl Context {
                 // SAFETY: releases a capture held by this thread.
                 unsafe {
                     let _ = ReleaseCapture();
+                }
+                if self.drawing_freehand() {
+                    self.finish_freehand(point);
+                    self.refresh();
+                    return LRESULT(0);
                 }
                 if self.scene.record && self.finish_record_window(point) {
                     self.refresh();
@@ -1964,6 +2021,7 @@ fn make_layout(
     windows: &[WindowState],
     scene: &Scene,
     pill: Option<&tools::ColourPill>,
+    selected: Option<ShapeId>,
     gpu: &mut Gpu,
 ) -> Layout {
     if scene.record {
@@ -1996,7 +2054,8 @@ fn make_layout(
             scene.upload_on_finish,
         ));
         if let Some(toolbar) = toolbar.as_mut() {
-            toolbar::add_options(toolbar, &toolbar::options_for(scene.tool), scale);
+            let (options_tool, _) = scene.shown_style(selected);
+            toolbar::add_options(toolbar, &toolbar::options_for(options_tool), scale);
         }
         let next_step = scene
             .document
@@ -2207,7 +2266,42 @@ fn draw_window(
                 let _ = context.PopAxisAlignedClip();
             }
         }
-        draw_selection(context, palette, local_selection, scale);
+        match scene.shape {
+            RegionShape::Rectangle => {
+                draw_selection(context, palette, local_selection, scale);
+            }
+            RegionShape::Ellipse => {
+                draw_selection(context, palette, local_selection, 1.0);
+                crate::d2d::stroke_ellipse(
+                    context,
+                    d2d_rect(
+                        local_selection.x.get() as f32,
+                        local_selection.y.get() as f32,
+                        local_selection.width.get() as f32,
+                        local_selection.height.get() as f32,
+                    ),
+                    scale.max(1.0) * 2.0,
+                    palette.accent,
+                );
+            }
+            RegionShape::Freehand => {
+                for pair in scene.trail.windows(2) {
+                    crate::d2d::stroke_line(
+                        context,
+                        (
+                            (pair[0].x.get() - origin.x.get()) as f32,
+                            (pair[0].y.get() - origin.y.get()) as f32,
+                        ),
+                        (
+                            (pair[1].x.get() - origin.x.get()) as f32,
+                            (pair[1].y.get() - origin.y.get()) as f32,
+                        ),
+                        scale.max(1.0) * 2.0,
+                        palette.accent,
+                    );
+                }
+            }
+        }
         if scene.shown_selection().is_some() {
             draw_handles(context, palette, local_selection, scale);
         }
@@ -2279,11 +2373,12 @@ fn draw_window(
 
     if let Some(toolbar) = &layout.toolbar {
         if toolbar.monitor == index {
+            let (_, style) = scene.shown_style(tools.selected());
             let state = ToolbarState {
                 tool: scene.tool,
-                colour: scene.colour,
-                stroke: scene.stroke,
-                options: scene.options,
+                colour: tools::toolbar_colour(style.colour),
+                stroke: tools::toolbar_stroke(style.weight),
+                options: tools::toolbar_options(style),
                 can_undo: scene
                     .document
                     .as_ref()

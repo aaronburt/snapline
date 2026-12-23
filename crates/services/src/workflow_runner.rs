@@ -10,11 +10,12 @@ use snapline_core::image::Image;
 use snapline_core::image::ImageFormat;
 use snapline_core::media::{classify, content_type};
 use snapline_core::naming::{self, NameContext, ThreadRandom};
+use snapline_core::overlay::RegionShape;
 use snapline_core::ports::{Clipboard, ClipboardError, Clock, Notifier, Ocr, Sound};
 use snapline_core::workflow::{
     self, AnnotatePort, CaptureKind, CapturePort, DesktopPort, EffectsPort, GifPort, RecordKind,
-    RecordPort, Recorded, RunContext, RunError, RunReport, SavePort, SaveRequest, Step, TextPort,
-    UploadId, UploadPort, UploadRequest, Uploaded, Workflow, WorkflowError,
+    RecordPort, Recorded, RunContext, RunError, RunReport, SavePort, SaveRequest, Step, TaskChoice,
+    TextPort, UploadId, UploadPort, UploadRequest, Uploaded, Workflow, WorkflowError,
 };
 use snapline_store::settings::uploads::DestinationRef;
 use snapline_store::settings::workflows::default_workflow;
@@ -139,6 +140,14 @@ impl DesktopPort for UnavailableDesktop {
     }
 
     fn confirm_upload(&self) -> Result<bool, WorkflowError> {
+        Err(WorkflowError::NotAvailableYet)
+    }
+
+    fn choose_tasks(&self, _tasks: &[TaskChoice]) -> Result<Option<Vec<usize>>, WorkflowError> {
+        Err(WorkflowError::NotAvailableYet)
+    }
+
+    fn show_link(&self, _link: &str, _copies: &[(&str, String)]) -> Result<(), WorkflowError> {
         Err(WorkflowError::NotAvailableYet)
     }
 }
@@ -414,6 +423,8 @@ impl CapturePort for CaptureServicePort {
             CaptureKind::Screen => service.screen_image(),
             CaptureKind::LastRegion => service.last_region_image(),
             CaptureKind::MultiRegion => service.multi_region_result(),
+            CaptureKind::Ellipse => service.shape_result(RegionShape::Ellipse),
+            CaptureKind::Freehand => service.shape_result(RegionShape::Freehand),
         }
         .map_err(|error| WorkflowError::Failed(error.to_string()))?
         .map(|shot| shot.image)
@@ -434,6 +445,8 @@ impl CapturePort for CaptureServicePort {
             CaptureKind::Screen => service.screen_image(),
             CaptureKind::LastRegion => service.last_region_image(),
             CaptureKind::MultiRegion => service.multi_region_result(),
+            CaptureKind::Ellipse => service.shape_result(RegionShape::Ellipse),
+            CaptureKind::Freehand => service.shape_result(RegionShape::Freehand),
         }
         .map_err(|error| WorkflowError::Failed(error.to_string()))?
         .ok_or(WorkflowError::Cancelled)?;
@@ -1076,6 +1089,8 @@ fn capture_kind_for(id: &str) -> Option<CaptureKind> {
         "capture_screen" => Some(CaptureKind::Screen),
         "capture_last_region" => Some(CaptureKind::LastRegion),
         "capture_multi_region" => Some(CaptureKind::MultiRegion),
+        "capture_ellipse" => Some(CaptureKind::Ellipse),
+        "capture_freehand" => Some(CaptureKind::Freehand),
         _ => None,
     }
 }
@@ -1364,6 +1379,16 @@ mod tests {
         fn confirm_upload(&self) -> Result<bool, WorkflowError> {
             self.log("confirm");
             Ok(true)
+        }
+
+        fn choose_tasks(&self, _tasks: &[TaskChoice]) -> Result<Option<Vec<usize>>, WorkflowError> {
+            self.log("choose");
+            Ok(None)
+        }
+
+        fn show_link(&self, link: &str, _copies: &[(&str, String)]) -> Result<(), WorkflowError> {
+            self.log(format!("window:{link}"));
+            Ok(())
         }
     }
 

@@ -1,10 +1,10 @@
 mod auto_capture;
 pub mod backend;
 mod destination_form;
+mod dialogs;
 mod directory_index;
 mod effect_fields;
 mod effects_page;
-mod hash;
 mod history;
 pub mod host;
 mod image_tools;
@@ -80,6 +80,8 @@ const HOTKEY_ROWS: &[(&str, &str, &str, &str)] = &[
         "Capture multiple regions",
         "Drag each area, then press Esc",
     ),
+    ("capture", "capture_ellipse", "Capture ellipse", ""),
+    ("capture", "capture_freehand", "Capture freehand shape", ""),
     ("recording", "record_video", "Record video", ""),
     ("recording", "record_gif", "Record GIF", ""),
     ("recording", "record_window", "Record active window", ""),
@@ -101,6 +103,7 @@ const HOTKEY_ROWS: &[(&str, &str, &str, &str)] = &[
     ("tools", "tool_ocr", "Text capture (OCR)", ""),
     ("tools", "tool_colour", "Colour picker", ""),
     ("tools", "tool_ruler", "Screen ruler", ""),
+    ("tools", "tool_highlighter", "Mouse highlighter", ""),
     ("tools", "upload_clipboard", "Upload from clipboard", ""),
 ];
 
@@ -355,7 +358,14 @@ fn apply_monitors(s: &SettingsState, monitors: &[MonitorInfo], monitor_mode: &st
     s.set_monitor_caption(caption.into());
 }
 
-fn apply_settings(s: &SettingsState, v: &Value, mics: Vec<String>, monitors: &[MonitorInfo]) {
+fn apply_settings(
+    s: &SettingsState,
+    v: &Value,
+    speakers: Vec<String>,
+    mics: Vec<String>,
+    cameras: Vec<String>,
+    monitors: &[MonitorInfo],
+) {
     let general = &v["general"];
     let capture = &v["capture"];
     let hotkeys = &v["hotkeys"];
@@ -443,6 +453,13 @@ fn apply_settings(s: &SettingsState, v: &Value, mics: Vec<String>, monitors: &[M
     s.set_system_audio(bool_of(&capture["recordSystemAudio"]));
     s.set_microphone(bool_of(&capture["recordMicrophone"]));
     let mic_device = string_of(&capture["microphoneDevice"]);
+    let speaker_device = string_of(&capture["systemAudioDevice"]);
+    let mut speaker_options = speakers;
+    if !speaker_device.is_empty() && !speaker_options.iter().any(|opt| opt == &speaker_device) {
+        speaker_options.push(speaker_device.clone());
+    }
+    s.set_speaker_options(model(speaker_options));
+    s.set_system_audio_device(speaker_device.into());
     let mut mic_options = mics;
     if !mic_device.is_empty() && !mic_options.iter().any(|opt| opt == &mic_device) {
         mic_options.push(mic_device.clone());
@@ -452,6 +469,36 @@ fn apply_settings(s: &SettingsState, v: &Value, mics: Vec<String>, monitors: &[M
     s.set_recording_border(bool_of(&capture["recordingBorder"]));
     s.set_record_cursor(bool_of(&capture["recordCursor"]));
     s.set_record_delay(choice_label(labels::CAPTURE_DELAY, &capture["recordDelay"], "Off").into());
+    s.set_audio_volume_options(model(labels::labels(labels::AUDIO_VOLUME)));
+    s.set_system_audio_volume(
+        choice_label(labels::AUDIO_VOLUME, &capture["systemAudioVolume"], "100%").into(),
+    );
+    s.set_microphone_volume(
+        choice_label(labels::AUDIO_VOLUME, &capture["microphoneVolume"], "100%").into(),
+    );
+    s.set_record_camera(bool_of(&capture["recordCamera"]));
+    let camera_device = string_of(&capture["cameraDevice"]);
+    let mut camera_options = cameras;
+    if !camera_device.is_empty() && !camera_options.iter().any(|opt| opt == &camera_device) {
+        camera_options.push(camera_device.clone());
+    }
+    s.set_camera_options(model(camera_options));
+    s.set_camera_device(camera_device.into());
+    s.set_camera_position_options(model(labels::labels(labels::CAMERA_POSITION)));
+    s.set_camera_position(
+        choice_label(
+            labels::CAMERA_POSITION,
+            &capture["cameraPosition"],
+            "Bottom right",
+        )
+        .into(),
+    );
+    s.set_camera_shape_options(model(labels::labels(labels::CAMERA_SHAPE)));
+    s.set_camera_shape(
+        choice_label(labels::CAMERA_SHAPE, &capture["cameraShape"], "Rectangle").into(),
+    );
+    s.set_camera_size_options(model(labels::labels(labels::CAMERA_SIZE)));
+    s.set_camera_size(choice_label(labels::CAMERA_SIZE, &capture["cameraSize"], "Medium").into());
     s.set_record_limit_options(model(labels::labels(labels::RECORD_LIMIT)));
     s.set_record_limit(choice_label(labels::RECORD_LIMIT, &capture["recordLimit"], "Off").into());
     s.set_ffmpeg_path(capture["ffmpegPath"].as_str().unwrap_or_default().into());
@@ -582,10 +629,12 @@ pub(crate) fn reload(app: &Weak<SnaplineWindow>, backend: &Backend) -> Result<()
     let settings = serde_json::to_value(backend.settings()?)?;
     let hotkeys = backend.hotkeys()?;
     let workflow_names = workflows_page::name_map(backend);
+    let speakers = backend.host().speakers();
     let mics = backend.host().microphones();
+    let cameras = backend.host().cameras();
     let monitors = backend.host().monitors();
     let s = app.global::<SettingsState>();
-    apply_settings(&s, &settings, mics, &monitors);
+    apply_settings(&s, &settings, speakers, mics, cameras, &monitors);
     apply_zoom(&app);
     let capture_hotkey = match &hotkeys {
         HotkeysResp::State { bindings, .. } => bindings
@@ -845,6 +894,10 @@ fn choice_pairs(path: &str) -> Result<Vec<(&'static str, String)>> {
         "capture.capture_delay" => fixed(labels::CAPTURE_DELAY),
         "capture.magnifier_zoom" => fixed(labels::MAGNIFIER_ZOOM),
         "capture.record_delay" => fixed(labels::CAPTURE_DELAY),
+        "capture.system_audio_volume" | "capture.microphone_volume" => fixed(labels::AUDIO_VOLUME),
+        "capture.camera_position" => fixed(labels::CAMERA_POSITION),
+        "capture.camera_shape" => fixed(labels::CAMERA_SHAPE),
+        "capture.camera_size" => fixed(labels::CAMERA_SIZE),
         "capture.record_limit" => fixed(labels::RECORD_LIMIT),
         "capture.fullscreen_capture_uses" => fixed(labels::MONITOR),
         "capture.video_format" => fixed(labels::VIDEO_FORMAT),
@@ -1192,7 +1245,6 @@ pub(crate) fn create_window_with_cache(
     tools::wire(&app, backend.clone(), history_handle.clone());
     effects_page::wire(&app, backend.clone());
     auto_capture::wire(&app, backend.clone());
-    hash::wire(&app, backend.clone());
     viewers::wire(&app, backend.clone());
     image_tools::wire(&app, backend.clone());
     directory_index::wire(&app, backend.clone());

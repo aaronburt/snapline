@@ -31,17 +31,6 @@ pub(crate) struct DrawOptions {
 }
 
 impl DrawOptions {
-    pub(crate) fn apply(&mut self, action: ToolbarAction) {
-        match action {
-            ToolbarAction::Fill(fill) => self.fill = fill,
-            ToolbarAction::Square(square) => self.square = square,
-            ToolbarAction::Size(size) => self.font.size = size,
-            ToolbarAction::Bold => self.font.bold = !self.font.bold,
-            ToolbarAction::Italic => self.font.italic = !self.font.italic,
-            _ => {}
-        }
-    }
-
     pub(crate) fn is_selected(self, action: ToolbarAction) -> bool {
         match action {
             ToolbarAction::Fill(fill) => self.fill == fill,
@@ -1119,17 +1108,6 @@ mod tests {
                 assert_eq!(button.rect.intersection(other.rect), None);
             }
         }
-    }
-
-    #[test]
-    fn options_change_only_what_was_clicked() {
-        let mut options = DrawOptions::default();
-        options.apply(ToolbarAction::Fill(Some(AnnotationColour::Blue)));
-        options.apply(ToolbarAction::Bold);
-        assert_eq!(options.fill, Some(AnnotationColour::Blue));
-        assert!(!options.font.bold);
-        assert!(!options.square);
-        assert!(options.is_selected(ToolbarAction::Size(TextSize::Medium)));
     }
 
     #[test]
