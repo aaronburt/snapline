@@ -29,6 +29,7 @@ struct FormState {
     headers: Vec<HeaderDraft>,
     parameters: Vec<HeaderDraft>,
     arguments: Vec<HeaderDraft>,
+    opened: Vec<String>,
     seq: u64,
 }
 
@@ -178,6 +179,13 @@ pub fn wire(app: &SnaplineWindow, backend: RcBackend) {
     });
 
     let g = app.global::<DestinationForm>();
+
+    let (w, f) = (weak.clone(), form.clone());
+    g.on_has_unsaved_edits(move || {
+        let Some(app) = w.upgrade() else { return false };
+        let state = lock_form(&f);
+        snapshot(&app.global::<DestinationForm>(), &state) != state.opened
+    });
 
     let (b, w, f) = (backend.clone(), weak.clone(), form.clone());
     g.on_save_destination(move || {
@@ -640,6 +648,59 @@ fn fill(g: &DestinationForm, state: &mut FormState, view: &DestinationViewDto) {
     set_headers(g, &state.headers);
     g.set_request_data(or_empty(&view.data));
     set_entries(g, state);
+    state.opened = snapshot(g, state);
+}
+
+fn snapshot(g: &DestinationForm, state: &FormState) -> Vec<String> {
+    let mut values: Vec<String> = [
+        g.get_secret(),
+        g.get_endpoint(),
+        g.get_region(),
+        g.get_bucket(),
+        g.get_path_prefix(),
+        g.get_access_key_id(),
+        g.get_secret_access_key(),
+        g.get_public_url_pattern(),
+        g.get_host(),
+        g.get_port(),
+        g.get_username(),
+        g.get_password(),
+        g.get_private_key_path(),
+        g.get_passphrase(),
+        g.get_remote_folder(),
+        g.get_security(),
+        g.get_app_id(),
+        g.get_name(),
+        g.get_method(),
+        g.get_request_url(),
+        g.get_body(),
+        g.get_file_form_field(),
+        g.get_link(),
+        g.get_thumbnail(),
+        g.get_deletion(),
+        g.get_error_message(),
+        g.get_request_data(),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect();
+    values.extend(
+        [
+            g.get_acl_public_read(),
+            g.get_password_auth(),
+            g.get_text_only(),
+            g.get_shortener_only(),
+        ]
+        .map(|flag| flag.to_string()),
+    );
+    for list in [&state.headers, &state.parameters, &state.arguments] {
+        values.push(list.len().to_string());
+        for entry in list {
+            values.push(entry.name.clone());
+            values.push(entry.value.clone());
+        }
+    }
+    values
 }
 
 fn drafts(entries: &[DestinationHeaderDto]) -> Vec<HeaderDraft> {

@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Duration;
@@ -8,6 +8,7 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 use crate::nav::Nav;
 use crate::{
     HistoryCellData, HistoryRowData, HistoryState, PreviewAction, SnaplineWindow, ToolsState,
+    WorkflowsState,
 };
 
 type Seen = Rc<RefCell<BTreeMap<i32, bool>>>;
@@ -233,6 +234,26 @@ fn back_closes_what_is_on_top_before_changing_page() {
     nav.forward(&app);
     settle();
     assert_eq!(app.get_page(), 6);
+
+    let workflows = app.global::<WorkflowsState>();
+    let dirty = Rc::new(Cell::new(true));
+    let sink = dirty.clone();
+    workflows.on_has_unsaved_edits(move || sink.get());
+    let weak = app.as_weak();
+    workflows.on_back(move || {
+        if let Some(app) = weak.upgrade() {
+            app.global::<WorkflowsState>().set_editing(false);
+        }
+    });
+    go(4);
+    workflows.set_editing(true);
+    back();
+    assert!(workflows.get_editing());
+    assert_eq!(app.get_page(), 4);
+    dirty.set(false);
+    back();
+    assert!(!workflows.get_editing());
+    assert_eq!(app.get_page(), 4);
 }
 
 fn open_popups(app: &SnaplineWindow) -> usize {
