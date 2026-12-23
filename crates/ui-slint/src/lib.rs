@@ -9,6 +9,7 @@ mod history;
 pub mod host;
 mod image_tools;
 mod labels;
+mod nav;
 mod preview;
 pub mod prompt;
 pub mod runner;
