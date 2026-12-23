@@ -89,6 +89,13 @@ pub struct Editor {
 
 pub type SharedEditor = Rc<RefCell<Editor>>;
 
+pub fn edit_key(editor: &Editor) -> String {
+    format!(
+        "{:?}",
+        (&editor.name, &editor.hotkey, editor.enabled, &editor.steps)
+    )
+}
+
 pub fn name_map(backend: &Backend) -> HashMap<String, String> {
     let Ok(WorkflowResp::List { workflows, .. }) = backend.workflow_request(WorkflowReq::List)
     else {

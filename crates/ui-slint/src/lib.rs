@@ -9,6 +9,7 @@ mod history;
 pub mod host;
 mod image_tools;
 mod labels;
+mod nav;
 mod preview;
 pub mod prompt;
 pub mod runner;
@@ -1398,6 +1399,10 @@ fn wire_workflows(app: &SnaplineWindow, backend: Rc<Backend>) {
     let ws = app.global::<WorkflowsState>();
     let weak = app.as_weak();
     let editor: SharedEditor = Rc::new(RefCell::new(Editor::default()));
+    let opened = Rc::new(RefCell::new(String::new()));
+
+    let (e, o) = (editor.clone(), opened.clone());
+    ws.on_has_unsaved_edits(move || workflows_page::edit_key(&e.borrow()) != *o.borrow());
 
     let report_push = |weak: &Weak<SnaplineWindow>, backend: &Backend, editor: &Editor| {
         if let Err(error) = workflows_page::push_editor(weak, backend, editor) {
@@ -1430,18 +1435,22 @@ fn wire_workflows(app: &SnaplineWindow, backend: Rc<Backend>) {
     });
 
     let (b, w, e) = (backend.clone(), weak.clone(), editor.clone());
+    let o = opened.clone();
     ws.on_new_workflow(move || {
         clear_editor_banner(&w);
         *e.borrow_mut() = workflows_page::open_new(&b);
+        *o.borrow_mut() = workflows_page::edit_key(&e.borrow());
         report_push(&w, &b, &e.borrow());
     });
 
     let (b, w, e) = (backend.clone(), weak.clone(), editor.clone());
+    let o = opened.clone();
     ws.on_edit(move |id| {
         clear_editor_banner(&w);
         match workflows_page::open_existing(&b, &id) {
             Ok(loaded) => {
                 *e.borrow_mut() = loaded;
+                *o.borrow_mut() = workflows_page::edit_key(&e.borrow());
                 report_push(&w, &b, &e.borrow());
             }
             Err(error) => {
@@ -1508,6 +1517,7 @@ fn wire_workflows(app: &SnaplineWindow, backend: Rc<Backend>) {
     });
 
     let (b, w, e) = (backend.clone(), weak.clone(), editor.clone());
+    let o = opened.clone();
     ws.on_duplicate(move || {
         clear_editor_banner(&w);
         let id = e.borrow().id.clone();
@@ -1517,6 +1527,7 @@ fn wire_workflows(app: &SnaplineWindow, backend: Rc<Backend>) {
             {
                 Ok(copy) => {
                     *e.borrow_mut() = copy;
+                    *o.borrow_mut() = workflows_page::edit_key(&e.borrow());
                     report_push(&w, &b, &e.borrow());
                     let _ = reload(&w, &b);
                 }

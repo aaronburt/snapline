@@ -1,7 +1,7 @@
 import { Tokens } from "tokens.slint";
 import { Icons } from "icons.slint";
 import { Logo, Icon } from "widgets.slint";
-import { SettingsState, WorkflowsState, HistoryState, ToolsState } from "state.slint";
+import { SettingsState, WorkflowsState, HistoryState, ToolsState, UploadsState, DestinationForm } from "state.slint";
 import { GeneralPage } from "general_page.slint";
 import { CapturePage } from "capture_page.slint";
 import { HotkeysPage } from "hotkeys_page.slint";
@@ -131,6 +131,30 @@ export component SnaplineWindow inherits Window {
     changed page => {
         root.scroll-y = 0;
         root.sync-find-for-page();
+        root.page-visited(root.page);
+    }
+
+    callback page-visited(int);
+
+    public function close-top-layer() -> bool {
+        if (HistoryState.preview-open) {
+            HistoryState.close-preview();
+        } else if (root.page == 3 && HistoryState.has-selection) {
+            HistoryState.close-details();
+        } else if (root.page == 4 && WorkflowsState.editing) {
+            if (!WorkflowsState.has-unsaved-edits()) {
+                WorkflowsState.back();
+            }
+        } else if (root.page == 5 && UploadsState.active-id != "") {
+            if (!DestinationForm.has-unsaved-edits()) {
+                UploadsState.close-destination();
+            }
+        } else if (root.page == 6 && ToolsState.active-panel != "") {
+            ToolsState.close-panel();
+        } else {
+            return false;
+        }
+        return true;
     }
 
     zoom-keys := FocusScope {
