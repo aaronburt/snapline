@@ -94,8 +94,13 @@ pub fn store_recording(
         RecordedKind::Video => CaptureKind::Video,
         RecordedKind::Gif => CaptureKind::Gif,
     };
-    let mut repo = HistoryRepo::open_write(&paths.history_file)
-        .map_err(|error| RecordError::Save(error.to_string()))?;
+    let unlisted = |error: snapline_store::history::HistoryError| {
+        RecordError::Save(format!(
+            "History could not be updated. {error} The recording is at {}.",
+            path.display()
+        ))
+    };
+    let mut repo = HistoryRepo::open_write(&paths.history_file).map_err(unlisted)?;
     let id = repo
         .record(NewCapture {
             kind,
@@ -108,7 +113,7 @@ pub fn store_recording(
             created_at,
             ocr_text: None,
         })
-        .map_err(|error| RecordError::Save(error.to_string()))?;
+        .map_err(unlisted)?;
     if let Some(frame) = &file.first_frame {
         if let Err(error) = write_thumbnail(
             services,
@@ -168,7 +173,10 @@ fn move_file(from: &Path, to: &Path) -> Result<(), RecordError> {
     if std::fs::rename(from, to).is_ok() {
         return Ok(());
     }
-    std::fs::copy(from, to).map_err(|error| RecordError::Save(error.to_string()))?;
+    if let Err(error) = std::fs::copy(from, to) {
+        remove_file(to);
+        return Err(RecordError::Save(error.to_string()));
+    }
     remove_file(from);
     Ok(())
 }

@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use snapline_core::actions::ActionId;
@@ -40,7 +40,10 @@ pub use storage::{store_recording, ServicesRecordingStore, WorkerRecordingStore}
 use session::{convert_with, Session, SessionControl, SessionMode, SessionPlan, SessionSettings};
 
 pub const TICK: Duration = Duration::from_secs(1);
+const EXIT_WAIT: Duration = Duration::from_secs(300);
+const EXIT_POLL: Duration = Duration::from_millis(100);
 pub const TEMP_FOLDER: &str = "snapline";
+pub const RECOVERY_FOLDER: &str = "recovered";
 pub const LAST_REGION_KEY: &str = "last_record_region";
 pub const DEFAULT_MICROPHONE: &str = "Default microphone";
 pub const DEFAULT_SPEAKERS: &str = "Default speakers";
@@ -480,6 +483,13 @@ fn next_id() -> u64 {
     NEXT_ID.fetch_add(1, Ordering::Relaxed)
 }
 
+fn temp_stem(id: u64) -> String {
+    let started = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis());
+    format!("record-{started}-{}-{id}", std::process::id())
+}
+
 fn ports_slot() -> MutexGuard<'static, Option<RecordingPorts>> {
     PORTS
         .get_or_init(|| Mutex::new(None))
@@ -546,6 +556,24 @@ pub fn stop_recording() -> RecordStatus {
         }
         None => RecordStatus::default(),
     }
+}
+
+pub fn finish_before_exit(quit: impl FnOnce() + Send + 'static) {
+    match current_control() {
+        Some(control) if control.is_active() => quit_when_finished(control, quit),
+        _ => quit(),
+    }
+}
+
+fn quit_when_finished(control: SessionControl, quit: impl FnOnce() + Send + 'static) {
+    control.stop();
+    std::thread::spawn(move || {
+        let deadline = Instant::now() + EXIT_WAIT;
+        while control.is_active() && Instant::now() < deadline {
+            std::thread::sleep(EXIT_POLL);
+        }
+        quit();
+    });
 }
 
 pub fn toggle_pause_recording() -> RecordStatus {
@@ -704,9 +732,14 @@ fn begin_with_target(
         RecordedKind::Video => session_settings.format.extension(),
         RecordedKind::Gif => "mp4",
     };
-    let output = folder.join(format!("record-{id}.{extension}"));
-    let converted =
-        (recorded == RecordedKind::Gif).then(|| folder.join(format!("record-{id}.gif")));
+    let name = temp_stem(id);
+    let output = folder.join(format!("{name}.{extension}"));
+    let converted = (recorded == RecordedKind::Gif).then(|| folder.join(format!("{name}.gif")));
+    let recovery = services
+        .paths()
+        .map_err(|error| RecordError::Save(error.to_string()))?
+        .data_dir
+        .join(RECOVERY_FOLDER);
     Session::start(
         SessionPlan {
             kind: recorded,
@@ -714,6 +747,7 @@ fn begin_with_target(
             target,
             output,
             converted,
+            recovery,
             settings: session_settings,
         },
         ports,
