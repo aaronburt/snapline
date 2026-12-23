@@ -120,7 +120,7 @@ function Visible-Windows($procId) { @([Wnd]::Visible([uint32]$procId)) }
 function Wait-Windows($procId, [bool]$want, $timeoutSec) {
     $end = (Get-Date).AddSeconds($timeoutSec)
     while ((Get-Date) -lt $end) {
-        $has = @(Visible-Windows $procId | Where-Object { [Wnd]::Describe($_) -ne "Window Class ''" }).Count -gt 0
+        $has = @(Visible-Windows $procId | Where-Object { [Wnd]::Describe($_) -ne "Winit Thread Event Target ''" }).Count -gt 0
         if ($has -eq $want) { return $true }
         Start-Sleep -Milliseconds 250
     }
@@ -137,7 +137,7 @@ function Log-Windows($procId, $label) {
 # answering later commands, so it is left alone.
 function Close-Windows($procId) {
     foreach ($h in (Visible-Windows $procId)) {
-        if ([Wnd]::Describe($h) -eq "Window Class ''") { continue }
+        if ([Wnd]::Describe($h) -eq "Winit Thread Event Target ''") { continue }
         [Wnd]::Close($h)
     }
 }
