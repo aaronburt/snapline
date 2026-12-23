@@ -260,6 +260,14 @@ jobs:
           foreach ($s in $run.stages.PSObject.Properties) {
             "| $($s.Name) | {0:N1} MB | {1:N1} MB |" -f ($s.Value.private_ws / 1MB), ($s.Value.private_bytes / 1MB) | Add-Content $env:GITHUB_STEP_SUMMARY
           }
+          if ($run.activity.idle) {
+            $a = $run.activity.idle
+            "" | Add-Content $env:GITHUB_STEP_SUMMARY
+            "#### Tray idle activity over $($a.seconds) s" | Add-Content $env:GITHUB_STEP_SUMMARY
+            "| CPU seconds | Context switches per second | Threads | Handles |" | Add-Content $env:GITHUB_STEP_SUMMARY
+            "|---|---|---|---|" | Add-Content $env:GITHUB_STEP_SUMMARY
+            "| $($a.cpu_seconds) | $($a.context_switches_per_s) | $($a.threads) | $($a.handles) |" | Add-Content $env:GITHUB_STEP_SUMMARY
+          }
           foreach ($f in Get-ChildItem memory-breakdown-*.json -ErrorAction SilentlyContinue) {
             $b = Get-Content $f.FullName -Raw | ConvertFrom-Json
             "" | Add-Content $env:GITHUB_STEP_SUMMARY
