@@ -784,6 +784,8 @@ fn session_settings(settings: &Settings, paths: &Paths) -> SessionSettings {
         ffmpeg: settings.capture.resolved_ffmpeg_path(&paths.exe_dir),
         frame_rate: video_frame_rate(settings.capture.frame_rate),
         quality: video_quality(settings.capture.video_quality),
+        video_kbps: settings.capture.video_bitrate.kbps(),
+        audio_kbps: settings.capture.audio_bitrate.kbps(),
         format: video_format(settings.capture.video_format),
         gif: gif_settings(settings),
         border: settings.capture.recording_border,

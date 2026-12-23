@@ -35,6 +35,20 @@ pub const CAMERA_POSITION: Pairs = &[
 ];
 pub const CAMERA_SHAPE: Pairs = &[("rectangle", "Rectangle"), ("circle", "Circle")];
 pub const CAMERA_SIZE: Pairs = &[("10", "Small"), ("20", "Medium"), ("30", "Large")];
+pub const VIDEO_BITRATE: Pairs = &[
+    ("auto", "Auto"),
+    ("4m", "4 Mbps"),
+    ("8m", "8 Mbps"),
+    ("16m", "16 Mbps"),
+    ("32m", "32 Mbps"),
+];
+pub const AUDIO_BITRATE: Pairs = &[
+    ("auto", "Auto"),
+    ("96k", "96 kbps"),
+    ("128k", "128 kbps"),
+    ("160k", "160 kbps"),
+    ("192k", "192 kbps"),
+];
 pub const MAGNIFIER_ZOOM: Pairs = &[("2x", "2×"), ("4x", "4×"), ("8x", "8×")];
 pub const MONITOR: Pairs = &[
     ("all_monitors", "All monitors"),

@@ -499,6 +499,14 @@ fn apply_settings(
     );
     s.set_camera_size_options(model(labels::labels(labels::CAMERA_SIZE)));
     s.set_camera_size(choice_label(labels::CAMERA_SIZE, &capture["cameraSize"], "Medium").into());
+    s.set_video_bitrate_options(model(labels::labels(labels::VIDEO_BITRATE)));
+    s.set_video_bitrate(
+        choice_label(labels::VIDEO_BITRATE, &capture["videoBitrate"], "Auto").into(),
+    );
+    s.set_audio_bitrate_options(model(labels::labels(labels::AUDIO_BITRATE)));
+    s.set_audio_bitrate(
+        choice_label(labels::AUDIO_BITRATE, &capture["audioBitrate"], "Auto").into(),
+    );
     s.set_record_limit_options(model(labels::labels(labels::RECORD_LIMIT)));
     s.set_record_limit(choice_label(labels::RECORD_LIMIT, &capture["recordLimit"], "Off").into());
     s.set_ffmpeg_path(capture["ffmpegPath"].as_str().unwrap_or_default().into());
@@ -898,6 +906,8 @@ fn choice_pairs(path: &str) -> Result<Vec<(&'static str, String)>> {
         "capture.camera_position" => fixed(labels::CAMERA_POSITION),
         "capture.camera_shape" => fixed(labels::CAMERA_SHAPE),
         "capture.camera_size" => fixed(labels::CAMERA_SIZE),
+        "capture.video_bitrate" => fixed(labels::VIDEO_BITRATE),
+        "capture.audio_bitrate" => fixed(labels::AUDIO_BITRATE),
         "capture.record_limit" => fixed(labels::RECORD_LIMIT),
         "capture.fullscreen_capture_uses" => fixed(labels::MONITOR),
         "capture.video_format" => fixed(labels::VIDEO_FORMAT),

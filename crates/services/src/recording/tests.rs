@@ -462,6 +462,8 @@ impl Fixture {
                 ffmpeg: test_ffmpeg(),
                 frame_rate: VideoFrameRate::Fps30,
                 quality: VideoQuality::High,
+                video_kbps: None,
+                audio_kbps: None,
                 format: VideoFormat::Mp4H264,
                 gif: GifSettings::default(),
                 border,
