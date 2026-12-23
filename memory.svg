@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 380" width="800" height="380" role="img" aria-labelledby="t d">
 <title id="t">Snapline memory use by release</title>
-<desc id="d">Private working set per release. Version 0.53: tray idle 3.0 MB, main window open 7.9 MB.</desc>
+<desc id="d">Private working set per release. Version 0.54: tray idle 2.9 MB, main window open 8.0 MB.</desc>
 <style>
 svg{--bg:#fcfcfb;--ink:#0b0b0b;--ink2:#52514e;--grid:#e6e5e1;--s1:#2a78d6;--s2:#eb6834;--s3:#1baf7a;font-family:-apple-system,"Segoe UI",Helvetica,Arial,sans-serif}
 @media (prefers-color-scheme:dark){svg{--bg:#1a1a19;--ink:#f0efec;--ink2:#c3c2b7;--grid:#383835;--s1:#3987e5;--s2:#d95926;--s3:#199e70}}
@@ -22,75 +22,77 @@ svg{--bg:#fcfcfb;--ink:#0b0b0b;--ink2:#52514e;--grid:#e6e5e1;--s1:#2a78d6;--s2:#
 <line class="grid" x1="56" y1="64.0" x2="610" y2="64.0"/>
 <text class="ink2" x="48" y="68.0" font-size="11" text-anchor="end">20</text>
 <text class="ink2" x="56.0" y="344" font-size="11" text-anchor="middle">0.27</text>
-<text class="ink2" x="119.9" y="344" font-size="11" text-anchor="middle">0.30</text>
-<text class="ink2" x="183.8" y="344" font-size="11" text-anchor="middle">0.33</text>
-<text class="ink2" x="247.8" y="344" font-size="11" text-anchor="middle">0.36</text>
-<text class="ink2" x="311.7" y="344" font-size="11" text-anchor="middle">0.39</text>
-<text class="ink2" x="375.6" y="344" font-size="11" text-anchor="middle">0.42</text>
-<text class="ink2" x="439.5" y="344" font-size="11" text-anchor="middle">0.45</text>
-<text class="ink2" x="503.5" y="344" font-size="11" text-anchor="middle">0.48</text>
-<text class="ink2" x="567.4" y="344" font-size="11" text-anchor="middle">0.51</text>
-<text class="ink2" x="610.0" y="344" font-size="11" text-anchor="middle">0.53</text>
-<path class="line" d="M56.0,241.8 L77.3,241.3 L98.6,241.3 L119.9,292.2 L141.2,291.8 L162.5,291.0 L183.8,291.5 L205.2,291.6 L226.5,291.0 L247.8,290.9 L269.1,291.2 L290.4,290.9 L311.7,291.2 L333.0,291.0 L354.3,290.6 L375.6,291.2 L396.9,291.6 L418.2,290.6 L439.5,290.1 L460.8,289.8 L482.2,290.5 L503.5,290.5 L524.8,289.0 L546.1,290.3 L567.4,290.2 L588.7,286.4 L610.0,285.5" style="stroke:var(--s1)"/>
+<text class="ink2" x="117.6" y="344" font-size="11" text-anchor="middle">0.30</text>
+<text class="ink2" x="179.1" y="344" font-size="11" text-anchor="middle">0.33</text>
+<text class="ink2" x="240.7" y="344" font-size="11" text-anchor="middle">0.36</text>
+<text class="ink2" x="302.2" y="344" font-size="11" text-anchor="middle">0.39</text>
+<text class="ink2" x="363.8" y="344" font-size="11" text-anchor="middle">0.42</text>
+<text class="ink2" x="425.3" y="344" font-size="11" text-anchor="middle">0.45</text>
+<text class="ink2" x="486.9" y="344" font-size="11" text-anchor="middle">0.48</text>
+<text class="ink2" x="548.4" y="344" font-size="11" text-anchor="middle">0.51</text>
+<text class="ink2" x="610.0" y="344" font-size="11" text-anchor="middle">0.54</text>
+<path class="line" d="M56.0,241.8 L76.5,241.3 L97.0,241.3 L117.6,292.2 L138.1,291.8 L158.6,291.0 L179.1,291.5 L199.6,291.6 L220.1,291.0 L240.7,290.9 L261.2,291.2 L281.7,290.9 L302.2,291.2 L322.7,291.0 L343.3,290.6 L363.8,291.2 L384.3,291.6 L404.8,290.6 L425.3,290.1 L445.9,289.8 L466.4,290.5 L486.9,290.5 L507.4,289.0 L527.9,290.3 L548.4,290.2 L569.0,286.4 L589.5,285.5 L610.0,285.9" style="stroke:var(--s1)"/>
 <circle class="dot" cx="56.0" cy="241.8" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.27: 6.3 MB</title></circle>
-<circle class="dot" cx="77.3" cy="241.3" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.28: 6.4 MB</title></circle>
-<circle class="dot" cx="98.6" cy="241.3" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.29: 6.4 MB</title></circle>
-<circle class="dot" cx="119.9" cy="292.2" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.30: 2.4 MB</title></circle>
-<circle class="dot" cx="141.2" cy="291.8" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.31: 2.5 MB</title></circle>
-<circle class="dot" cx="162.5" cy="291.0" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.32: 2.5 MB</title></circle>
-<circle class="dot" cx="183.8" cy="291.5" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.33: 2.5 MB</title></circle>
-<circle class="dot" cx="205.2" cy="291.6" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.34: 2.5 MB</title></circle>
-<circle class="dot" cx="226.5" cy="291.0" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.35: 2.5 MB</title></circle>
-<circle class="dot" cx="247.8" cy="290.9" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.36: 2.5 MB</title></circle>
-<circle class="dot" cx="269.1" cy="291.2" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.37: 2.5 MB</title></circle>
-<circle class="dot" cx="290.4" cy="290.9" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.38: 2.5 MB</title></circle>
-<circle class="dot" cx="311.7" cy="291.2" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.39: 2.5 MB</title></circle>
-<circle class="dot" cx="333.0" cy="291.0" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.40: 2.5 MB</title></circle>
-<circle class="dot" cx="354.3" cy="290.6" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.41: 2.6 MB</title></circle>
-<circle class="dot" cx="375.6" cy="291.2" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.42: 2.5 MB</title></circle>
-<circle class="dot" cx="396.9" cy="291.6" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.43: 2.5 MB</title></circle>
-<circle class="dot" cx="418.2" cy="290.6" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.44: 2.6 MB</title></circle>
-<circle class="dot" cx="439.5" cy="290.1" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.45: 2.6 MB</title></circle>
-<circle class="dot" cx="460.8" cy="289.8" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.46: 2.6 MB</title></circle>
-<circle class="dot" cx="482.2" cy="290.5" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.47: 2.6 MB</title></circle>
-<circle class="dot" cx="503.5" cy="290.5" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.48: 2.6 MB</title></circle>
-<circle class="dot" cx="524.8" cy="289.0" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.49: 2.7 MB</title></circle>
-<circle class="dot" cx="546.1" cy="290.3" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.50: 2.6 MB</title></circle>
-<circle class="dot" cx="567.4" cy="290.2" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.51: 2.6 MB</title></circle>
-<circle class="dot" cx="588.7" cy="286.4" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.52: 2.9 MB</title></circle>
-<circle class="dot" cx="610.0" cy="285.5" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.53: 3.0 MB</title></circle>
-<text class="ink" x="620.0" y="289.5" font-size="12">3.0 MB</text>
+<circle class="dot" cx="76.5" cy="241.3" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.28: 6.4 MB</title></circle>
+<circle class="dot" cx="97.0" cy="241.3" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.29: 6.4 MB</title></circle>
+<circle class="dot" cx="117.6" cy="292.2" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.30: 2.4 MB</title></circle>
+<circle class="dot" cx="138.1" cy="291.8" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.31: 2.5 MB</title></circle>
+<circle class="dot" cx="158.6" cy="291.0" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.32: 2.5 MB</title></circle>
+<circle class="dot" cx="179.1" cy="291.5" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.33: 2.5 MB</title></circle>
+<circle class="dot" cx="199.6" cy="291.6" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.34: 2.5 MB</title></circle>
+<circle class="dot" cx="220.1" cy="291.0" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.35: 2.5 MB</title></circle>
+<circle class="dot" cx="240.7" cy="290.9" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.36: 2.5 MB</title></circle>
+<circle class="dot" cx="261.2" cy="291.2" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.37: 2.5 MB</title></circle>
+<circle class="dot" cx="281.7" cy="290.9" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.38: 2.5 MB</title></circle>
+<circle class="dot" cx="302.2" cy="291.2" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.39: 2.5 MB</title></circle>
+<circle class="dot" cx="322.7" cy="291.0" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.40: 2.5 MB</title></circle>
+<circle class="dot" cx="343.3" cy="290.6" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.41: 2.6 MB</title></circle>
+<circle class="dot" cx="363.8" cy="291.2" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.42: 2.5 MB</title></circle>
+<circle class="dot" cx="384.3" cy="291.6" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.43: 2.5 MB</title></circle>
+<circle class="dot" cx="404.8" cy="290.6" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.44: 2.6 MB</title></circle>
+<circle class="dot" cx="425.3" cy="290.1" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.45: 2.6 MB</title></circle>
+<circle class="dot" cx="445.9" cy="289.8" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.46: 2.6 MB</title></circle>
+<circle class="dot" cx="466.4" cy="290.5" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.47: 2.6 MB</title></circle>
+<circle class="dot" cx="486.9" cy="290.5" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.48: 2.6 MB</title></circle>
+<circle class="dot" cx="507.4" cy="289.0" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.49: 2.7 MB</title></circle>
+<circle class="dot" cx="527.9" cy="290.3" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.50: 2.6 MB</title></circle>
+<circle class="dot" cx="548.4" cy="290.2" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.51: 2.6 MB</title></circle>
+<circle class="dot" cx="569.0" cy="286.4" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.52: 2.9 MB</title></circle>
+<circle class="dot" cx="589.5" cy="285.5" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.53: 3.0 MB</title></circle>
+<circle class="dot" cx="610.0" cy="285.9" r="4.5" style="fill:var(--s1)"><title>Tray idle, 0.54: 2.9 MB</title></circle>
+<text class="ink" x="620.0" y="289.9" font-size="12">2.9 MB</text>
 <rect x="634" y="63" width="10" height="10" rx="2" style="fill:var(--s1)"/>
 <text class="ink2" x="650" y="72" font-size="11">Tray idle</text>
-<path class="line" d="M56.0,181.4 L77.3,180.2 L98.6,179.5 L119.9,230.5 L141.2,230.3 L162.5,230.9 L183.8,230.7 L205.2,230.4 L226.5,231.5 L247.8,229.9 L269.1,231.9 L290.4,230.6 L311.7,231.2 L333.0,231.4 L354.3,230.8 L375.6,231.3 L396.9,231.6 L418.2,230.4 L439.5,229.3 L460.8,230.5 L482.2,230.0 L503.5,229.4 L524.8,225.9 L546.1,226.3 L567.4,224.4 L588.7,221.4 L610.0,221.4" style="stroke:var(--s2)"/>
+<path class="line" d="M56.0,181.4 L76.5,180.2 L97.0,179.5 L117.6,230.5 L138.1,230.3 L158.6,230.9 L179.1,230.7 L199.6,230.4 L220.1,231.5 L240.7,229.9 L261.2,231.9 L281.7,230.6 L302.2,231.2 L322.7,231.4 L343.3,230.8 L363.8,231.3 L384.3,231.6 L404.8,230.4 L425.3,229.3 L445.9,230.5 L466.4,230.0 L486.9,229.4 L507.4,225.9 L527.9,226.3 L548.4,224.4 L569.0,221.4 L589.5,221.4 L610.0,219.7" style="stroke:var(--s2)"/>
 <circle class="dot" cx="56.0" cy="181.4" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.27: 11.0 MB</title></circle>
-<circle class="dot" cx="77.3" cy="180.2" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.28: 11.1 MB</title></circle>
-<circle class="dot" cx="98.6" cy="179.5" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.29: 11.1 MB</title></circle>
-<circle class="dot" cx="119.9" cy="230.5" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.30: 7.2 MB</title></circle>
-<circle class="dot" cx="141.2" cy="230.3" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.31: 7.2 MB</title></circle>
-<circle class="dot" cx="162.5" cy="230.9" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.32: 7.2 MB</title></circle>
-<circle class="dot" cx="183.8" cy="230.7" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.33: 7.2 MB</title></circle>
-<circle class="dot" cx="205.2" cy="230.4" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.34: 7.2 MB</title></circle>
-<circle class="dot" cx="226.5" cy="231.5" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.35: 7.1 MB</title></circle>
-<circle class="dot" cx="247.8" cy="229.9" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.36: 7.2 MB</title></circle>
-<circle class="dot" cx="269.1" cy="231.9" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.37: 7.1 MB</title></circle>
-<circle class="dot" cx="290.4" cy="230.6" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.38: 7.2 MB</title></circle>
-<circle class="dot" cx="311.7" cy="231.2" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.39: 7.1 MB</title></circle>
-<circle class="dot" cx="333.0" cy="231.4" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.40: 7.1 MB</title></circle>
-<circle class="dot" cx="354.3" cy="230.8" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.41: 7.2 MB</title></circle>
-<circle class="dot" cx="375.6" cy="231.3" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.42: 7.1 MB</title></circle>
-<circle class="dot" cx="396.9" cy="231.6" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.43: 7.1 MB</title></circle>
-<circle class="dot" cx="418.2" cy="230.4" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.44: 7.2 MB</title></circle>
-<circle class="dot" cx="439.5" cy="229.3" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.45: 7.3 MB</title></circle>
-<circle class="dot" cx="460.8" cy="230.5" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.46: 7.2 MB</title></circle>
-<circle class="dot" cx="482.2" cy="230.0" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.47: 7.2 MB</title></circle>
-<circle class="dot" cx="503.5" cy="229.4" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.48: 7.3 MB</title></circle>
-<circle class="dot" cx="524.8" cy="225.9" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.49: 7.5 MB</title></circle>
-<circle class="dot" cx="546.1" cy="226.3" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.50: 7.5 MB</title></circle>
-<circle class="dot" cx="567.4" cy="224.4" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.51: 7.7 MB</title></circle>
-<circle class="dot" cx="588.7" cy="221.4" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.52: 7.9 MB</title></circle>
-<circle class="dot" cx="610.0" cy="221.4" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.53: 7.9 MB</title></circle>
-<text class="ink" x="620.0" y="225.4" font-size="12">7.9 MB</text>
+<circle class="dot" cx="76.5" cy="180.2" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.28: 11.1 MB</title></circle>
+<circle class="dot" cx="97.0" cy="179.5" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.29: 11.1 MB</title></circle>
+<circle class="dot" cx="117.6" cy="230.5" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.30: 7.2 MB</title></circle>
+<circle class="dot" cx="138.1" cy="230.3" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.31: 7.2 MB</title></circle>
+<circle class="dot" cx="158.6" cy="230.9" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.32: 7.2 MB</title></circle>
+<circle class="dot" cx="179.1" cy="230.7" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.33: 7.2 MB</title></circle>
+<circle class="dot" cx="199.6" cy="230.4" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.34: 7.2 MB</title></circle>
+<circle class="dot" cx="220.1" cy="231.5" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.35: 7.1 MB</title></circle>
+<circle class="dot" cx="240.7" cy="229.9" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.36: 7.2 MB</title></circle>
+<circle class="dot" cx="261.2" cy="231.9" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.37: 7.1 MB</title></circle>
+<circle class="dot" cx="281.7" cy="230.6" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.38: 7.2 MB</title></circle>
+<circle class="dot" cx="302.2" cy="231.2" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.39: 7.1 MB</title></circle>
+<circle class="dot" cx="322.7" cy="231.4" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.40: 7.1 MB</title></circle>
+<circle class="dot" cx="343.3" cy="230.8" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.41: 7.2 MB</title></circle>
+<circle class="dot" cx="363.8" cy="231.3" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.42: 7.1 MB</title></circle>
+<circle class="dot" cx="384.3" cy="231.6" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.43: 7.1 MB</title></circle>
+<circle class="dot" cx="404.8" cy="230.4" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.44: 7.2 MB</title></circle>
+<circle class="dot" cx="425.3" cy="229.3" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.45: 7.3 MB</title></circle>
+<circle class="dot" cx="445.9" cy="230.5" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.46: 7.2 MB</title></circle>
+<circle class="dot" cx="466.4" cy="230.0" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.47: 7.2 MB</title></circle>
+<circle class="dot" cx="486.9" cy="229.4" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.48: 7.3 MB</title></circle>
+<circle class="dot" cx="507.4" cy="225.9" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.49: 7.5 MB</title></circle>
+<circle class="dot" cx="527.9" cy="226.3" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.50: 7.5 MB</title></circle>
+<circle class="dot" cx="548.4" cy="224.4" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.51: 7.7 MB</title></circle>
+<circle class="dot" cx="569.0" cy="221.4" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.52: 7.9 MB</title></circle>
+<circle class="dot" cx="589.5" cy="221.4" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.53: 7.9 MB</title></circle>
+<circle class="dot" cx="610.0" cy="219.7" r="4.5" style="fill:var(--s2)"><title>Main window open, 0.54: 8.0 MB</title></circle>
+<text class="ink" x="620.0" y="223.7" font-size="12">8.0 MB</text>
 <rect x="634" y="83" width="10" height="10" rx="2" style="fill:var(--s2)"/>
 <text class="ink2" x="650" y="92" font-size="11">Main window open</text>
 </svg>
