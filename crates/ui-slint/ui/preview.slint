@@ -21,7 +21,14 @@ component RoundButton inherits Rectangle {
 
 global PreviewIcons {
     pure public function of(name: string) -> string {
-        return name == "film" ? Icons.film : name == "link" ? Icons.link : (name == "folder" ? Icons.folder : (name == "open" ? Icons.open : (name == "tree" ? Icons.tree : Icons.copy)));
+        if (name == "film") { return Icons.film; }
+        if (name == "play") { return Icons.play; }
+        if (name == "pause") { return Icons.pause; }
+        if (name == "link") { return Icons.link; }
+        if (name == "folder") { return Icons.folder; }
+        if (name == "open") { return Icons.open; }
+        if (name == "tree") { return Icons.tree; }
+        return Icons.copy;
     }
 }
 
@@ -57,8 +64,16 @@ export component PreviewOverlay inherits Rectangle {
     keys := FocusScope {
         init => { self.focus(); }
         key-pressed(event) => {
-            if (event.text == Key.Escape || event.text == " ") {
+            if (event.text == Key.Escape) {
                 HistoryState.close-preview();
+                return accept;
+            }
+            if (event.text == " ") {
+                if (HistoryState.preview-can-play) {
+                    HistoryState.preview-toggle-play();
+                } else {
+                    HistoryState.close-preview();
+                }
                 return accept;
             }
             if (event.text == Key.LeftArrow && HistoryState.preview-has-prev) {
@@ -109,14 +124,18 @@ export component PreviewOverlay inherits Rectangle {
                 source: HistoryState.preview-image;
                 image-fit: fill;
             }
-            if root.timed: Rectangle {
+            if HistoryState.preview-can-play && !HistoryState.preview-playing: Rectangle {
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
                 width: 64px;
                 height: 64px;
                 border-radius: 32px;
-                background: #000000a0;
+                background: play-ta.has-hover ? #000000d0 : #000000a0;
+                accessible-role: button;
+                accessible-label: "Play";
+                accessible-action-default => { HistoryState.preview-toggle-play(); }
                 Icon { x: 23px; y: 20px; d: Icons.play; size: 24px; sw: 1; tint: #ffffff; }
+                play-ta := TouchArea { clicked => { HistoryState.preview-toggle-play(); } }
             }
         }
         if HistoryState.preview-loading: Text {

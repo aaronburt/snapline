@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -33,7 +33,34 @@ pub struct ClipboardView {
     pub text: Option<String>,
 }
 
+pub struct PlayFrame {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+pub type FrameSink = Arc<dyn Fn(PlayFrame) + Send + Sync>;
+pub type EndedSink = Arc<dyn Fn() + Send + Sync>;
+
+pub trait Playback {
+    fn set_paused(&self, paused: bool);
+}
+
 pub trait Host: Send + Sync {
+    fn can_play(&self) -> bool {
+        false
+    }
+
+    fn open_playback(
+        &self,
+        _path: &Path,
+        _animated: bool,
+        _frames: FrameSink,
+        _ended: EndedSink,
+    ) -> Result<Box<dyn Playback>, String> {
+        Err("Playback is not available here.".to_owned())
+    }
+
     fn browse_folder(&self, _current: Option<&str>) -> Option<String> {
         None
     }
