@@ -34,7 +34,9 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 
 pub use backend::Backend;
 use backend::{patch, report_failure, spawn_bg};
-pub use host::{ClipboardView, Host, MonitorInfo, QrScanResult};
+pub use host::{
+    ClipboardView, EndedSink, FrameSink, Host, MonitorInfo, PlayFrame, Playback, QrScanResult,
+};
 pub use runner::{OpenFailed, UiHandle};
 use snapline_core::chord::{Chord, ChordError, Key, Modifiers};
 use snapline_services::dto::hotkeys::HotkeysResp;

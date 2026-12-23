@@ -18,7 +18,9 @@ use snapline_services::recording::{DEFAULT_CAMERA, DEFAULT_MICROPHONE, DEFAULT_S
 use snapline_services::tools::ocr::{OcrRequest, OcrTool};
 use snapline_services::tools::ruler::{RulerHost, RulerHostError, RulerSelection, RulerToolError};
 use snapline_services::{ServiceError, Services};
-use snapline_ui::{ClipboardView, Host, MonitorInfo, UiHandle};
+use snapline_ui::{
+    ClipboardView, EndedSink, FrameSink, Host, MonitorInfo, PlayFrame, Playback, UiHandle,
+};
 use windows::Win32::Foundation::HWND;
 
 use crate::settings_update::apply_update;
@@ -95,7 +97,50 @@ impl RulerHost for WinRulerHost {
     }
 }
 
+struct VideoPlayback(snapline_win::player::VideoPlayer);
+
+impl Playback for VideoPlayback {
+    fn set_paused(&self, paused: bool) {
+        self.0.set_paused(paused);
+    }
+}
+
+struct GifPlayback(snapline_win::gif_player::GifPlayer);
+
+impl Playback for GifPlayback {
+    fn set_paused(&self, paused: bool) {
+        self.0.set_paused(paused);
+    }
+}
+
 impl Host for WindowsHost {
+    fn can_play(&self) -> bool {
+        true
+    }
+
+    fn open_playback(
+        &self,
+        path: &Path,
+        animated: bool,
+        frames: FrameSink,
+        ended: EndedSink,
+    ) -> Result<Box<dyn Playback>, String> {
+        let sink: snapline_win::player::FrameSink = Arc::new(move |frame| {
+            frames(PlayFrame {
+                width: frame.width,
+                height: frame.height,
+                rgba: frame.rgba,
+            });
+        });
+        if animated {
+            snapline_win::gif_player::GifPlayer::open(path, sink, ended)
+                .map(|player| Box::new(GifPlayback(player)) as Box<dyn Playback>)
+        } else {
+            snapline_win::player::VideoPlayer::open(path, sink, ended)
+                .map(|player| Box::new(VideoPlayback(player)) as Box<dyn Playback>)
+        }
+    }
+
     fn browse_folder(&self, current: Option<&str>) -> Option<String> {
         match snapline_win::dialogs::pick_folder(current.map(Path::new)) {
             Ok(path) => path.map(|path| path.to_string_lossy().into_owned()),
