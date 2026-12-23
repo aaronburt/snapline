@@ -458,6 +458,7 @@ impl Fixture {
             output,
             converted: (kind == RecordedKind::Gif)
                 .then(|| self.directory.path().join("capture.gif")),
+            recovery: self.directory.path().join("recovered"),
             settings: SessionSettings {
                 ffmpeg: test_ffmpeg(),
                 frame_rate: VideoFrameRate::Fps30,
@@ -892,6 +893,10 @@ fn failed_session(
     (output, error)
 }
 
+fn recovered(fixture: &Fixture) -> Vec<u8> {
+    std::fs::read(fixture.directory.path().join("recovered/capture.mp4")).expect("recovered")
+}
+
 #[test]
 fn a_recording_cut_short_by_ffmpeg_keeps_the_part_that_was_written() {
     let fixture = Fixture::new(Ok(target()), false, false);
@@ -900,7 +905,8 @@ fn a_recording_cut_short_by_ffmpeg_keeps_the_part_that_was_written() {
         SessionMode::Save,
         RecordError::FfmpegStopped("FFmpeg stopped before the recording was stopped.".to_owned()),
     );
-    assert!(output.exists());
+    assert!(!output.exists());
+    assert_eq!(recovered(&fixture), b"partial take");
     assert!(error.to_string().contains("kept at"));
     let failures = fixture.publisher.failures.lock().expect("failures");
     assert_eq!(failures.len(), 1);
@@ -908,20 +914,43 @@ fn a_recording_cut_short_by_ffmpeg_keeps_the_part_that_was_written() {
 }
 
 #[test]
-fn other_failures_and_temporary_sessions_discard_the_file() {
+fn a_recording_that_cannot_be_saved_is_kept() {
+    for error in [
+        RecordError::Save("disk full".to_owned()),
+        RecordError::Stop("timed out".to_owned()),
+        RecordError::Ffmpeg("exit 1".to_owned()),
+        RecordError::Convert("no palette".to_owned()),
+    ] {
+        let fixture = Fixture::new(Ok(target()), false, false);
+        let (_, error) = failed_session(&fixture, SessionMode::Save, error);
+        assert_eq!(recovered(&fixture), b"partial take");
+        assert!(error.to_string().contains("kept at"));
+    }
+}
+
+#[test]
+fn temporary_sessions_discard_the_file() {
     let fixture = Fixture::new(Ok(target()), false, false);
-    let (output, _) = failed_session(
-        &fixture,
-        SessionMode::Save,
-        RecordError::Audio("no device".to_owned()),
-    );
-    assert!(!output.exists());
     let (output, _) = failed_session(
         &fixture,
         SessionMode::Temporary,
         RecordError::FfmpegStopped("stopped".to_owned()),
     );
     assert!(!output.exists());
+    assert!(!fixture.directory.path().join("recovered").exists());
+}
+
+#[test]
+fn exiting_stops_the_recording_and_waits_for_it_to_be_saved() {
+    let fixture = Fixture::new(Ok(target()), false, false);
+    let (session, control, _) = start_recording_fixture(&fixture);
+    let (done, quit) = unbounded();
+    quit_when_finished(control, move || {
+        let _ = done.send(());
+    });
+    quit.recv_timeout(Duration::from_secs(5)).expect("quit");
+    assert_eq!(fixture.store.files.lock().expect("files").len(), 1);
+    session.wait().expect("finish");
 }
 
 #[test]

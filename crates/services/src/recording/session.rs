@@ -52,6 +52,7 @@ pub(super) struct SessionPlan {
     pub(super) target: PickedTarget,
     pub(super) output: PathBuf,
     pub(super) converted: Option<PathBuf>,
+    pub(super) recovery: PathBuf,
     pub(super) settings: SessionSettings,
 }
 
@@ -417,8 +418,6 @@ impl Drop for SessionResources {
     }
 }
 
-/// Cleans up after a session that did not finish. The part of a recording FFmpeg managed to
-/// write before it died is kept (and its location reported); every other failure discards it.
 pub(super) fn finish_failed_session(
     plan: &SessionPlan,
     ports: &RecordingPorts,
@@ -426,24 +425,32 @@ pub(super) fn finish_failed_session(
     status: &Arc<Mutex<RecordStatus>>,
     error: RecordError,
 ) -> RecordError {
-    let keep_partial = matches!(error, RecordError::FfmpegStopped(_))
-        && plan.mode == SessionMode::Save
-        && std::fs::metadata(&plan.output).is_ok_and(|meta| meta.len() > 0);
-    let error = if keep_partial {
-        RecordError::FfmpegStopped(format!(
-            "{error} The part recorded so far was kept at {}.",
-            plan.output.display()
-        ))
-    } else {
-        if !matches!(error, RecordError::Join(_)) {
-            remove_file(&plan.output);
+    let cancelled = matches!(error, RecordError::Cancelled);
+    let keep =
+        plan.mode == SessionMode::Save && !cancelled && !matches!(error, RecordError::Join(_));
+    let recording = [plan.converted.as_deref(), Some(plan.output.as_path())]
+        .into_iter()
+        .flatten()
+        .find(|path| keep && has_content(path));
+    let error = match recording {
+        Some(path) => {
+            let kept = recover(path, &plan.recovery);
+            with_note(
+                error,
+                &format!("The recording was kept at {}.", kept.display()),
+            )
         }
-        error
+        None => {
+            if !matches!(error, RecordError::Join(_)) {
+                remove_file(&plan.output);
+            }
+            if let Some(converted) = &plan.converted {
+                remove_file(converted);
+            }
+            error
+        }
     };
-    if let Some(converted) = &plan.converted {
-        remove_file(converted);
-    }
-    if matches!(error, RecordError::Cancelled) {
+    if cancelled {
         ports.publisher.cancelled();
     } else {
         let message = error.to_string();
@@ -455,6 +462,46 @@ pub(super) fn finish_failed_session(
         }
     }
     error
+}
+
+fn has_content(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|meta| meta.len() > 0)
+}
+
+fn recover(path: &Path, folder: &Path) -> PathBuf {
+    let Some(name) = path.file_name() else {
+        return path.to_path_buf();
+    };
+    let target = folder.join(name);
+    if std::fs::create_dir_all(folder).is_err() || target.exists() {
+        return path.to_path_buf();
+    }
+    if std::fs::rename(path, &target).is_ok() {
+        return target;
+    }
+    if std::fs::copy(path, &target).is_ok() {
+        remove_file(path);
+        return target;
+    }
+    remove_file(&target);
+    path.to_path_buf()
+}
+
+fn with_note(error: RecordError, note: &str) -> RecordError {
+    let add = |text: String| format!("{text} {note}");
+    match error {
+        RecordError::Border(text) => RecordError::Border(add(text)),
+        RecordError::Audio(text) => RecordError::Audio(add(text)),
+        RecordError::FfmpegStart(text) => RecordError::FfmpegStart(add(text)),
+        RecordError::Stop(text) => RecordError::Stop(add(text)),
+        RecordError::Ffmpeg(text) => RecordError::Ffmpeg(add(text)),
+        RecordError::FfmpegStopped(text) => RecordError::FfmpegStopped(add(text)),
+        RecordError::Join(text) => RecordError::Join(add(text)),
+        RecordError::Convert(text) => RecordError::Convert(add(text)),
+        RecordError::Save(text) => RecordError::Save(add(text)),
+        RecordError::Invalid(text) => RecordError::Invalid(add(text)),
+        other => other,
+    }
 }
 
 fn run_session(
@@ -552,16 +599,24 @@ fn run_session(
 
     transition(machine, status, ports.events.as_ref(), RecordingEvent::Stop)?;
     resources.close_controls_border_and_audio();
-    let exit = resources.stop_ffmpeg()?;
+    match resources.stop_ffmpeg() {
+        Ok(exit) if exit.success => {}
+        failed => {
+            if let Err(join) = segments.join() {
+                tracing::warn!(%join, "the recorded parts could not be joined");
+            }
+            return Err(match failed {
+                Ok(exit) => RecordError::Ffmpeg(exit.message),
+                Err(error) => error,
+            });
+        }
+    }
     transition(
         machine,
         status,
         ports.events.as_ref(),
         RecordingEvent::Stopped,
     )?;
-    if !exit.success {
-        return Err(RecordError::Ffmpeg(exit.message));
-    }
     if cancel_requested(inbox) {
         segments.remove_parts();
         return discard(plan, ports, machine, status, &mut resources);
