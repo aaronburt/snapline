@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
-use slint::winit_030::winit::event::WindowEvent as WinitWindowEvent;
+use slint::winit_030::winit::event::{MouseButton, WindowEvent as WinitWindowEvent};
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::winit::window::Theme as WinitTheme;
 use slint::winit_030::{EventResult, WinitWindowAccessor};
@@ -15,6 +15,7 @@ use snapline_services::{AppEvent, Services};
 use crate::backend::Backend;
 use crate::history::{HistoryHandle, ThumbCache};
 use crate::host::Host;
+use crate::nav;
 use crate::{tools, SnaplineWindow, Tokens, ToolsState, WorkflowsState};
 
 const UI_THREAD: &str = "snapline-ui";
@@ -314,6 +315,8 @@ fn open_here(services: Services, host: Arc<dyn Host>, route: &str) -> bool {
             }
         };
     let configured = Rc::new(Cell::new(false));
+    navigate(&window, &backend, route);
+    let history = nav::Nav::install(&window);
     let event_host = host.clone();
     window
         .window()
@@ -344,6 +347,22 @@ fn open_here(services: Services, host: Arc<dyn Host>, route: &str) -> bool {
                 });
                 apply_hwnd_theme(slint_win, event_host.as_ref(), light);
             }
+            if let WinitWindowEvent::MouseInput { state, button, .. } = event {
+                if matches!(button, MouseButton::Back | MouseButton::Forward) {
+                    if state.is_pressed() {
+                        WINDOW.with(|slot| {
+                            if let Some(win) = slot.borrow().as_ref() {
+                                if *button == MouseButton::Back {
+                                    history.back(win);
+                                } else {
+                                    history.forward(win);
+                                }
+                            }
+                        });
+                    }
+                    return EventResult::PreventDefault;
+                }
+            }
             EventResult::Propagate
         });
     let close_host = host.clone();
@@ -358,7 +377,6 @@ fn open_here(services: Services, host: Arc<dyn Host>, route: &str) -> bool {
         });
         slint::CloseRequestResponse::HideWindow
     });
-    navigate(&window, &backend, route);
     raise(&window, host.as_ref());
     WINDOW.with(|slot| *slot.borrow_mut() = Some(window));
     BACKEND.with(|slot| *slot.borrow_mut() = Some(backend));

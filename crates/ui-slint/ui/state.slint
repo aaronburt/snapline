@@ -266,6 +266,7 @@ export global DestinationForm {
     in-out property <bool> text-only: false;
     in-out property <bool> shortener-only: false;
 
+    callback has-unsaved-edits() -> bool;
     callback save-destination();
     callback test-destination();
     callback delete-destination();
@@ -339,6 +340,7 @@ export global WorkflowsState {
     in-out property <bool> confirm-delete: false;
 
     callback search-changed(string);
+    callback has-unsaved-edits() -> bool;
     callback new-workflow();
     callback edit(string);
     callback toggle(string, bool);

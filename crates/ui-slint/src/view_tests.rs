@@ -1,11 +1,15 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Duration;
 
 use slint::{ComponentHandle, ModelRc, VecModel};
 
-use crate::{HistoryCellData, HistoryRowData, HistoryState, SnaplineWindow};
+use crate::nav::Nav;
+use crate::{
+    HistoryCellData, HistoryRowData, HistoryState, PreviewAction, SnaplineWindow, ToolsState,
+    WorkflowsState,
+};
 
 type Seen = Rc<RefCell<BTreeMap<i32, bool>>>;
 
@@ -62,6 +66,7 @@ fn cells_report_only_what_is_near_the_viewport() {
     grid_cells_report_only_what_is_near_the_viewport();
     list_rows_report_only_what_is_near_the_viewport();
     preview_overlay_answers_the_keyboard();
+    back_closes_what_is_on_top_before_changing_page();
 }
 
 fn grid_cells_report_only_what_is_near_the_viewport() {
@@ -166,4 +171,103 @@ fn preview_overlay_answers_the_keyboard() {
     assert_eq!(*steps.borrow(), vec![1]);
     press(&app, slint::platform::Key::Escape);
     assert_eq!(*closed.borrow(), 1);
+}
+
+fn back_closes_what_is_on_top_before_changing_page() {
+    let seen = Seen::default();
+    let app = window(&seen);
+    assert!(app.is_some());
+    let Some(app) = app else { return };
+    assert!(app.show().is_ok());
+    settle();
+    let nav = Nav::install(&app);
+    let back = || {
+        nav.back(&app);
+        settle();
+    };
+    let go = |page| {
+        app.set_page(page);
+        settle();
+    };
+    let weak = app.as_weak();
+    app.global::<ToolsState>().on_close_panel(move || {
+        if let Some(app) = weak.upgrade() {
+            app.global::<ToolsState>().set_active_panel("".into());
+        }
+    });
+    let weak = app.as_weak();
+    app.global::<HistoryState>().on_close_preview(move || {
+        if let Some(app) = weak.upgrade() {
+            app.global::<HistoryState>().set_preview_open(false);
+        }
+    });
+
+    go(6);
+    app.global::<ToolsState>().set_active_panel("qr".into());
+    go(3);
+    let s = app.global::<HistoryState>();
+    s.set_preview_actions(ModelRc::new(VecModel::from(vec![PreviewAction {
+        id: "open".into(),
+        label: "Open".into(),
+        icon: "open".into(),
+    }])));
+    s.set_preview_open(true);
+    settle();
+    right_click(&app, 400.0, 300.0);
+    assert_eq!(open_popups(&app), 1);
+
+    back();
+    assert_eq!(open_popups(&app), 0);
+    assert!(s.get_preview_open());
+    back();
+    assert!(!s.get_preview_open());
+    assert_eq!(app.get_page(), 3);
+    back();
+    assert_eq!(app.get_page(), 6);
+    back();
+    assert_eq!(app.get_page(), 6);
+    assert_eq!(app.global::<ToolsState>().get_active_panel(), "");
+    back();
+    assert_eq!(app.get_page(), 3);
+    back();
+    assert_eq!(app.get_page(), 3);
+    nav.forward(&app);
+    settle();
+    assert_eq!(app.get_page(), 6);
+
+    let workflows = app.global::<WorkflowsState>();
+    let dirty = Rc::new(Cell::new(true));
+    let sink = dirty.clone();
+    workflows.on_has_unsaved_edits(move || sink.get());
+    let weak = app.as_weak();
+    workflows.on_back(move || {
+        if let Some(app) = weak.upgrade() {
+            app.global::<WorkflowsState>().set_editing(false);
+        }
+    });
+    go(4);
+    workflows.set_editing(true);
+    back();
+    assert!(workflows.get_editing());
+    assert_eq!(app.get_page(), 4);
+    dirty.set(false);
+    back();
+    assert!(!workflows.get_editing());
+    assert_eq!(app.get_page(), 4);
+}
+
+fn open_popups(app: &SnaplineWindow) -> usize {
+    i_slint_core::window::WindowInner::from_pub(app.window())
+        .active_popups()
+        .len()
+}
+
+fn right_click(app: &SnaplineWindow, x: f32, y: f32) {
+    let position = slint::LogicalPosition::new(x, y);
+    let button = slint::platform::PointerEventButton::Right;
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::PointerPressed { position, button });
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::PointerReleased { position, button });
+    settle();
 }
