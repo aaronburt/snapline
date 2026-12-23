@@ -19,6 +19,22 @@ pub const RECORD_LIMIT: Pairs = &[
     ("5m", "5 min"),
     ("10m", "10 min"),
 ];
+pub const AUDIO_VOLUME: Pairs = &[
+    ("50", "50%"),
+    ("100", "100%"),
+    ("150", "150%"),
+    ("200", "200%"),
+    ("300", "300%"),
+    ("400", "400%"),
+];
+pub const CAMERA_POSITION: Pairs = &[
+    ("top_left", "Top left"),
+    ("top_right", "Top right"),
+    ("bottom_left", "Bottom left"),
+    ("bottom_right", "Bottom right"),
+];
+pub const CAMERA_SHAPE: Pairs = &[("rectangle", "Rectangle"), ("circle", "Circle")];
+pub const CAMERA_SIZE: Pairs = &[("10", "Small"), ("20", "Medium"), ("30", "Large")];
 pub const MAGNIFIER_ZOOM: Pairs = &[("2x", "2×"), ("4x", "4×"), ("8x", "8×")];
 pub const MONITOR: Pairs = &[
     ("all_monitors", "All monitors"),

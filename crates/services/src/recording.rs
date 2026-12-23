@@ -6,8 +6,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use snapline_core::actions::ActionId;
 use snapline_core::ffmpeg_args::{
-    AudioPipe, FfmpegCommand, GifFrameRate, GifMaxWidth, GifSettings, VideoEncoder, VideoFormat,
-    VideoFrameRate, VideoQuality,
+    AudioPipe, CameraCorner, CameraOverlay, FfmpegCommand, GifFrameRate, GifMaxWidth, GifSettings,
+    VideoEncoder, VideoFormat, VideoFrameRate, VideoQuality,
 };
 use snapline_core::geometry::Rect;
 use snapline_core::ids::WindowId;
@@ -43,6 +43,8 @@ pub const TICK: Duration = Duration::from_secs(1);
 pub const TEMP_FOLDER: &str = "snapline";
 pub const LAST_REGION_KEY: &str = "last_record_region";
 pub const DEFAULT_MICROPHONE: &str = "Default microphone";
+pub const DEFAULT_SPEAKERS: &str = "Default speakers";
+pub const DEFAULT_CAMERA: &str = "Default camera";
 pub const RECORDING_TITLE: &str = "Recording";
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -177,16 +179,22 @@ pub struct ControlsRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioOptions {
     pub system: bool,
+    pub system_device: String,
+    pub system_volume: u16,
     pub microphone: bool,
     pub microphone_device: String,
+    pub microphone_volume: u16,
 }
 
 impl Default for AudioOptions {
     fn default() -> Self {
         Self {
             system: false,
+            system_device: DEFAULT_SPEAKERS.to_owned(),
+            system_volume: 100,
             microphone: false,
             microphone_device: DEFAULT_MICROPHONE.to_owned(),
+            microphone_volume: 100,
         }
     }
 }
@@ -365,6 +373,9 @@ pub trait AudioPort: Send + Sync {
 
 pub trait MediaPort: Send + Sync {
     fn first_frame(&self, video: &Path, ffmpeg: &Path) -> Result<Image, RecordError>;
+    fn camera_device(&self, _wanted: &str) -> Option<String> {
+        None
+    }
 }
 
 pub trait RecordingStore: Send + Sync {
@@ -735,6 +746,21 @@ pub fn record_last_region(
     }
 }
 
+fn camera_overlay(capture: &snapline_store::settings::capture::Capture) -> Option<CameraOverlay> {
+    use snapline_store::settings::capture::{CameraPosition, CameraShape};
+    capture.record_camera.then(|| CameraOverlay {
+        device: capture.camera_device.clone(),
+        corner: match capture.camera_position {
+            CameraPosition::TopLeft => CameraCorner::TopLeft,
+            CameraPosition::TopRight => CameraCorner::TopRight,
+            CameraPosition::BottomLeft => CameraCorner::BottomLeft,
+            CameraPosition::BottomRight => CameraCorner::BottomRight,
+        },
+        circle: capture.camera_shape == CameraShape::Circle,
+        width_percent: capture.camera_size.percent(),
+    })
+}
+
 fn pick_options(capture: &Capture) -> PickOptions {
     PickOptions {
         magnifier: capture.magnifier,
@@ -762,12 +788,16 @@ fn session_settings(settings: &Settings, paths: &Paths) -> SessionSettings {
         gif: gif_settings(settings),
         border: settings.capture.recording_border,
         cursor: settings.capture.record_cursor,
+        camera: camera_overlay(&settings.capture),
         delay_seconds: delay_seconds(settings.capture.record_delay),
         limit_ms: settings.capture.record_limit.millis(),
         audio: AudioOptions {
             system: settings.capture.record_system_audio,
+            system_device: settings.capture.system_audio_device.clone(),
+            system_volume: settings.capture.system_audio_volume.percent(),
             microphone: settings.capture.record_microphone,
             microphone_device: settings.capture.microphone_device.clone(),
+            microphone_volume: settings.capture.microphone_volume.percent(),
         },
         theme: OverlayTheme::Dark,
     }

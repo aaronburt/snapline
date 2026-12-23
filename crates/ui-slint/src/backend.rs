@@ -6,8 +6,13 @@ use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, ImageEncoder, ImageFormat as RustImageFormat, RgbImage, RgbaImage};
 use serde_json::{Map, Value};
 use slint::{Rgba8Pixel, SharedPixelBuffer};
-use snapline_core::image::{Image, ImageFormat};
+use snapline_core::effects::{Effect, NoResources, Preset, Resize, ResizeMode, Resources as _};
+use std::path::{Path, PathBuf};
+
+use snapline_core::image::Image;
+use snapline_core::image::ImageFormat;
 use snapline_core::ports::{CodecError, ImageCodec, SecretStore};
+use snapline_core::workflow::Step;
 use snapline_services::destinations::Registry;
 use snapline_services::dto::app::{AppReq, AppResp};
 use snapline_services::dto::history::{
@@ -21,7 +26,9 @@ use snapline_services::dto::upload::{
     UploadState,
 };
 use snapline_services::dto::workflow::{WorkflowReq, WorkflowResp};
+use snapline_services::sxie::{self, Imported};
 use snapline_services::uploads::{retry_policy, DestinationSource, UploaderThread};
+use snapline_services::workflows::ServiceEffects;
 use snapline_services::{ServiceError, Services};
 use snapline_store::history::HistoryRepo;
 use snapline_store::io::Paths;
@@ -283,6 +290,92 @@ impl Backend {
         self.host
             .update_settings(&self.services, patch)
             .map_err(anyhow::Error::msg)
+    }
+
+    pub fn effects(&self) -> ServiceEffects {
+        ServiceEffects::new(self.services.clone(), self.host.text_renderer())
+    }
+
+    pub fn presets(&self) -> anyhow::Result<Vec<Preset>> {
+        Ok(self.services.settings_snapshot()?.effects.presets)
+    }
+
+    pub fn save_presets(&self, presets: &[Preset]) -> anyhow::Result<()> {
+        self.update(serde_json::json!({ "effects": { "presets": presets } }))?;
+        Ok(())
+    }
+
+    pub fn rename_preset(&self, old: &str, new: &str) -> anyhow::Result<Vec<Preset>> {
+        let settings = self.services.settings_snapshot()?;
+        let mut presets = settings.effects.presets;
+        for preset in &mut presets {
+            if preset.name == old {
+                new.clone_into(&mut preset.name);
+            }
+        }
+        let mut workflows = settings.workflows.list;
+        for step in workflows.iter_mut().flat_map(|w| &mut w.steps) {
+            if let Step::Effects { preset } = step {
+                if preset == old {
+                    new.clone_into(preset);
+                }
+            }
+        }
+        let mut patch = serde_json::json!({ "effects": { "presets": &presets } });
+        if !workflows.is_empty() {
+            patch["workflows"] = serde_json::json!({ "list": workflows });
+        }
+        self.update(patch)?;
+        Ok(presets)
+    }
+
+    pub fn pick_image(&self) -> Option<PathBuf> {
+        self.host.pick_image()
+    }
+
+    pub fn pick_effect_preset(&self) -> Option<PathBuf> {
+        self.host.pick_effect_preset()
+    }
+
+    pub fn import_preset(&self, path: &Path) -> anyhow::Result<(Vec<Preset>, Imported)> {
+        let assets = self.services.paths()?.data_dir.join("effects");
+        let mut imported = sxie::import_file(path, &assets)?;
+        let mut presets = self.presets()?;
+        let wanted = imported.preset.name.clone();
+        let mut number = 2;
+        while presets.iter().any(|p| p.name == imported.preset.name) {
+            imported.preset.name = format!("{wanted} {number}");
+            number += 1;
+        }
+        presets.push(imported.preset.clone());
+        self.save_presets(&presets)?;
+        Ok((presets, imported))
+    }
+
+    pub fn pick_path(&self, key: &str) -> Option<PathBuf> {
+        if key == "folder" {
+            self.host.browse_folder(None).map(PathBuf::from)
+        } else {
+            self.host.pick_image()
+        }
+    }
+
+    pub fn sample_from(&self, path: &Path) -> anyhow::Result<Image> {
+        let image = self.effects().image(&path.to_string_lossy())?;
+        let preset = Preset {
+            name: String::new(),
+            effects: vec![Effect::Resize(Resize {
+                width: 480,
+                height: 0,
+                mode: ResizeMode::IfBigger,
+            })
+            .into()],
+        };
+        Ok(preset.apply(image, &NoResources)?)
+    }
+
+    pub fn apply_preset_to_file(&self, preset: &Preset, path: &Path) -> anyhow::Result<PathBuf> {
+        Ok(self.effects().apply_to_file(preset, path)?)
     }
 
     pub fn pick_ffmpeg(&self) -> anyhow::Result<()> {

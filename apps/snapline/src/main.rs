@@ -37,7 +37,7 @@ use snapline_core::geometry::{Point, Px};
 use snapline_core::hotkey_plan::{Blocked, Owner};
 use snapline_core::image::Image;
 use snapline_core::ports::{MagnifierZoom, Notice, Notifier, OverlayTheme, ScreenCapture};
-use snapline_core::workflow::{DesktopPort, WorkflowError};
+use snapline_core::workflow::{DesktopPort, TaskChoice, WorkflowError};
 use snapline_services::capture::{CaptureContext, CaptureService, Countdown, LastRegion};
 use snapline_services::dto::record::RecordStateDto;
 use snapline_services::dto::upload::{UploadState, UploadStatus};
@@ -334,13 +334,28 @@ impl snapline_services::tools::pin::PinMenu for PinMenuImpl {
     }
 }
 
-#[derive(Default)]
 struct DesktopImpl {
+    shell: Shell,
     pins: EditorPinImpl,
 }
 
 fn failed(error: impl std::fmt::Display) -> WorkflowError {
     WorkflowError::Failed(error.to_string())
+}
+
+impl DesktopImpl {
+    fn new(shell: Shell) -> Self {
+        Self {
+            shell,
+            pins: EditorPinImpl::default(),
+        }
+    }
+
+    fn ui(&self) -> Result<snapline_ui::UiHandle, WorkflowError> {
+        self.shell
+            .ui()
+            .ok_or_else(|| failed("SnapLine could not open its window."))
+    }
 }
 
 impl DesktopPort for DesktopImpl {
@@ -437,6 +452,24 @@ impl DesktopPort for DesktopImpl {
         snapline_win::task_dialog::TaskDialog::new(None)
             .confirm_upload("Upload this capture?")
             .map(|choice| choice == snapline_win::task_dialog::TaskDialogChoice::Upload)
+            .map_err(failed)
+    }
+
+    fn choose_tasks(&self, tasks: &[TaskChoice]) -> Result<Option<Vec<usize>>, WorkflowError> {
+        let items = tasks
+            .iter()
+            .map(|task| (task.label.to_owned(), task.checked))
+            .collect();
+        self.ui()?.pick_tasks(items).map_err(failed)
+    }
+
+    fn show_link(&self, link: &str, copies: &[(&str, String)]) -> Result<(), WorkflowError> {
+        let copies = copies
+            .iter()
+            .map(|(label, text)| ((*label).to_owned(), text.clone()))
+            .collect();
+        self.ui()?
+            .show_link(link.to_owned(), copies)
             .map_err(failed)
     }
 
@@ -905,6 +938,7 @@ impl AudioPort for RecordingAudioImpl {
     ) -> Result<Box<dyn AudioSession>, recording::RecordError> {
         let request = AudioRequest {
             system: options.system,
+            system_id: speaker_id(&options.system_device),
             microphone: options.microphone,
             microphone_id: microphone_id(&options.microphone_device),
             format: PcmFormat::default(),
@@ -950,11 +984,31 @@ fn microphone_id(device: &str) -> Option<String> {
         .map(|candidate| candidate.id)
 }
 
+fn speaker_id(device: &str) -> Option<String> {
+    let name = device.trim();
+    if name.is_empty() || name.eq_ignore_ascii_case(recording::DEFAULT_SPEAKERS) {
+        return None;
+    }
+    AudioCapture::speakers()
+        .into_iter()
+        .find(|candidate| candidate.id == name || candidate.name.eq_ignore_ascii_case(name))
+        .map(|candidate| candidate.id)
+}
+
 static FRAME_ID: AtomicU64 = AtomicU64::new(1);
 
 struct RecordingMediaImpl;
 
 impl MediaPort for RecordingMediaImpl {
+    fn camera_device(&self, wanted: &str) -> Option<String> {
+        let mut cameras = snapline_win::camera::cameras().into_iter();
+        if wanted == recording::DEFAULT_CAMERA {
+            cameras.next()
+        } else {
+            cameras.find(|name| name == wanted)
+        }
+    }
+
     fn first_frame(
         &self,
         video: &std::path::Path,
@@ -1121,12 +1175,32 @@ impl snapline_services::clipboard_upload::ConfirmHost for ClipboardConfirm {
     }
 }
 
+#[derive(Default)]
+struct HighlighterImpl(Mutex<Option<snapline_overlay::mouse_highlighter::MouseHighlighter>>);
+
+impl snapline_services::tools::highlighter::HighlighterPort for HighlighterImpl {
+    fn toggle(&self) -> Result<bool, String> {
+        let mut running = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        if running.take().is_some() {
+            return Ok(false);
+        }
+        *running = Some(
+            snapline_overlay::mouse_highlighter::MouseHighlighter::start()
+                .map_err(|error| error.to_string())?,
+        );
+        Ok(true)
+    }
+}
+
 fn forward_input(shell: &Shell, event: InputEvent) {
     match event {
         InputEvent::Action(action) => {
             let Some(services) = shell.services() else {
                 return;
             };
+            if slint_ui::start_screen_tool(&services, action.as_str()) {
+                return;
+            }
             let background = action.as_str().starts_with("workflow:");
             let run = move || {
                 if let Err(error) =
@@ -1187,6 +1261,7 @@ fn main() -> anyhow::Result<()> {
 
     let services =
         Services::with_paths(Paths::discover()?)?.with_file_picker(Arc::new(UploadFileDialogImpl));
+    snapline_overlay::remembered::set_file(services.paths()?.data_dir.join("editor-style.json"));
     let settings = services.settings_snapshot()?;
     let secrets: Arc<dyn snapline_core::ports::SecretStore + Send + Sync> =
         Arc::new(snapline_win::credentials::CredentialStore::new());
@@ -1271,6 +1346,7 @@ fn main() -> anyhow::Result<()> {
         pin: Arc::new(EditorPinImpl::default()),
     })?;
     snapline_services::tools::pin::install_menu(Arc::new(PinMenuImpl))?;
+    snapline_services::tools::highlighter::install(Arc::new(HighlighterImpl::default()))?;
     snapline_services::shell_actions::install_host(Arc::new(ShellHostImpl))?;
     snapline_services::tools::convert::install_backend(Arc::new(FfmpegBackendImpl));
     snapline_services::tools::convert::install_file_picker(Arc::new(VideoPickerImpl));
@@ -1291,6 +1367,7 @@ fn main() -> anyhow::Result<()> {
             Arc::new(ClipboardConfirm),
         ),
     )?;
+    let shell = Shell::new();
     let runner_clipboard: Arc<dyn snapline_core::ports::Clipboard + Send + Sync> =
         Arc::new(Clipboard::new());
     let runner_ports = snapline_services::workflows::RunnerPorts::service(
@@ -1304,7 +1381,7 @@ fn main() -> anyhow::Result<()> {
             sound: Arc::new(SoundPlayer),
             ocr: None,
             annotate: None,
-            desktop: Arc::new(DesktopImpl::default()),
+            desktop: Arc::new(DesktopImpl::new(shell.clone())),
             text_renderer: Some(Arc::new(snapline_win::text::GdiText)),
         },
     );
@@ -1312,7 +1389,6 @@ fn main() -> anyhow::Result<()> {
         snapline_services::workflows::WorkflowRunner::new(&services, runner_ports),
     )?;
 
-    let shell = Shell::new();
     gather::install(Gatherer::start(gather::QUIET, {
         let shell = shell.clone();
         move |paths| upload_gathered(&shell, paths)
@@ -1607,6 +1683,7 @@ mod recording_desktop_tests {
             quality: VideoQuality::High,
             audio: Vec::new(),
             cursor: true,
+            camera: None,
         })
         .expect("recording command");
         let mut running = RunningFfmpeg::start(command).expect("start FFmpeg");
@@ -1656,7 +1733,10 @@ mod recording_desktop_tests {
             .start(&AudioOptions {
                 system: true,
                 microphone: false,
+                system_device: recording::DEFAULT_SPEAKERS.to_owned(),
+                system_volume: 100,
                 microphone_device: recording::DEFAULT_MICROPHONE.to_owned(),
+                microphone_volume: 100,
             })
             .expect("loopback audio");
         assert_eq!(session.pipes().len(), 1);

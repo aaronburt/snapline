@@ -4,9 +4,13 @@ use thiserror::Error;
 use time::OffsetDateTime;
 
 use crate::image::Image;
+use crate::link_format::LinkFormat;
 use crate::ports::{Notice, SoundId};
 
-use super::{Step, UploadId, Violation, Workflow, WorkflowError, WorkflowId, WorkflowPorts};
+use super::{
+    choose, Step, TaskChoice, UploadId, Violation, Workflow, WorkflowError, WorkflowId,
+    WorkflowPorts,
+};
 
 pub struct SaveRequest<'a> {
     pub image: Option<&'a Image>,
@@ -70,6 +74,7 @@ pub struct RunContext {
     pub save_as_cancelled: bool,
     pub qr_not_found: bool,
     pub upload_declined: bool,
+    pub chosen_steps: Option<Vec<Step>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,13 +164,33 @@ pub fn run(
     let mut chosen: Vec<Step> = Vec::new();
     let mut explicit = false;
     let mut failed: Option<RunErrorKind> = None;
-    for (index, step) in workflow.steps.iter().enumerate() {
+    let mut current = workflow.clone();
+    let mut next = 0;
+    while next < current.steps.len() {
+        let index = next;
+        next += 1;
+        let step = current.steps[index].clone();
+        let step = &step;
+        if *step == Step::ChooseTasks && !explicit {
+            match choose_tasks(index, &current.steps, ports, context) {
+                Ok(steps) => {
+                    current.steps.truncate(index + 1);
+                    current.steps.extend(steps);
+                    context.chosen_steps = Some(current.steps.clone());
+                }
+                Err(kind) => {
+                    failed = Some(kind);
+                    break;
+                }
+            }
+            continue;
+        }
         if explicit && is_capture_output(step) {
             let steps = std::mem::take(&mut chosen);
             if let Err(kind) = run_steps(
                 index,
                 &steps,
-                workflow,
+                &current,
                 ports,
                 context,
                 &mut outcomes,
@@ -179,7 +204,7 @@ pub fn run(
         if let Err(kind) = run_steps(
             index,
             std::slice::from_ref(step),
-            workflow,
+            &current,
             ports,
             context,
             &mut outcomes,
@@ -192,7 +217,7 @@ pub fn run(
             if let Some(mut steps) = steps_for_action(action) {
                 if steps.iter().any(|step| matches!(step, Step::Upload { .. })) {
                     steps.extend(
-                        workflow
+                        current
                             .steps
                             .iter()
                             .filter(|step| matches!(step, Step::CopyLink { .. }))
@@ -208,9 +233,9 @@ pub fn run(
     if failed.is_none() && !chosen.is_empty() {
         let steps = std::mem::take(&mut chosen);
         if let Err(kind) = run_steps(
-            workflow.steps.len(),
+            current.steps.len(),
             &steps,
-            workflow,
+            &current,
             ports,
             context,
             &mut outcomes,
@@ -319,11 +344,15 @@ pub fn resume_after_upload(
         context.file_name = uploaded.file_name;
     }
     let mut outcomes = Vec::new();
-    for (index, step) in workflow.steps.iter().enumerate() {
+    let mut current = workflow.clone();
+    if let Some(steps) = &context.chosen_steps {
+        current.steps.clone_from(steps);
+    }
+    for (index, step) in current.steps.iter().enumerate() {
         if !step.follows_upload() {
             continue;
         }
-        match execute_step(index, step, workflow, ports, context) {
+        match execute_step(index, step, &current, ports, context) {
             Ok(status) => outcomes.push(StepOutcome {
                 index,
                 step: step.clone(),
@@ -658,6 +687,22 @@ fn execute_step(
                 .run_program(program.trim().trim_matches('"'), &args)
                 .map_err(|error| port_error(index, step, error))
         }),
+        Step::ChooseTasks => Ok(StepStatus::Done),
+        Step::ShowLinkWindow => with_link(index, step, context, |link, context| {
+            let file_name = context.file_name.as_deref().unwrap_or("");
+            let page = context.page_link.as_deref();
+            let copies = [
+                ("Copy link", LinkFormat::Direct),
+                ("Markdown", LinkFormat::Markdown),
+                ("HTML", LinkFormat::Html),
+                ("BBCode", LinkFormat::Bbcode),
+            ]
+            .map(|(label, format)| (label, format.format(link, file_name, page)));
+            ports
+                .desktop
+                .show_link(link, &copies)
+                .map_err(|error| port_error(index, step, error))
+        }),
         Step::ConfirmUpload => {
             if context.explicit_capture_output {
                 return Ok(StepStatus::Done);
@@ -702,6 +747,35 @@ fn execute_step(
             })
         }
     }
+}
+
+fn choose_tasks(
+    index: usize,
+    steps: &[Step],
+    ports: &WorkflowPorts<'_>,
+    context: &RunContext,
+) -> Result<Vec<Step>, RunErrorKind> {
+    let step = &Step::ChooseTasks;
+    let candidates = choose::candidates(&steps[index + 1..], context.image.is_some());
+    let choices: Vec<TaskChoice> = candidates
+        .iter()
+        .map(|(step, checked)| TaskChoice {
+            label: step.label(),
+            checked: *checked,
+        })
+        .collect();
+    let picked = ports
+        .desktop
+        .choose_tasks(&choices)
+        .map_err(|error| port_error(index, step, error))?
+        .ok_or(RunErrorKind::Cancelled { step: step.label() })?;
+    let chosen = candidates
+        .into_iter()
+        .enumerate()
+        .filter(|(position, _)| picked.contains(position))
+        .map(|(_, (step, _))| step)
+        .collect();
+    Ok(choose::complete(&steps[..=index], chosen))
 }
 
 fn thumbnail_path(saved: &Path) -> PathBuf {
@@ -910,6 +984,7 @@ mod tests {
         next_upload: Cell<u64>,
         desktop_log: RefCell<Vec<String>>,
         save_as_choice: RefCell<Option<PathBuf>>,
+        pick: RefCell<Option<Vec<&'static str>>>,
     }
 
     impl Fake {
@@ -945,6 +1020,7 @@ mod tests {
                 next_upload: Cell::new(7),
                 desktop_log: RefCell::new(Vec::new()),
                 save_as_choice: RefCell::new(Some(PathBuf::from("/chosen/shot.png"))),
+                pick: RefCell::new(None),
             }
         }
 
@@ -1174,6 +1250,24 @@ mod tests {
         fn confirm_upload(&self) -> Result<bool, WorkflowError> {
             self.desktop_log.borrow_mut().push("confirm".to_string());
             Ok(false)
+        }
+
+        fn choose_tasks(&self, tasks: &[TaskChoice]) -> Result<Option<Vec<usize>>, WorkflowError> {
+            Ok(self.pick.borrow().as_ref().map(|labels| {
+                tasks
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, task)| labels.contains(&task.label))
+                    .map(|(position, _)| position)
+                    .collect()
+            }))
+        }
+
+        fn show_link(&self, link: &str, copies: &[(&str, String)]) -> Result<(), WorkflowError> {
+            self.desktop_log
+                .borrow_mut()
+                .push(format!("window {link} {}", copies.len()));
+            Ok(())
         }
     }
 
@@ -2079,5 +2173,52 @@ mod tests {
             thumbnail_path(Path::new("/shots/a.jpg")),
             PathBuf::from("/shots/a-thumbnail.png")
         );
+    }
+
+    #[test]
+    fn the_picked_tasks_replace_the_later_steps() {
+        let fake = Fake::new();
+        fake.pick
+            .replace(Some(vec!["Pin to screen", "Show link window"]));
+        let workflow = flow(
+            "Pick",
+            vec![
+                capture(CaptureKind::Region),
+                Step::ChooseTasks,
+                Step::PlaySound,
+            ],
+        );
+        let mut context = RunContext::default();
+        let report = run(&workflow, &fake.ports(), &mut context).expect("run");
+        assert!(fake.sounds.borrow().is_empty());
+        assert_eq!(*fake.desktop_log.borrow(), vec!["pin"]);
+        let upload_id = report.upload_id.expect("upload").get();
+        resume_after_upload(&workflow, &fake.ports(), &mut context, uploaded(upload_id))
+            .expect("resume");
+        assert_eq!(
+            fake.desktop_log.borrow().last().map(String::as_str),
+            Some("window https://example.com/a.png 4")
+        );
+    }
+
+    #[test]
+    fn closing_the_picker_cancels_the_run() {
+        let fake = Fake::new();
+        let workflow = flow(
+            "Pick",
+            vec![
+                capture(CaptureKind::Region),
+                Step::ChooseTasks,
+                Step::PlaySound,
+            ],
+        );
+        let error = run(&workflow, &fake.ports(), &mut RunContext::default()).expect_err("cancel");
+        assert_eq!(
+            error.kind,
+            RunErrorKind::Cancelled {
+                step: "Choose tasks"
+            }
+        );
+        assert!(fake.sounds.borrow().is_empty());
     }
 }

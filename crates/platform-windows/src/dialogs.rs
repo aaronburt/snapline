@@ -129,6 +129,22 @@ pub fn pick_ffmpeg() -> Result<Option<PathBuf>, DialogError> {
 }
 
 pub fn pick_sxcu() -> Result<Option<PathBuf>, DialogError> {
+    pick_typed(
+        "Choose a ShareX .sxcu file",
+        "ShareX custom uploader (*.sxcu)",
+        "*.sxcu",
+    )
+}
+
+pub fn pick_effect_preset() -> Result<Option<PathBuf>, DialogError> {
+    pick_typed(
+        "Choose a ShareX .sxie file",
+        "ShareX image effect preset (*.sxie)",
+        "*.sxie",
+    )
+}
+
+fn pick_typed(title: &str, filter_name: &str, spec: &str) -> Result<Option<PathBuf>, DialogError> {
     let _com = Com::start().map_err(DialogError::FilesOpen)?;
     let dialog: IFileOpenDialog =
         // SAFETY: FileOpenDialog is a registered COM class and the returned interface owns a reference.
@@ -139,14 +155,14 @@ pub fn pick_sxcu() -> Result<Option<PathBuf>, DialogError> {
     // SAFETY: the interface is live and options is a valid FILEOPENDIALOGOPTIONS value.
     unsafe { dialog.SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST) }
         .map_err(DialogError::FilesOpen)?;
-    let sxcu_name = HSTRING::from("ShareX custom uploader (*.sxcu)");
-    let sxcu_spec = HSTRING::from("*.sxcu");
+    let typed_name = HSTRING::from(filter_name);
+    let typed_spec = HSTRING::from(spec);
     let all_name = HSTRING::from("All files (*.*)");
     let all_spec = HSTRING::from("*.*");
     let filters = [
         COMDLG_FILTERSPEC {
-            pszName: PCWSTR(sxcu_name.as_ptr()),
-            pszSpec: PCWSTR(sxcu_spec.as_ptr()),
+            pszName: PCWSTR(typed_name.as_ptr()),
+            pszSpec: PCWSTR(typed_spec.as_ptr()),
         },
         COMDLG_FILTERSPEC {
             pszName: PCWSTR(all_name.as_ptr()),
@@ -156,8 +172,7 @@ pub fn pick_sxcu() -> Result<Option<PathBuf>, DialogError> {
     // SAFETY: `filters` and the four backing HSTRINGs outlive the call on the live interface.
     unsafe { dialog.SetFileTypes(&filters) }.map_err(DialogError::FilesOpen)?;
     // SAFETY: the title string outlives the call and the interface is live.
-    unsafe { dialog.SetTitle(&HSTRING::from("Choose a ShareX .sxcu file")) }
-        .map_err(DialogError::FilesOpen)?;
+    unsafe { dialog.SetTitle(&HSTRING::from(title)) }.map_err(DialogError::FilesOpen)?;
     // SAFETY: the dialog is shown with no owner window, so no parent handle is borrowed.
     match unsafe { dialog.Show(None) } {
         Ok(()) => {}

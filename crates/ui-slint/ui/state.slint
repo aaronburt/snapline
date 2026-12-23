@@ -81,11 +81,25 @@ export global SettingsState {
     in-out property <string> video-format;
     in-out property <bool> record-cursor: true;
     in-out property <string> record-delay;
+    in-out property <bool> record-camera: false;
+    in-out property <string> camera-device;
+    in-out property <[string]> camera-options;
+    in-out property <string> camera-position;
+    in-out property <[string]> camera-position-options;
+    in-out property <string> camera-shape;
+    in-out property <[string]> camera-shape-options;
+    in-out property <string> camera-size;
+    in-out property <[string]> camera-size-options;
     in-out property <string> record-limit;
+    in-out property <string> system-audio-volume;
+    in-out property <string> microphone-volume;
+    in-out property <[string]> audio-volume-options;
     in-out property <[string]> record-limit-options;
     in-out property <string> frame-rate;
     in-out property <string> quality;
     in-out property <bool> system-audio: true;
+    in-out property <string> system-audio-device;
+    in-out property <[string]> speaker-options;
     in-out property <bool> microphone: false;
     in-out property <string> microphone-device;
     in-out property <[string]> microphone-options;
@@ -245,6 +259,8 @@ export global DestinationForm {
     in-out property <[FormHeaderData]> parameters;
     in-out property <[FormHeaderData]> arguments;
     in-out property <string> request-data;
+    in-out property <bool> text-only: false;
+    in-out property <bool> shortener-only: false;
 
     callback save-destination();
     callback test-destination();
@@ -515,12 +531,6 @@ export struct ConvertHistoryItem {
     meta: string,
 }
 
-export struct HashRow {
-    name: string,
-    value: string,
-    matched: bool,
-}
-
 export struct FieldRow {
     name: string,
     value: string,
@@ -590,19 +600,6 @@ export global ToolsState {
     callback auto-start();
     callback auto-stop();
 
-    in-out property <string> hash-file-label: "No file chosen";
-    in-out property <[HashRow]> hash-rows;
-    in-out property <string> hash-expected;
-    in-out property <string> hash-verdict;
-    in-out property <bool> hash-verdict-ok: false;
-    in-out property <bool> hash-busy: false;
-    in-out property <string> hash-error;
-    in-out property <string> hash-notice;
-
-    callback hash-pick-file();
-    callback hash-expected-edited(string);
-    callback hash-copy(string);
-
     in-out property <bool> image-tool-busy: false;
     in-out property <string> split-rows: "2";
     in-out property <string> split-columns: "2";
@@ -612,6 +609,10 @@ export global ToolsState {
     in-out property <string> thumbnail-height: "200";
     in-out property <string> thumbnail-status;
     in-out property <string> thumbnail-error;
+    in-out property <string> sheet-rows: "3";
+    in-out property <string> sheet-columns: "3";
+    in-out property <string> sheet-status;
+    in-out property <string> sheet-error;
     in-out property <bool> index-busy: false;
     in-out property <string> index-format: "Text";
     in-out property <string> index-folder: "No folder chosen";
@@ -621,6 +622,7 @@ export global ToolsState {
 
     callback split-run();
     callback thumbnail-run();
+    callback sheet-run();
     callback index-choose();
     callback index-ready();
     callback index-format-picked(string);
@@ -695,4 +697,46 @@ export global ToolsState {
     callback convert-cancel();
     callback convert-open-result();
     callback convert-show-in-history();
+}
+
+export struct EffectRowData {
+    label: string,
+    enabled: bool,
+}
+
+export struct EffectFieldData {
+    key: string,
+    label: string,
+    kind: string,
+    value: string,
+    checked: bool,
+    choices: [string],
+}
+
+export global EffectsState {
+    in-out property <[string]> presets;
+    in-out property <string> preset;
+    in-out property <string> preset-name;
+    in-out property <[EffectRowData]> effects;
+    in-out property <int> selected: -1;
+    in-out property <string> selected-label;
+    in-out property <[EffectFieldData]> fields;
+    in-out property <[string]> add-choices;
+    in-out property <image> preview;
+    in-out property <string> message;
+    callback choose-preset(string);
+    callback add-preset();
+    callback duplicate-preset();
+    callback delete-preset();
+    callback rename-preset(string);
+    callback add-effect(string);
+    callback toggle-effect(int, bool);
+    callback move-effect(int, int);
+    callback remove-effect(int);
+    callback select-effect(int);
+    callback set-field(string, string);
+    callback browse(string);
+    callback apply-file();
+    callback import-preset();
+    callback choose-sample();
 }

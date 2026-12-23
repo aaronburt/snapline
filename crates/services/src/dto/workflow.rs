@@ -96,6 +96,8 @@ pub enum CaptureStepKindDto {
     Screen,
     LastRegion,
     MultiRegion,
+    Ellipse,
+    Freehand,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -163,6 +165,8 @@ pub enum StepDto {
         width: u32,
     },
     ConfirmUpload,
+    ChooseTasks,
+    ShowLinkWindow,
 }
 
 impl From<CaptureKind> for CaptureStepKindDto {
@@ -173,6 +177,8 @@ impl From<CaptureKind> for CaptureStepKindDto {
             CaptureKind::Screen => Self::Screen,
             CaptureKind::LastRegion => Self::LastRegion,
             CaptureKind::MultiRegion => Self::MultiRegion,
+            CaptureKind::Ellipse => Self::Ellipse,
+            CaptureKind::Freehand => Self::Freehand,
         }
     }
 }
@@ -185,6 +191,8 @@ impl From<CaptureStepKindDto> for CaptureKind {
             CaptureStepKindDto::Screen => Self::Screen,
             CaptureStepKindDto::LastRegion => Self::LastRegion,
             CaptureStepKindDto::MultiRegion => Self::MultiRegion,
+            CaptureStepKindDto::Ellipse => Self::Ellipse,
+            CaptureStepKindDto::Freehand => Self::Freehand,
         }
     }
 }
@@ -268,6 +276,8 @@ impl From<Step> for StepDto {
             Step::RunProgram { program, args } => Self::RunProgram { program, args },
             Step::SaveThumbnail { width } => Self::SaveThumbnail { width },
             Step::ConfirmUpload => Self::ConfirmUpload,
+            Step::ChooseTasks => Self::ChooseTasks,
+            Step::ShowLinkWindow => Self::ShowLinkWindow,
         }
     }
 }
@@ -307,6 +317,8 @@ impl From<StepDto> for Step {
             StepDto::RunProgram { program, args } => Self::RunProgram { program, args },
             StepDto::SaveThumbnail { width } => Self::SaveThumbnail { width },
             StepDto::ConfirmUpload => Self::ConfirmUpload,
+            StepDto::ChooseTasks => Self::ChooseTasks,
+            StepDto::ShowLinkWindow => Self::ShowLinkWindow,
         }
     }
 }
@@ -429,6 +441,8 @@ mod tests {
             },
             Step::SaveThumbnail { width: 400 },
             Step::ConfirmUpload,
+            Step::ChooseTasks,
+            Step::ShowLinkWindow,
         ];
         for step in steps {
             let dto = StepDto::from(step.clone());

@@ -1,17 +1,20 @@
 use std::ffi::c_void;
 use std::path::Path;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use serde_json::Value;
 use snapline_core::actions::ActionId;
 use snapline_core::colour::ColourFormat;
+use snapline_core::effects::TextRenderer;
 use snapline_core::geometry::{Point, Px, Rect};
 use snapline_core::image::Image;
 use snapline_core::ports::{
     FrozenDesktop, FrozenMonitor, Notice, OverlayTheme, ScreenCapture as _,
 };
 use snapline_services::dto::settings::{SettingsDto, SettingsResp};
-use snapline_services::recording::DEFAULT_MICROPHONE;
+use snapline_services::recording::{DEFAULT_CAMERA, DEFAULT_MICROPHONE, DEFAULT_SPEAKERS};
 use snapline_services::tools::ocr::{OcrRequest, OcrTool};
 use snapline_services::tools::ruler::{RulerHost, RulerHostError, RulerSelection, RulerToolError};
 use snapline_services::{ServiceError, Services};
@@ -37,6 +40,31 @@ impl WindowsHost {
             notifier.toast(Notice::new(title, body));
         }
     }
+}
+
+const SCREEN_TOOLS: [&str; 3] = ["tool_colour", "tool_ruler", "tool_ocr"];
+
+static SCREEN_TOOL_OPEN: AtomicBool = AtomicBool::new(false);
+
+pub fn start_screen_tool(services: &Services, action: &str) -> bool {
+    if !SCREEN_TOOLS.contains(&action) {
+        return false;
+    }
+    if SCREEN_TOOL_OPEN.swap(true, Ordering::SeqCst) {
+        return true;
+    }
+    let host = WindowsHost {
+        services: services.clone(),
+    };
+    let action = action.to_owned();
+    std::thread::spawn(move || {
+        if let Err(error) = host.run_action(&action) {
+            tracing::warn!(%action, %error, "a screen tool failed");
+            host.report_error("SnapLine", &error);
+        }
+        SCREEN_TOOL_OPEN.store(false, Ordering::SeqCst);
+    });
+    true
 }
 
 struct WinRulerHost;
@@ -76,6 +104,30 @@ impl Host for WindowsHost {
                 None
             }
         }
+    }
+
+    fn pick_image(&self) -> Option<PathBuf> {
+        match snapline_win::image_dialog::pick_images() {
+            Ok(paths) => paths.into_iter().next(),
+            Err(error) => {
+                tracing::error!(%error, "image dialog failed");
+                None
+            }
+        }
+    }
+
+    fn pick_effect_preset(&self) -> Option<PathBuf> {
+        match snapline_win::dialogs::pick_effect_preset() {
+            Ok(path) => path,
+            Err(error) => {
+                tracing::error!(%error, "preset dialog failed");
+                None
+            }
+        }
+    }
+
+    fn text_renderer(&self) -> Option<Arc<dyn TextRenderer>> {
+        Some(Arc::new(snapline_win::text::GdiText))
     }
 
     fn clipboard_contents(&self) -> Result<ClipboardView, String> {
@@ -137,6 +189,7 @@ impl Host for WindowsHost {
             .freeze_all()
             .map_err(|error| error.to_string())?;
         let request = snapline_overlay::SelectRequest {
+            shape: Default::default(),
             desktop: desktop.clone(),
             annotate: false,
             upload_on_finish: false,
@@ -287,6 +340,27 @@ impl Host for WindowsHost {
                 primary: monitor.primary,
             })
             .collect()
+    }
+
+    fn cameras(&self) -> Vec<String> {
+        let mut out = vec![DEFAULT_CAMERA.to_owned()];
+        for name in snapline_win::camera::cameras() {
+            if !out.contains(&name) {
+                out.push(name);
+            }
+        }
+        out
+    }
+
+    fn speakers(&self) -> Vec<String> {
+        let mut out = vec![DEFAULT_SPEAKERS.to_owned()];
+        for device in snapline_win::audio::AudioCapture::speakers() {
+            let name = device.name.trim();
+            if !name.is_empty() && !out.iter().any(|existing| existing == name) {
+                out.push(name.to_owned());
+            }
+        }
+        out
     }
 
     fn microphones(&self) -> Vec<String> {

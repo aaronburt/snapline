@@ -17,6 +17,7 @@ use crate::history::{HistoryHandle, ThumbCache};
 use crate::host::Host;
 use crate::{tools, SnaplineWindow, Tokens, ToolsState, WorkflowsState};
 
+const UI_THREAD: &str = "snapline-ui";
 const TRIM_DELAY: Duration = Duration::from_secs(1);
 
 thread_local! {
@@ -41,7 +42,7 @@ impl std::fmt::Debug for UiHandle {
 pub fn start(services: Services, host: Arc<dyn Host>) -> Result<UiHandle, String> {
     let (ready, wait) = mpsc::channel::<Result<(), String>>();
     std::thread::Builder::new()
-        .name("snapline-ui".to_owned())
+        .name(UI_THREAD.to_owned())
         .spawn(move || {
             let selected = slint::BackendSelector::new()
                 .backend_name("winit".into())
@@ -98,6 +99,27 @@ impl UiHandle {
                 apply_hwnd_theme(window.window(), host.as_ref(), light);
             });
         });
+    }
+
+    pub fn pick_tasks(&self, tasks: Vec<(String, bool)>) -> Result<Option<Vec<usize>>, String> {
+        if std::thread::current().name() == Some(UI_THREAD) {
+            return Err("Tasks cannot be chosen from inside the window.".to_owned());
+        }
+        let (reply, picked) = mpsc::channel();
+        let light = self.host.is_light();
+        slint::invoke_from_event_loop(move || crate::dialogs::pick_tasks(tasks, light, reply))
+            .map_err(|error| error.to_string())?;
+        picked.recv().unwrap_or(Ok(None))
+    }
+
+    pub fn show_link(&self, link: String, copies: Vec<(String, String)>) -> Result<(), String> {
+        let host = self.host.clone();
+        slint::invoke_from_event_loop(move || {
+            if let Err(error) = crate::dialogs::show_link(link, copies, host) {
+                tracing::error!(%error, "the link window could not be shown");
+            }
+        })
+        .map_err(|error| error.to_string())
     }
 
     pub fn emit_event(&self, event: &AppEvent) {
@@ -169,6 +191,7 @@ pub(crate) fn target(route: &str) -> (i32, Option<&str>) {
         "/history" | "" => (3, None),
         "/workflows" => (4, None),
         "/settings/uploads" => (5, None),
+        "/settings/effects" => (7, None),
         "/tools" => (6, None),
         other => match other.strip_prefix("/workflows/") {
             Some(id) => (4, Some(id)),
@@ -360,6 +383,7 @@ mod tests {
         assert_eq!(target("/workflows/new"), (4, Some("new")));
         assert_eq!(target("/workflows/wf-1?x=2#frag"), (4, Some("wf-1")));
         assert_eq!(target("/settings/uploads"), (5, None));
+        assert_eq!(target("/settings/effects"), (7, None));
         assert_eq!(target("/tools?qr=hello#top"), (6, None));
         assert_eq!(target("/tools/"), (6, None));
         assert_eq!(target("/unknown"), (0, None));

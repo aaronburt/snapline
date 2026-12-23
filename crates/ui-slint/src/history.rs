@@ -2913,6 +2913,7 @@ mod tests {
             imported_from_sxcu: false,
             uploads_files: true,
             shortens_links: false,
+            text_only: false,
             host: None,
             port: None,
             username: None,

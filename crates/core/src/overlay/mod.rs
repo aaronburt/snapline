@@ -1,8 +1,10 @@
 use serde::{Deserialize, Serialize};
 
+pub mod shape;
 pub mod snap;
 pub mod state;
 
+pub use shape::RegionShape;
 pub use snap::{SnapCandidate, SnapMode, SnapSet, SnapState};
 pub use state::{Effect, Input, Overlay, Selection, State, Tool};
 

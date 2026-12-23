@@ -4,6 +4,7 @@
 pub mod apartment;
 pub mod audio;
 pub mod autostart;
+pub mod camera;
 pub mod capture;
 pub mod clipboard;
 pub mod countdown;

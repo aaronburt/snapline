@@ -340,6 +340,7 @@ pub struct AudioPipe {
     pub sample_format: PcmSampleFormat,
     pub sample_rate: u32,
     pub channels: u16,
+    pub volume: u16,
 }
 
 impl AudioPipe {
@@ -364,6 +365,35 @@ pub struct VideoRequest {
     pub quality: VideoQuality,
     pub audio: Vec<AudioPipe>,
     pub cursor: bool,
+    pub camera: Option<CameraOverlay>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CameraCorner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    #[default]
+    BottomRight,
+}
+
+impl CameraCorner {
+    const fn position(self) -> &'static str {
+        match self {
+            Self::TopLeft => "16:16",
+            Self::TopRight => "main_w-overlay_w-16:16",
+            Self::BottomLeft => "16:main_h-overlay_h-16",
+            Self::BottomRight => "main_w-overlay_w-16:main_h-overlay_h-16",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CameraOverlay {
+    pub device: String,
+    pub corner: CameraCorner,
+    pub circle: bool,
+    pub width_percent: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -552,14 +582,46 @@ fn append_audio_inputs(
     Ok(())
 }
 
-fn audio_filter(audio: &[AudioPipe]) -> Option<(String, &'static str)> {
-    if audio.len() < 2 {
-        return None;
+fn audio_filter(audio: &[AudioPipe]) -> Option<String> {
+    let mixed = audio.len() > 1;
+    let mut chains = Vec::new();
+    let mut inputs = String::new();
+    for (index, pipe) in (1..).zip(audio) {
+        if pipe.volume == 100 {
+            inputs.push_str(&format!("[{index}:a]"));
+            continue;
+        }
+        let label = if mixed {
+            format!("a{index}")
+        } else {
+            "aout".to_owned()
+        };
+        chains.push(format!(
+            "[{index}:a]volume={}.{:02}[{label}]",
+            pipe.volume / 100,
+            pipe.volume % 100
+        ));
+        inputs.push_str(&format!("[{label}]"));
     }
-    let inputs: String = (1..=audio.len())
-        .map(|index| format!("[{index}:a]"))
-        .collect();
-    Some((format!("{inputs}amix=inputs={}[aout]", audio.len()), "aout"))
+    if mixed {
+        chains.push(format!("{inputs}amix=inputs={}[aout]", audio.len()));
+    }
+    (!chains.is_empty()).then(|| chains.join(";"))
+}
+
+fn camera_filter(camera: &CameraOverlay, input: usize, screen_width: i32) -> String {
+    let width = (screen_width.max(0) as u32 * camera.width_percent / 100).max(2) & !1;
+    let shape = if camera.circle {
+        format!(
+            "crop='min(iw,ih)':'min(iw,ih)',scale={width}:{width},format=yuva420p,geq=lum='p(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='255*lte(hypot(X-W/2,Y-H/2),W/2)'"
+        )
+    } else {
+        format!("scale={width}:-2")
+    };
+    format!(
+        "[0:v]hwdownload,format=bgra,setpts=PTS-STARTPTS[screen];[{input}:v]setpts=PTS-STARTPTS,{shape}[camera];[screen][camera]overlay={}:eof_action=pass[vout]",
+        camera.corner.position()
+    )
 }
 
 pub fn video_command(request: &VideoRequest) -> Result<FfmpegCommand, FfmpegArgsError> {
@@ -585,27 +647,39 @@ pub fn video_command(request: &VideoRequest) -> Result<FfmpegCommand, FfmpegArgs
         OsString::from(source),
     ];
     append_audio_inputs(&mut args, &request.audio)?;
-    args.push(os("-vf"));
-    args.push(os("hwdownload,format=bgra"));
-
-    if let Some((filter, _)) = audio_filter(&request.audio) {
+    let audio = audio_filter(&request.audio);
+    let filtered_audio = audio.is_some();
+    let mut graph = Vec::new();
+    if let Some(camera) = &request.camera {
+        for value in ["-f", "dshow", "-thread_queue_size", "64", "-i"] {
+            args.push(os(value));
+        }
+        args.push(OsString::from(format!("video={}", camera.device)));
+        graph.push(camera_filter(
+            camera,
+            request.audio.len() + 1,
+            request.target.bounds().width.get(),
+        ));
+    } else {
+        args.push(os("-vf"));
+        args.push(os("hwdownload,format=bgra"));
+    }
+    graph.extend(audio);
+    if !graph.is_empty() {
         args.push(os("-filter_complex"));
-        args.push(OsString::from(filter));
+        args.push(OsString::from(graph.join(";")));
     }
 
     args.push(os("-map"));
-    args.push(os("0:v:0"));
+    args.push(os(if request.camera.is_some() {
+        "[vout]"
+    } else {
+        "0:v:0"
+    }));
 
-    match request.audio.len() {
-        0 => {}
-        1 => {
-            args.push(os("-map"));
-            args.push(os("1:a:0"));
-        }
-        _ => {
-            args.push(os("-map"));
-            args.push(os("[aout]"));
-        }
+    if !request.audio.is_empty() {
+        args.push(os("-map"));
+        args.push(os(if filtered_audio { "[aout]" } else { "1:a:0" }));
     }
 
     args.push(os("-c:v"));
@@ -899,6 +973,7 @@ mod tests {
             cursor: true,
             quality: VideoQuality::High,
             audio: Vec::new(),
+            camera: None,
         }
     }
 
@@ -952,6 +1027,7 @@ mod tests {
     fn audio(source: AudioSource, index: u32) -> AudioPipe {
         AudioPipe {
             source,
+            volume: 100,
             index,
             sample_format: PcmSampleFormat::S16Le,
             sample_rate: 48_000,
@@ -1291,6 +1367,7 @@ mod tests {
             let request = VideoRequest {
                 audio: vec![AudioPipe {
                     source: AudioSource::System,
+                    volume: 100,
                     index: 0,
                     sample_format,
                     sample_rate: 48_000,
@@ -1328,6 +1405,63 @@ mod tests {
             video_command(&request),
             Err(FfmpegArgsError::InvalidAudioFormat)
         );
+    }
+
+    #[test]
+    fn the_camera_is_laid_over_the_screen() {
+        let base = video_request();
+        let width = (base.target.bounds().width.get() as u32 / 5) & !1;
+        let request = VideoRequest {
+            audio: vec![audio(AudioSource::Microphone, 0)],
+            camera: Some(CameraOverlay {
+                device: "USB Camera".to_owned(),
+                corner: CameraCorner::TopRight,
+                circle: false,
+                width_percent: 20,
+            }),
+            ..base
+        };
+        let args = strings(&command_video(&request));
+        assert!(has_pair(&args, "-i", "video=USB Camera"));
+        assert!(has_pair(&args, "-map", "[vout]"));
+        assert!(has_pair(&args, "-map", "1:a:0"));
+        assert!(!args.iter().any(|argument| argument == "-vf"));
+        assert!(args.iter().any(|argument| argument.contains(&format!(
+            "[2:v]setpts=PTS-STARTPTS,scale={width}:-2[camera]"
+        ))));
+        assert!(args
+            .iter()
+            .any(|argument| argument.contains("overlay=main_w-overlay_w-16:16")));
+    }
+
+    #[test]
+    fn audio_volume_is_applied_before_mixing() {
+        let request = VideoRequest {
+            audio: vec![
+                AudioPipe {
+                    volume: 250,
+                    ..audio(AudioSource::System, 0)
+                },
+                audio(AudioSource::Microphone, 1),
+            ],
+            ..video_request()
+        };
+        let args = strings(&command_video(&request));
+        assert!(has_pair(
+            &args,
+            "-filter_complex",
+            "[1:a]volume=2.50[a1];[a1][2:a]amix=inputs=2[aout]"
+        ));
+        let single = VideoRequest {
+            audio: vec![AudioPipe {
+                volume: 50,
+                ..audio(AudioSource::Microphone, 0)
+            }],
+            ..request
+        };
+        let args = strings(&command_video(&single));
+        assert!(has_pair(&args, "-filter_complex", "[1:a]volume=0.50[aout]"));
+        assert!(has_pair(&args, "-map", "[aout]"));
     }
 
     #[test]
