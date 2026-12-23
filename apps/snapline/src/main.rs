@@ -938,6 +938,7 @@ impl AudioPort for RecordingAudioImpl {
     ) -> Result<Box<dyn AudioSession>, recording::RecordError> {
         let request = AudioRequest {
             system: options.system,
+            system_id: speaker_id(&options.system_device),
             microphone: options.microphone,
             microphone_id: microphone_id(&options.microphone_device),
             format: PcmFormat::default(),
@@ -983,11 +984,31 @@ fn microphone_id(device: &str) -> Option<String> {
         .map(|candidate| candidate.id)
 }
 
+fn speaker_id(device: &str) -> Option<String> {
+    let name = device.trim();
+    if name.is_empty() || name.eq_ignore_ascii_case(recording::DEFAULT_SPEAKERS) {
+        return None;
+    }
+    AudioCapture::speakers()
+        .into_iter()
+        .find(|candidate| candidate.id == name || candidate.name.eq_ignore_ascii_case(name))
+        .map(|candidate| candidate.id)
+}
+
 static FRAME_ID: AtomicU64 = AtomicU64::new(1);
 
 struct RecordingMediaImpl;
 
 impl MediaPort for RecordingMediaImpl {
+    fn camera_device(&self, wanted: &str) -> Option<String> {
+        let mut cameras = snapline_win::camera::cameras().into_iter();
+        if wanted == recording::DEFAULT_CAMERA {
+            cameras.next()
+        } else {
+            cameras.find(|name| name == wanted)
+        }
+    }
+
     fn first_frame(
         &self,
         video: &std::path::Path,
@@ -1154,6 +1175,23 @@ impl snapline_services::clipboard_upload::ConfirmHost for ClipboardConfirm {
     }
 }
 
+#[derive(Default)]
+struct HighlighterImpl(Mutex<Option<snapline_overlay::mouse_highlighter::MouseHighlighter>>);
+
+impl snapline_services::tools::highlighter::HighlighterPort for HighlighterImpl {
+    fn toggle(&self) -> Result<bool, String> {
+        let mut running = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        if running.take().is_some() {
+            return Ok(false);
+        }
+        *running = Some(
+            snapline_overlay::mouse_highlighter::MouseHighlighter::start()
+                .map_err(|error| error.to_string())?,
+        );
+        Ok(true)
+    }
+}
+
 fn forward_input(shell: &Shell, event: InputEvent) {
     match event {
         InputEvent::Action(action) => {
@@ -1308,6 +1346,7 @@ fn main() -> anyhow::Result<()> {
         pin: Arc::new(EditorPinImpl::default()),
     })?;
     snapline_services::tools::pin::install_menu(Arc::new(PinMenuImpl))?;
+    snapline_services::tools::highlighter::install(Arc::new(HighlighterImpl::default()))?;
     snapline_services::shell_actions::install_host(Arc::new(ShellHostImpl))?;
     snapline_services::tools::convert::install_backend(Arc::new(FfmpegBackendImpl));
     snapline_services::tools::convert::install_file_picker(Arc::new(VideoPickerImpl));
@@ -1644,6 +1683,7 @@ mod recording_desktop_tests {
             quality: VideoQuality::High,
             audio: Vec::new(),
             cursor: true,
+            camera: None,
         })
         .expect("recording command");
         let mut running = RunningFfmpeg::start(command).expect("start FFmpeg");
@@ -1693,7 +1733,10 @@ mod recording_desktop_tests {
             .start(&AudioOptions {
                 system: true,
                 microphone: false,
+                system_device: recording::DEFAULT_SPEAKERS.to_owned(),
+                system_volume: 100,
                 microphone_device: recording::DEFAULT_MICROPHONE.to_owned(),
+                microphone_volume: 100,
             })
             .expect("loopback audio");
         assert_eq!(session.pipes().len(), 1);

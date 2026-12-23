@@ -19,6 +19,7 @@ pub mod d2d;
 pub mod hints;
 pub mod icons;
 pub mod magnifier;
+pub mod mouse_highlighter;
 pub mod picker;
 pub mod pin;
 pub mod port_impl;

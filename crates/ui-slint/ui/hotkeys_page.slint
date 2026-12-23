@@ -18,6 +18,7 @@ component HotkeyRowView inherits Rectangle {
         : root.data.owner == "record_pause" || root.data.owner == "record_stop" || root.data.owner == "record_cancel" ? Icons.record
         : root.data.owner == "tool_ocr" ? Icons.ocr
         : root.data.owner == "tool_colour" ? Icons.palette
+        : root.data.owner == "tool_highlighter" ? Icons.cursor
         : root.data.owner == "tool_ruler" ? Icons.ruler
         : root.data.owner == "upload_clipboard" ? Icons.clip : Icons.hotkeys;
     property <length> field-width: max(170px, min(354px, root.width * 0.46));
