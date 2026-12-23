@@ -25,6 +25,11 @@ export struct HotkeyRowData {
     clash: string,
 }
 
+export struct WatchFolderData {
+    path: string,
+    subfolders: bool,
+}
+
 export global SettingsState {
     in property <string> app-version: "0.0.0";
     // Manual update check: "" (idle), or the short result shown next to the button.
@@ -40,9 +45,10 @@ export global SettingsState {
     in-out property <bool> click-to-preview: true;
     in-out property <bool> notifications: true;
     in-out property <string> save-folder;
-    in-out property <[string]> watch-folders;
+    in-out property <[WatchFolderData]> watch-folders;
     callback add-watch-folder();
     callback remove-watch-folder(string);
+    callback set-watch-subfolders(string, bool);
     in-out property <string> subfolders;
     in-out property <string> image-format;
     in-out property <int> lossy-quality: 90;
@@ -735,5 +741,6 @@ export global EffectsState {
     callback set-field(string, string);
     callback browse(string);
     callback apply-file();
+    callback import-preset();
     callback choose-sample();
 }

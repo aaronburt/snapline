@@ -27,6 +27,7 @@ pub mod recording;
 pub mod saver;
 pub mod settings;
 pub mod shell_actions;
+pub mod sxie;
 pub mod text_file;
 pub mod thumbs;
 pub mod tools;
@@ -295,7 +296,10 @@ impl Services {
             || object
                 .get("general")
                 .and_then(serde_json::Value::as_object)
-                .is_some_and(|general| general.contains_key("watch_folders"))
+                .is_some_and(|general| {
+                    general.contains_key("watch_folders")
+                        || general.contains_key("watch_subfolders")
+                })
         {
             return Err(ServiceError::Invalid(
                 "Choose protected file paths with their native picker.".to_owned(),

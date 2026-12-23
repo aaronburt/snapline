@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use snapline_core::actions::ActionId;
@@ -21,6 +21,17 @@ impl LinuxHost {
 }
 
 impl Host for LinuxHost {
+    fn pick_effect_preset(&self) -> Option<PathBuf> {
+        let filter = snapline_linux::dialogs::preset_filter();
+        match snapline_linux::dialogs::pick_files("Choose a ShareX .sxie file", Some(filter)) {
+            Ok(paths) => paths.into_iter().next(),
+            Err(error) => {
+                tracing::error!(%error, "preset dialog failed");
+                None
+            }
+        }
+    }
+
     fn browse_folder(&self, current: Option<&str>) -> Option<String> {
         match snapline_linux::dialogs::pick_folder(current.map(Path::new)) {
             Ok(path) => path.map(|path| path.to_string_lossy().into_owned()),

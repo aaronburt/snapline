@@ -41,6 +41,9 @@ pub trait Host: Send + Sync {
     fn pick_image(&self) -> Option<PathBuf> {
         None
     }
+    fn pick_effect_preset(&self) -> Option<PathBuf> {
+        None
+    }
     fn text_renderer(&self) -> Option<Arc<dyn TextRenderer>> {
         None
     }

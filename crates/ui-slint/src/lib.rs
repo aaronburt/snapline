@@ -119,6 +119,21 @@ fn model(items: Vec<String>) -> ModelRc<SharedString> {
     ))
 }
 
+fn watch_folders(general: &Value) -> ModelRc<WatchFolderData> {
+    let recursive = general["watchSubfolders"].as_array();
+    let folders = general["watchFolders"].as_array();
+    ModelRc::new(VecModel::from(
+        folders
+            .into_iter()
+            .flatten()
+            .map(|folder| WatchFolderData {
+                path: string_of(folder).into(),
+                subfolders: recursive.is_some_and(|list| list.contains(folder)),
+            })
+            .collect::<Vec<_>>(),
+    ))
+}
+
 fn string_of(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_string()
 }
@@ -371,12 +386,7 @@ fn apply_settings(
     let hotkeys = &v["hotkeys"];
 
     s.set_launch_at_sign_in(bool_of(&general["launchAtSignin"]));
-    s.set_watch_folders(model(
-        general["watchFolders"]
-            .as_array()
-            .map(|folders| folders.iter().map(string_of).collect())
-            .unwrap_or_default(),
-    ));
+    s.set_watch_folders(watch_folders(general));
     s.set_explorer_menu(bool_of(&general["explorerMenu"]));
     s.set_start_minimised(bool_of(&general["startMinimised"]));
     s.set_tray_click_capture(bool_of(&general["trayClickCapture"]));
@@ -1153,6 +1163,23 @@ pub(crate) fn create_window_with_cache(
                 }
                 Err(error) => {
                     report_failure(&ui_bg, "The folder could not be removed", &error);
+                }
+            },
+        );
+    });
+    let (b, w) = (backend.clone(), weak.clone());
+    s.on_set_watch_subfolders(move |folder, enabled| {
+        let w2 = w.clone();
+        let folder = folder.to_string();
+        spawn_bg(
+            &b,
+            move |bg| bg.set_watch_subfolders(&folder, enabled),
+            move |ui_bg, result| {
+                if let Err(error) = result {
+                    report_failure(&ui_bg, "The folder could not be changed", &error);
+                }
+                if let Err(error) = reload(&w2, &ui_bg) {
+                    tracing::error!("reload failed: {error:#}");
                 }
             },
         );

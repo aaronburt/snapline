@@ -26,6 +26,7 @@ use snapline_services::dto::upload::{
     UploadState,
 };
 use snapline_services::dto::workflow::{WorkflowReq, WorkflowResp};
+use snapline_services::sxie::{self, Imported};
 use snapline_services::uploads::{retry_policy, DestinationSource, UploaderThread};
 use snapline_services::workflows::ServiceEffects;
 use snapline_services::{ServiceError, Services};
@@ -332,6 +333,25 @@ impl Backend {
         self.host.pick_image()
     }
 
+    pub fn pick_effect_preset(&self) -> Option<PathBuf> {
+        self.host.pick_effect_preset()
+    }
+
+    pub fn import_preset(&self, path: &Path) -> anyhow::Result<(Vec<Preset>, Imported)> {
+        let assets = self.services.paths()?.data_dir.join("effects");
+        let mut imported = sxie::import_file(path, &assets)?;
+        let mut presets = self.presets()?;
+        let wanted = imported.preset.name.clone();
+        let mut number = 2;
+        while presets.iter().any(|p| p.name == imported.preset.name) {
+            imported.preset.name = format!("{wanted} {number}");
+            number += 1;
+        }
+        presets.push(imported.preset.clone());
+        self.save_presets(&presets)?;
+        Ok((presets, imported))
+    }
+
     pub fn pick_path(&self, key: &str) -> Option<PathBuf> {
         if key == "folder" {
             self.host.browse_folder(None).map(PathBuf::from)
@@ -412,6 +432,14 @@ impl Backend {
 
     pub fn remove_watch_folder(&self, folder: &str) -> anyhow::Result<()> {
         Ok(snapline_services::watch::remove(&self.services, folder)?)
+    }
+
+    pub fn set_watch_subfolders(&self, folder: &str, enabled: bool) -> anyhow::Result<()> {
+        Ok(snapline_services::watch::set_subfolders(
+            &self.services,
+            folder,
+            enabled,
+        )?)
     }
 
     pub fn run_action(&self, action: &str) -> anyhow::Result<()> {
