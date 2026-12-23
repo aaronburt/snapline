@@ -200,7 +200,12 @@ pub fn set_recording(elapsed_seconds: Option<u64>) {
 const EXIT_ID: &str = "app_exit";
 
 pub fn request_exit(_shell: &Shell) {
-    main_loop::quit();
+    static EXITING: AtomicBool = AtomicBool::new(false);
+    if EXITING.swap(true, Ordering::SeqCst) {
+        main_loop::quit();
+        return;
+    }
+    snapline_services::recording::finish_before_exit(main_loop::quit);
 }
 
 pub fn run_action(shell: &Shell, action: &str) {
