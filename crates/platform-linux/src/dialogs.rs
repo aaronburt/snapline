@@ -69,6 +69,10 @@ pub fn image_filter() -> FileFilter {
         .mimetype("image/gif")
 }
 
+pub fn preset_filter() -> FileFilter {
+    FileFilter::new("ShareX image effect preset").glob("*.sxie")
+}
+
 pub fn video_filter() -> FileFilter {
     FileFilter::new("Videos")
         .mimetype("video/mp4")

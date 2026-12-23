@@ -26,6 +26,7 @@ export component EffectsPage inherits VerticalLayout {
             Button { label: "New preset"; clicked => { EffectsState.add-preset(); } }
             Button { label: "Duplicate"; disabled: EffectsState.preset == ""; clicked => { EffectsState.duplicate-preset(); } }
             Button { label: "Delete"; kind: "danger"; disabled: EffectsState.preset == ""; clicked => { EffectsState.delete-preset(); } }
+            Button { label: "Import ShareX preset…"; clicked => { EffectsState.import-preset(); } }
             Button { label: "Apply to a file…"; disabled: EffectsState.preset == ""; clicked => { EffectsState.apply-file(); } }
         }
         if EffectsState.message != "": Text { text: EffectsState.message; color: Tokens.text2; font-size: 12px; wrap: word-wrap; }
