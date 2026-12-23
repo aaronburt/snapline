@@ -656,7 +656,14 @@ mod tests {
         shared.owned = false;
         assert_eq!(
             ids(&shared),
-            ["copy-link", "open-link", "trim", "copy-path", "show-folder", "open"]
+            [
+                "copy-link",
+                "open-link",
+                "trim",
+                "copy-path",
+                "show-folder",
+                "open"
+            ]
         );
     }
 
