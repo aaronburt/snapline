@@ -36,9 +36,27 @@ pub fn add(services: &Services, folder: &Path) -> Result<(), ServiceError> {
 }
 
 pub fn remove(services: &Services, folder: &str) -> Result<(), ServiceError> {
+    set_subfolders(services, folder, false)?;
     let mut folders = services.settings_snapshot()?.general.watch_folders;
     folders.retain(|existing| existing != folder);
     store(services, &folders)
+}
+
+pub fn set_subfolders(
+    services: &Services,
+    folder: &str,
+    enabled: bool,
+) -> Result<(), ServiceError> {
+    let mut recursive = services.settings_snapshot()?.general.watch_subfolders;
+    recursive.retain(|existing| existing != folder);
+    if enabled {
+        recursive.push(folder.to_owned());
+    }
+    services
+        .apply_settings_patch(&json!({ "general": { "watch_subfolders": recursive } }))
+        .map(|_| ())?;
+    wake();
+    Ok(())
 }
 
 fn store(services: &Services, folders: &[String]) -> Result<(), ServiceError> {
@@ -93,7 +111,13 @@ fn run(services: &Services, sender: &Sender<()>, receiver: &Receiver<()>) {
 
 struct Native {
     watcher: Option<notify::RecommendedWatcher>,
-    folders: Vec<PathBuf>,
+    folders: Vec<Folder>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Folder {
+    path: PathBuf,
+    subfolders: bool,
 }
 
 impl Native {
@@ -112,20 +136,25 @@ impl Native {
         }
     }
 
-    fn follow(&mut self, wanted: &[PathBuf]) {
+    fn follow(&mut self, wanted: &[Folder]) {
         let Some(watcher) = self.watcher.as_mut() else {
             return;
         };
         self.folders.retain(|folder| {
             let keep = wanted.contains(folder);
             if !keep {
-                let _ = watcher.unwatch(folder);
+                let _ = watcher.unwatch(&folder.path);
             }
             keep
         });
         for folder in wanted {
-            if !self.folders.contains(folder) && folder.is_dir() {
-                match watcher.watch(folder, RecursiveMode::NonRecursive) {
+            if !self.folders.contains(folder) && folder.path.is_dir() {
+                let mode = if folder.subfolders {
+                    RecursiveMode::Recursive
+                } else {
+                    RecursiveMode::NonRecursive
+                };
+                match watcher.watch(&folder.path, mode) {
                     Ok(()) => self.folders.push(folder.clone()),
                     Err(error) => {
                         tracing::debug!(%error, "folder notifications failed for a watch folder");
@@ -140,11 +169,14 @@ fn tick(services: &Services, watcher: &mut Watcher, native: &mut Native) -> bool
     let Ok(settings) = services.settings_snapshot() else {
         return false;
     };
-    let folders: Vec<PathBuf> = settings
+    let folders: Vec<Folder> = settings
         .general
         .watch_folders
         .iter()
-        .map(PathBuf::from)
+        .map(|path| Folder {
+            path: PathBuf::from(path),
+            subfolders: settings.general.watch_subfolders.contains(path),
+        })
         .collect();
     native.follow(&folders);
     let ready = watcher.scan(&folders);
@@ -171,7 +203,7 @@ enum Seen {
 
 #[derive(Default)]
 struct Watcher {
-    folders: HashMap<PathBuf, HashMap<PathBuf, Seen>>,
+    folders: HashMap<Folder, HashMap<PathBuf, Seen>>,
 }
 
 impl Watcher {
@@ -182,11 +214,11 @@ impl Watcher {
             .any(|seen| matches!(seen, Seen::Settling(..)))
     }
 
-    fn scan(&mut self, folders: &[PathBuf]) -> Vec<PathBuf> {
+    fn scan(&mut self, folders: &[Folder]) -> Vec<PathBuf> {
         self.folders.retain(|folder, _| folders.contains(folder));
         let mut ready = Vec::new();
         for folder in folders {
-            let Some(files) = list(folder) else {
+            let Some(Listing { files, unreadable }) = list(folder) else {
                 continue;
             };
             let Some(seen) = self.folders.get_mut(folder) else {
@@ -194,7 +226,10 @@ impl Watcher {
                 self.folders.insert(folder.clone(), existing.collect());
                 continue;
             };
-            seen.retain(|path, _| files.iter().any(|(present, _)| present == path));
+            seen.retain(|path, _| {
+                files.iter().any(|(present, _)| present == path)
+                    || unreadable.iter().any(|folder| path.starts_with(folder))
+            });
             for (path, now) in files {
                 match seen.get(&path) {
                     Some(Seen::Done) => {}
@@ -208,46 +243,110 @@ impl Watcher {
                 }
             }
         }
+        ready.sort();
+        ready.dedup();
         ready
     }
 }
 
-fn list(folder: &Path) -> Option<Vec<(PathBuf, Seen)>> {
-    let mut files = Vec::new();
-    for entry in std::fs::read_dir(folder).ok()? {
-        let path = entry.ok()?.path();
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let unfinished = name.starts_with('.')
-            || name.starts_with('~')
-            || path.extension().is_some_and(|extension| {
-                UNFINISHED
-                    .iter()
-                    .any(|known| extension.eq_ignore_ascii_case(known))
-            });
-        if unfinished {
-            continue;
-        }
-        if let Ok(metadata) = std::fs::metadata(&path) {
-            if metadata.is_file() {
-                let now = Seen::Settling(metadata.len(), metadata.modified().ok());
-                files.push((path, now));
+struct Listing {
+    files: Vec<(PathBuf, Seen)>,
+    unreadable: Vec<PathBuf>,
+}
+
+fn list(folder: &Folder) -> Option<Listing> {
+    let mut listing = Listing {
+        files: Vec::new(),
+        unreadable: Vec::new(),
+    };
+    let mut pending = vec![folder.path.clone()];
+    while let Some(directory) = pending.pop() {
+        let entries = std::fs::read_dir(&directory)
+            .and_then(|entries| entries.collect::<Result<Vec<_>, _>>());
+        let entries = match entries {
+            Ok(entries) => entries,
+            Err(_) if directory != folder.path => {
+                listing.unreadable.push(directory);
+                continue;
+            }
+            Err(_) => return None,
+        };
+        for entry in entries {
+            let path = entry.path();
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let unfinished = name.starts_with('.')
+                || name.starts_with('~')
+                || path.extension().is_some_and(|extension| {
+                    UNFINISHED
+                        .iter()
+                        .any(|known| extension.eq_ignore_ascii_case(known))
+                });
+            let is_directory = entry.file_type().is_ok_and(|kind| kind.is_dir());
+            if is_directory {
+                if folder.subfolders && !name.starts_with('.') {
+                    pending.push(path);
+                }
+                continue;
+            }
+            if unfinished {
+                continue;
+            }
+            if let Ok(metadata) = std::fs::metadata(&path) {
+                if metadata.is_file() {
+                    let now = Seen::Settling(metadata.len(), metadata.modified().ok());
+                    listing.files.push((path, now));
+                }
             }
         }
     }
-    files.sort_by(|left, right| left.0.cmp(&right.0));
-    Some(files)
+    listing.files.sort_by(|left, right| left.0.cmp(&right.0));
+    Some(listing)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn flat(path: &Path) -> Folder {
+        Folder {
+            path: path.to_path_buf(),
+            subfolders: false,
+        }
+    }
+
+    #[test]
+    fn subfolders_are_watched_only_when_asked_and_old_files_stay_put() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let root = directory.path().to_path_buf();
+        std::fs::create_dir_all(root.join("inner")).expect("folders");
+        std::fs::write(root.join("inner").join("old.png"), b"old").expect("file");
+        let mut watcher = Watcher::default();
+        let flat_folders = [flat(&root)];
+        let deep = [Folder {
+            path: root.clone(),
+            subfolders: true,
+        }];
+        assert!(watcher.scan(&flat_folders).is_empty());
+        std::fs::write(root.join("inner").join("first.png"), b"a").expect("file");
+        assert!(watcher.scan(&flat_folders).is_empty());
+        assert!(!watcher.settling());
+
+        assert!(watcher.scan(&deep).is_empty());
+        std::fs::create_dir_all(root.join("later")).expect("folder");
+        std::fs::write(root.join("later").join("new.png"), b"b").expect("file");
+        assert!(watcher.scan(&deep).is_empty());
+        assert_eq!(
+            watcher.scan(&deep),
+            vec![root.join("later").join("new.png")]
+        );
+    }
+
     #[test]
     fn only_new_files_are_reported_once_they_stop_changing() {
         let directory = tempfile::tempdir().expect("temporary directory");
         let folder = directory.path().to_path_buf();
         std::fs::write(folder.join("old.png"), b"old").expect("file");
-        let folders = [folder.clone()];
+        let folders = [flat(&folder)];
         let mut watcher = Watcher::default();
         assert!(watcher.scan(&folders).is_empty());
         assert!(!watcher.settling());
@@ -268,7 +367,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("temporary directory");
         let (sender, receiver) = bounded::<()>(1);
         let mut native = Native::new(sender);
-        native.follow(&[directory.path().to_path_buf()]);
+        native.follow(&[flat(directory.path())]);
         assert!(native.watcher.is_some());
         assert_eq!(native.folders.len(), 1);
         std::fs::write(directory.path().join("shot.png"), b"x").expect("file");
