@@ -952,6 +952,49 @@
       "notes": [
         "after its window closed, a second launch did not bring it back"
       ]
+    },
+    {
+      "version": "0.55",
+      "commit": "3707ec8a1be4b832d9a4787f212c37d7c7420bc8",
+      "date": "2026-12-23",
+      "profile": "release (LTO)",
+      "runner": {
+        "os": "Microsoft Windows Server 2025 Datacenter 10.0.26100",
+        "cpu": "Intel(R) Xeon(R) 6973P-C",
+        "logical_cpus": 4,
+        "ram_gb": 16.0,
+        "screen": "1024x768"
+      },
+      "method": "median of 5 readings 1 s apart per stage; one fresh process for all stages; Win32_PerfFormattedData_PerfProc_Process of the snapline.exe process",
+      "stages": {
+        "idle": {
+          "private_ws": 3026944,
+          "private_bytes": 4325376,
+          "working_set": 19783680
+        },
+        "main_open": {
+          "private_ws": 8204288,
+          "private_bytes": 10063872,
+          "working_set": 37867520
+        },
+        "main_closed": {
+          "private_ws": 180224,
+          "private_bytes": 6868992,
+          "working_set": 393216
+        }
+      },
+      "activity": {
+        "idle": {
+          "seconds": 30,
+          "cpu_seconds": 0.0,
+          "context_switches_per_s": -0.47,
+          "threads": 14,
+          "handles": 270
+        }
+      },
+      "notes": [
+        "after its window closed, a second launch did not bring it back"
+      ]
     }
   ]
 }
