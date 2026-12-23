@@ -1077,6 +1077,47 @@
         }
       },
       "notes": []
+    },
+    {
+      "version": "0.58",
+      "commit": "33e73d6bd84140fc4b3ee9e9c22b1c576f92394f",
+      "date": "2026-12-23",
+      "profile": "release (LTO)",
+      "runner": {
+        "os": "Microsoft Windows Server 2025 Datacenter 10.0.26100",
+        "cpu": "AMD EPYC 9V74 80-Core Processor",
+        "logical_cpus": 4,
+        "ram_gb": 16.0,
+        "screen": "1024x768"
+      },
+      "method": "median of 5 readings 1 s apart per stage; one fresh process for all stages; Win32_PerfFormattedData_PerfProc_Process of the snapline.exe process",
+      "stages": {
+        "idle": {
+          "private_ws": 3067904,
+          "private_bytes": 4337664,
+          "working_set": 19836928
+        },
+        "main_open": {
+          "private_ws": 8355840,
+          "private_bytes": 10760192,
+          "working_set": 38047744
+        },
+        "main_closed": {
+          "private_ws": 188416,
+          "private_bytes": 7921664,
+          "working_set": 401408
+        }
+      },
+      "activity": {
+        "idle": {
+          "seconds": 30,
+          "cpu_seconds": 0.0,
+          "context_switches_per_s": -0.23,
+          "threads": 13,
+          "handles": 270
+        }
+      },
+      "notes": []
     }
   ]
 }
