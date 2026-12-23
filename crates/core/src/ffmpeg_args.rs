@@ -366,6 +366,8 @@ pub struct VideoRequest {
     pub audio: Vec<AudioPipe>,
     pub cursor: bool,
     pub camera: Option<CameraOverlay>,
+    pub video_kbps: Option<u32>,
+    pub audio_kbps: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -684,8 +686,23 @@ pub fn video_command(request: &VideoRequest) -> Result<FfmpegCommand, FfmpegArgs
 
     args.push(os("-c:v"));
     args.push(os(request.encoder.name()));
-    for value in quality_args(request.encoder, request.quality) {
+    let rate = match request.video_kbps {
+        Some(kbps) if request.quality != VideoQuality::Lossless => vec![
+            "-b:v".to_owned(),
+            format!("{kbps}k"),
+            "-maxrate".to_owned(),
+            format!("{kbps}k"),
+            "-bufsize".to_owned(),
+            format!("{}k", kbps.saturating_mul(2)),
+        ],
+        _ => quality_args(request.encoder, request.quality),
+    };
+    for value in rate {
         args.push(OsString::from(value));
+    }
+    if let Some(kbps) = request.audio_kbps.filter(|_| !request.audio.is_empty()) {
+        args.push(os("-b:a"));
+        args.push(OsString::from(format!("{kbps}k")));
     }
     args.push(os("-pix_fmt"));
     args.push(os("yuv420p"));
@@ -974,6 +991,8 @@ mod tests {
             quality: VideoQuality::High,
             audio: Vec::new(),
             camera: None,
+            video_kbps: None,
+            audio_kbps: None,
         }
     }
 
@@ -1405,6 +1424,29 @@ mod tests {
             video_command(&request),
             Err(FfmpegArgsError::InvalidAudioFormat)
         );
+    }
+
+    #[test]
+    fn a_chosen_bitrate_replaces_the_quality_setting() {
+        let request = VideoRequest {
+            audio: vec![audio(AudioSource::System, 0)],
+            video_kbps: Some(8_000),
+            audio_kbps: Some(192),
+            ..video_request()
+        };
+        let args = strings(&command_video(&request));
+        assert!(has_pair(&args, "-b:v", "8000k"));
+        assert!(has_pair(&args, "-bufsize", "16000k"));
+        assert!(has_pair(&args, "-b:a", "192k"));
+        assert!(!args.iter().any(|argument| argument == "-cq"));
+        let lossless = VideoRequest {
+            quality: VideoQuality::Lossless,
+            audio: Vec::new(),
+            ..request
+        };
+        let args = strings(&command_video(&lossless));
+        assert!(!args.iter().any(|argument| argument == "-b:v"));
+        assert!(!args.iter().any(|argument| argument == "-b:a"));
     }
 
     #[test]

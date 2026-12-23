@@ -1681,6 +1681,8 @@ mod recording_desktop_tests {
             encoder: fallback_encoder(VideoFormat::Mp4H264),
             frame_rate: VideoFrameRate::Fps30,
             quality: VideoQuality::High,
+            video_kbps: None,
+            audio_kbps: None,
             audio: Vec::new(),
             cursor: true,
             camera: None,

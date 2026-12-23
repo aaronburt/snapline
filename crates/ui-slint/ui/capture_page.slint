@@ -30,6 +30,8 @@ export component CapturePage inherits VerticalLayout {
 
     property <bool> video-format-visible: SettingsState.text-matches("Video format", "H.264 plays everywhere; H.265 is smaller", root.filter);
     property <bool> frame-rate-visible: SettingsState.text-matches("Frame rate", "Frames per second", root.filter);
+    property <bool> video-bitrate-visible: SettingsState.text-matches("Video bitrate", "Auto follows the quality setting", root.filter);
+    property <bool> audio-bitrate-visible: SettingsState.text-matches("Audio bitrate", "For recorded system and microphone sound", root.filter);
     property <bool> quality-visible: SettingsState.text-matches("Quality", "", root.filter);
     property <bool> system-audio-visible: SettingsState.text-matches("Record system audio", "Sound playing on this PC", root.filter);
     property <bool> speaker-device-visible: SettingsState.text-matches("System audio device", "", root.filter);
@@ -48,7 +50,7 @@ export component CapturePage inherits VerticalLayout {
     property <bool> record-limit-visible: SettingsState.text-matches("Stop automatically", "End the recording after this long", root.filter);
     property <bool> ffmpeg-visible: SettingsState.text-matches("FFmpeg location", "Choose the FFmpeg executable. Snapline finds it automatically when unset.", root.filter);
     property <bool> show-recording: SettingsState.text-matches("Screen recording", "", root.filter)
-        || video-format-visible || frame-rate-visible || quality-visible || system-audio-visible
+        || video-format-visible || frame-rate-visible || quality-visible || video-bitrate-visible || audio-bitrate-visible || system-audio-visible
         || speaker-device-visible || speaker-volume-visible || microphone-volume-visible || record-camera-visible || camera-device-row-visible || camera-position-visible || camera-shape-visible || camera-size-visible || microphone-visible || microphone-device-visible || border-visible || record-cursor-visible
         || record-delay-visible || record-limit-visible || ffmpeg-visible;
 
@@ -168,6 +170,12 @@ export component CapturePage inherits VerticalLayout {
         if quality-visible: Row { icon: Icons.gauge; title: "Quality";
             Select { model: SettingsState.quality-options; current-value: SettingsState.quality;
                 selected(v) => { SettingsState.update-choice("capture.video_quality", v); } } }
+        if video-bitrate-visible: Row { icon: Icons.gauge; title: "Video bitrate"; description: "Auto follows the quality setting";
+            Select { model: SettingsState.video-bitrate-options; current-value: SettingsState.video-bitrate;
+                selected(v) => { SettingsState.update-choice("capture.video_bitrate", v); } } }
+        if audio-bitrate-visible: Row { icon: Icons.gauge; title: "Audio bitrate"; description: "For recorded system and microphone sound";
+            Select { model: SettingsState.audio-bitrate-options; current-value: SettingsState.audio-bitrate;
+                selected(v) => { SettingsState.update-choice("capture.audio_bitrate", v); } } }
         if system-audio-visible: Row { icon: Icons.audio; title: "Record system audio"; description: "Sound playing on this PC";
             Toggle { label: "Record system audio"; checked: SettingsState.system-audio; toggled(v) => { SettingsState.update-bool("capture.record_system_audio", v); } } }
         if speaker-device-visible: Row { icon: Icons.audio; title: "System audio device";

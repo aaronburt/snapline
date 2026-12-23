@@ -21,6 +21,8 @@ pub struct Capture {
     pub video_format: VideoFormat,
     pub frame_rate: FrameRate,
     pub video_quality: VideoQuality,
+    pub video_bitrate: VideoBitrate,
+    pub audio_bitrate: AudioBitrate,
     pub record_system_audio: bool,
     pub system_audio_device: String,
     pub system_audio_volume: AudioVolume,
@@ -61,6 +63,8 @@ impl Default for Capture {
             video_format: VideoFormat::Mp4H264,
             frame_rate: FrameRate::Fps30,
             video_quality: VideoQuality::High,
+            video_bitrate: VideoBitrate::Auto,
+            audio_bitrate: AudioBitrate::Auto,
             record_system_audio: true,
             system_audio_device: "Default speakers".to_owned(),
             system_audio_volume: AudioVolume::Full,
@@ -150,6 +154,60 @@ impl CameraSize {
             Self::Small => 10,
             Self::Medium => 20,
             Self::Large => 30,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VideoBitrate {
+    #[default]
+    #[serde(rename = "auto")]
+    Auto,
+    #[serde(rename = "4m")]
+    Four,
+    #[serde(rename = "8m")]
+    Eight,
+    #[serde(rename = "16m")]
+    Sixteen,
+    #[serde(rename = "32m")]
+    ThirtyTwo,
+}
+
+impl VideoBitrate {
+    pub const fn kbps(self) -> Option<u32> {
+        match self {
+            Self::Auto => None,
+            Self::Four => Some(4_000),
+            Self::Eight => Some(8_000),
+            Self::Sixteen => Some(16_000),
+            Self::ThirtyTwo => Some(32_000),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AudioBitrate {
+    #[default]
+    #[serde(rename = "auto")]
+    Auto,
+    #[serde(rename = "96k")]
+    K96,
+    #[serde(rename = "128k")]
+    K128,
+    #[serde(rename = "160k")]
+    K160,
+    #[serde(rename = "192k")]
+    K192,
+}
+
+impl AudioBitrate {
+    pub const fn kbps(self) -> Option<u32> {
+        match self {
+            Self::Auto => None,
+            Self::K96 => Some(96),
+            Self::K128 => Some(128),
+            Self::K160 => Some(160),
+            Self::K192 => Some(192),
         }
     }
 }

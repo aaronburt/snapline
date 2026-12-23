@@ -33,6 +33,8 @@ pub(super) struct SessionSettings {
     pub(super) ffmpeg: PathBuf,
     pub(super) frame_rate: VideoFrameRate,
     pub(super) quality: VideoQuality,
+    pub(super) video_kbps: Option<u32>,
+    pub(super) audio_kbps: Option<u32>,
     pub(super) format: VideoFormat,
     pub(super) gif: GifSettings,
     pub(super) border: bool,
@@ -249,6 +251,8 @@ impl Segments<'_> {
                     .best_encoder(&settings.ffmpeg, settings.format),
                 frame_rate: settings.frame_rate,
                 quality: settings.quality,
+                video_kbps: settings.video_kbps,
+                audio_kbps: settings.audio_kbps,
                 audio: pipes,
                 cursor: settings.cursor,
                 camera: settings.camera.as_ref().and_then(|camera| {
