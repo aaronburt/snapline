@@ -527,6 +527,7 @@ fn cell_for(
         id: item.id as i32,
         name: item.name.clone().into(),
         meta: format!("{} · {}", clock(item.created_at), format_bytes(item.bytes)).into(),
+        excerpt: item.excerpt.clone().unwrap_or_default().into(),
         tag: tag.into(),
         has_thumb: thumb.is_some(),
         thumb: thumb.unwrap_or_default(),
@@ -2815,6 +2816,7 @@ mod tests {
             created_at: 1_760_000_000_000,
             folder: String::new(),
             upload,
+            excerpt: None,
         }
     }
 

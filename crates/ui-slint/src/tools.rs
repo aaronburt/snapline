@@ -1708,6 +1708,7 @@ mod tests {
             created_at,
             folder: String::new(),
             upload: None,
+            excerpt: None,
         }
     }
 

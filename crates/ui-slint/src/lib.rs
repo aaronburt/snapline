@@ -394,6 +394,8 @@ fn apply_settings(
     s.set_start_minimised(bool_of(&general["startMinimised"]));
     s.set_tray_click_capture(bool_of(&general["trayClickCapture"]));
     s.set_click_to_preview(bool_of(&general["clickToPreview"]));
+    s.set_index_screenshot_text(bool_of(&general["indexScreenshotText"]));
+    s.set_text_search_available(cfg!(windows));
     s.set_notifications(bool_of(&general["notifications"]));
     let save_folder = string_of(&general["saveFolder"]);
     if s.get_save_folder().as_str() != save_folder {
@@ -1008,6 +1010,9 @@ pub(crate) fn create_window_with_cache(
     let hint = prtsc_hint_shown.clone();
     s.on_update_bool(move |path, value| {
         send(&w, &b, patch(&path, json!(value)));
+        if path == "general.index_screenshot_text" {
+            snapline_services::text_index::nudge();
+        }
         if path == "hotkeys.take_over_prtsc" {
             if let Some(app) = w.upgrade() {
                 let s = app.global::<SettingsState>();
@@ -1093,6 +1098,30 @@ pub(crate) fn create_window_with_cache(
             }
             Err(error) => tracing::warn!("the file name preview failed: {error:#}"),
         }
+    });
+
+    let (b, w) = (backend.clone(), weak.clone());
+    s.on_index_existing_text(move || {
+        let w = w.clone();
+        spawn_bg(
+            &b,
+            move |bg| bg.index_existing_text(),
+            move |_, result| {
+                let message = match result {
+                    Ok(0) => "Every screenshot has already been read".to_owned(),
+                    Ok(1) => "Reading 1 screenshot in the background".to_owned(),
+                    Ok(queued) => format!("Reading {queued} screenshots in the background"),
+                    Err(error) => {
+                        tracing::warn!("{error:#}");
+                        "The screenshots could not be read".to_owned()
+                    }
+                };
+                if let Some(app) = w.upgrade() {
+                    app.global::<SettingsState>()
+                        .set_text_index_message(message.into());
+                }
+            },
+        );
     });
 
     let (b, w) = (backend.clone(), weak.clone());
