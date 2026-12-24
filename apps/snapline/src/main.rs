@@ -67,7 +67,7 @@ use snapline_upload::sftp::{HostKeyConfirmer, HostKeyPrompt, HostKeyState, HostK
 use snapline_win::audio::{AudioCapture, AudioRequest, PcmFormat};
 use snapline_win::capture::{CaptureBackend, CaptureOptions};
 use snapline_win::clipboard::Clipboard;
-use snapline_win::ffmpeg::{detect, RunningFfmpeg, StopOutcome};
+use snapline_win::ffmpeg::{detect, supports_hybrid_mp4, RunningFfmpeg, StopOutcome};
 use snapline_win::input::{InputEvent, InputHandle};
 use snapline_win::known_hosts::{HostKeyStatus, Store};
 use snapline_win::ports_impls::{SoundPlayer, ToastNotifier};
@@ -847,6 +847,10 @@ impl FfmpegRunner for RecordingFfmpegImpl {
         snapline_win::capture::dxgi::output_bounds()
     }
 
+    fn supports_hybrid_mp4(&self, ffmpeg: &std::path::Path) -> bool {
+        supports_hybrid_mp4(ffmpeg)
+    }
+
     fn best_encoder(&self, ffmpeg: &std::path::Path, format: VideoFormat) -> VideoEncoder {
         match detect(ffmpeg) {
             Ok(support) => support
@@ -1086,6 +1090,26 @@ fn recording_ports(shell: Shell, worker: worker::Handle) -> RecordingPorts {
         countdown: Arc::new(CountdownAdapter),
         events: Arc::new(RecordingEventsImpl { shell }),
         publisher: Arc::new(recording::RunnerPublisher),
+    }
+}
+
+fn notify_recovery(recovery: &recording::Recovery, services: &Services) {
+    match recovery {
+        recording::Recovery::Saved(saved) => {
+            let thumbnail = services
+                .paths()
+                .ok()
+                .zip(saved.capture_id)
+                .map(|(paths, id)| paths.thumbs_dir.join(format!("{id}.webp")))
+                .filter(|path| path.is_file());
+            let mut notice = recording::recording_saved_notice(saved, thumbnail);
+            "Unfinished recording recovered".clone_into(&mut notice.title);
+            ToastNotifier.toast_rich(notice);
+        }
+        recording::Recovery::Kept { path, reason } => ToastNotifier.toast(Notice::new(
+            "Recording could not be recovered",
+            format!("{reason} The file was kept at {}.", path.display()),
+        )),
     }
 }
 
@@ -1469,6 +1493,14 @@ fn main() -> anyhow::Result<()> {
         shell.clone(),
         worker_handle.clone(),
     ))?;
+    let recovery_services = services.clone();
+    if let Err(error) =
+        snapline_services::recording::recover_interrupted(&services, move |recovery| {
+            notify_recovery(recovery, &recovery_services);
+        })
+    {
+        tracing::warn!(%error, "interrupted recordings could not be recovered");
+    }
     services.hotkeys().on_settings_changed()?;
     let event_shell = shell.clone();
     std::thread::spawn(move || {

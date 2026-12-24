@@ -217,6 +217,29 @@ pub fn detect(exe: &Path) -> Result<EncoderSupport, FfmpegError> {
     Ok(support)
 }
 
+#[must_use]
+pub fn supports_hybrid_mp4(exe: &Path) -> bool {
+    static CACHE: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+    let Ok(exe) = validate_exe(exe) else {
+        return false;
+    };
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = cache_key(&exe);
+    let known = cache.lock().ok().and_then(|cache| cache.get(&key).copied());
+    if let Some(known) = known {
+        return known;
+    }
+    let args = ["-hide_banner", "-h", "muxer=mp4"].map(OsString::from);
+    let Ok(output) = run_output(&exe, &args) else {
+        return false;
+    };
+    let supported = String::from_utf8_lossy(&output.stdout).contains("hybrid_fragmented");
+    if let Ok(mut cache) = cache.lock() {
+        cache.insert(key, supported);
+    }
+    supported
+}
+
 fn probe_candidates() -> Vec<VideoEncoder> {
     let mut encoders = Vec::new();
     for format in [
@@ -493,6 +516,7 @@ impl RunningFfmpeg {
         let mut child = build_command(&program, &args)
             .spawn()
             .map_err(FfmpegError::Spawn)?;
+        crate::job::end_with_app(&child);
         let (Some(stdin), Some(stdout), Some(stderr)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {

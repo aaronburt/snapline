@@ -28,10 +28,13 @@ use crate::capture::{delay_seconds, Countdown, LastRegion};
 use crate::dto::record::{RecordKindDto, RecordReq, RecordResp, RecordStateDto, RecordStatusDto};
 use crate::{AppEvent, ServiceError, Services};
 
+mod interrupted;
+mod journal;
 mod notices;
 mod session;
 mod storage;
 
+pub use interrupted::{recover_interrupted, Recovery};
 pub use notices::{
     recording_saved_notice, recording_upload_failed_notice, was_reported, RECORDING_SAVED_TITLE,
 };
@@ -362,6 +365,10 @@ pub trait FfmpegRunner: Send + Sync {
 
     fn outputs(&self) -> Vec<OutputBounds> {
         Vec::new()
+    }
+
+    fn supports_hybrid_mp4(&self, _ffmpeg: &Path) -> bool {
+        false
     }
 }
 
@@ -748,6 +755,7 @@ fn begin_with_target(
             output,
             converted,
             recovery,
+            journal: paths.data_dir.join(journal::JOURNAL_FOLDER),
             settings: session_settings,
         },
         ports,

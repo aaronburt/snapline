@@ -1,3 +1,5 @@
+use super::interrupted::Recoverer;
+use super::journal::{self, Entry, JOURNAL_FOLDER};
 use super::session::{cancel_requested, ffmpeg_reason, finish_failed_session, Command};
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use snapline_core::image::ImageFormat;
@@ -281,11 +283,15 @@ impl Countdown for FakeCountdown {
 }
 
 struct FakeStore {
+    fail: AtomicBool,
     files: Mutex<Vec<RecordedFile>>,
 }
 
 impl RecordingStore for FakeStore {
     fn save(&self, file: RecordedFile) -> Result<SavedRecording, RecordError> {
+        if self.fail.load(Ordering::SeqCst) {
+            return Err(RecordError::Save("disk full".to_owned()));
+        }
         let saved = SavedRecording {
             capture_id: Some(1),
             path: file.media.clone(),
@@ -405,6 +411,7 @@ impl Fixture {
                 calls: Mutex::new(Vec::new()),
             }),
             store: Arc::new(FakeStore {
+                fail: AtomicBool::new(false),
                 files: Mutex::new(Vec::new()),
             }),
             publisher: Arc::new(FakePublisher {
@@ -459,6 +466,7 @@ impl Fixture {
             converted: (kind == RecordedKind::Gif)
                 .then(|| self.directory.path().join("capture.gif")),
             recovery: self.directory.path().join("recovered"),
+            journal: self.directory.path().join("journal"),
             settings: SessionSettings {
                 ffmpeg: test_ffmpeg(),
                 frame_rate: VideoFrameRate::Fps30,
@@ -1447,4 +1455,93 @@ fn a_picked_region_is_remembered_for_recording_it_again() {
             rect: target().rect,
         })
     );
+}
+
+fn journal_folder(fixture: &Fixture) -> PathBuf {
+    let paths = fixture.services.paths().expect("paths");
+    paths.data_dir.join(JOURNAL_FOLDER)
+}
+
+fn interrupted(fixture: &Fixture, kind: RecordedKind, parts: &[&str]) -> PathBuf {
+    let output = fixture.directory.path().join("crashed.mp4");
+    let converted =
+        (kind == RecordedKind::Gif).then(|| fixture.directory.path().join("crashed.gif"));
+    for (index, content) in parts.iter().enumerate() {
+        let path = match index {
+            0 => output.clone(),
+            count => output.with_extension(format!("part{count}.mp4")),
+        };
+        std::fs::write(path, content).expect("part");
+    }
+    let mut entry = Entry::new(
+        kind,
+        &output,
+        converted.as_deref(),
+        640,
+        360,
+        "Recording".to_owned(),
+    );
+    entry.duration_ms = 4_000;
+    entry.write(&journal_folder(fixture));
+    output
+}
+
+fn recover_all(fixture: &Fixture) -> Vec<Recovery> {
+    Recoverer::new(&fixture.services, fixture.ports())
+        .expect("recoverer")
+        .recover_all()
+}
+
+#[test]
+fn an_unfinished_recording_is_joined_saved_and_forgotten() {
+    let fixture = Fixture::new(Ok(target()), false, false);
+    fixture.runner.write_outputs.store(true, Ordering::SeqCst);
+    let output = interrupted(&fixture, RecordedKind::Video, &["first", "second"]);
+    let recovered = recover_all(&fixture);
+    assert!(matches!(recovered.as_slice(), [Recovery::Saved(_)]));
+    let files = fixture.store.files.lock().expect("files");
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].duration_ms, 4_000);
+    assert_eq!(files[0].width, 640);
+    assert!(!output.exists());
+    assert!(!output.with_extension("part1.mp4").exists());
+    assert!(journal::pending(&journal_folder(&fixture)).is_empty());
+}
+
+#[test]
+fn an_unfinished_recording_that_cannot_be_saved_is_kept() {
+    let fixture = Fixture::new(Ok(target()), false, false);
+    fixture.runner.write_outputs.store(true, Ordering::SeqCst);
+    fixture.store.fail.store(true, Ordering::SeqCst);
+    let output = interrupted(&fixture, RecordedKind::Video, &["partial take"]);
+    let recovered = recover_all(&fixture);
+    let [Recovery::Kept { path, .. }] = recovered.as_slice() else {
+        panic!("expected the file to be kept, got {recovered:?}");
+    };
+    assert_eq!(std::fs::read(path).expect("kept"), b"partial take");
+    assert!(!output.exists());
+    assert!(journal::pending(&journal_folder(&fixture)).is_empty());
+}
+
+#[test]
+fn a_note_without_any_video_is_dropped_quietly() {
+    let fixture = Fixture::new(Ok(target()), false, false);
+    interrupted(&fixture, RecordedKind::Video, &[]);
+    assert!(recover_all(&fixture).is_empty());
+    assert!(journal::pending(&journal_folder(&fixture)).is_empty());
+}
+
+#[test]
+fn a_finished_or_cancelled_session_leaves_no_note() {
+    for cancel in [false, true] {
+        let fixture = Fixture::new(Ok(target()), false, false);
+        let (session, control, _) = start_recording_fixture(&fixture);
+        if cancel {
+            control.cancel();
+        } else {
+            control.stop();
+        }
+        let _ = session.wait();
+        assert!(journal::pending(&fixture.directory.path().join("journal")).is_empty());
+    }
 }
