@@ -36,6 +36,8 @@ export global SettingsState {
     in-out property <string> update-message;
     in-out property <bool> update-checking: false;
     in-out property <string> update-url;
+    in-out property <bool> update-installable: false;
+    in-out property <bool> update-installing: false;
     callback check-updates();
     callback open-update();
     in-out property <bool> launch-at-sign-in: true;

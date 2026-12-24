@@ -216,6 +216,25 @@ impl Host for WindowsHost {
         snapline_win::shell::open_url(url).map_err(|error| error.to_string())
     }
 
+    fn can_install_updates(&self) -> bool {
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|folder| folder.join("uninstall.exe")))
+            .is_some_and(|uninstaller| uninstaller.is_file())
+    }
+
+    fn install_update(&self, installer: &Path) -> Result<(), String> {
+        if crate::tray::is_recording() {
+            return Err("Stop the recording first, then check again.".to_owned());
+        }
+        std::process::Command::new(installer)
+            .current_dir(std::env::temp_dir())
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        crate::tray::exit();
+        Ok(())
+    }
+
     fn save_png(&self, suggested_name: &str, bytes: &[u8]) -> Result<Option<String>, String> {
         snapline_win::dialogs::save_png(suggested_name, bytes)
             .map(|path| path.map(|path| path.to_string_lossy().into_owned()))
