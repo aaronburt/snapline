@@ -10,8 +10,8 @@ use snapline_store::io::Paths;
 
 use crate::saver::{CaptureRequest, SaveOutcome, Saver, ServicePorts, SettingsAccess};
 use crate::{
-    actions, app, history, hotkeys, recording, settings, tools, uploads, workflows, AppEvent,
-    AreaJob, Job, ServiceError, Services,
+    actions, app, history, hotkeys, recording, settings, text_index, tools, uploads, workflows,
+    AppEvent, AreaJob, Job, ServiceError, Services,
 };
 
 const PENDING_RETRY: Duration = Duration::from_secs(30);
@@ -186,6 +186,7 @@ fn run(
                 if let Ok(saved) = &outcome {
                     if let Some(id) = saved.capture_id {
                         let _ = events.send(AppEvent::History(history::Event::Added { id }));
+                        text_index::nudge();
                     }
                 }
                 if let Err(error) = &outcome {
@@ -214,6 +215,7 @@ fn run(
 fn reconcile_saves(saver: &Saver, repo: &mut HistoryRepo, events: &Sender<AppEvent>) {
     for id in saver.reconcile(repo) {
         let _ = events.send(AppEvent::History(history::Event::Added { id }));
+        text_index::nudge();
     }
 }
 

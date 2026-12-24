@@ -12,6 +12,7 @@ use windows::Win32::System::WinRT::{
     IBufferByteAccess, RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED,
 };
 
+const FALLBACK_MAX_DIMENSION: u32 = 2600;
 const STATUS_STARTED: i32 = 0;
 const STATUS_COMPLETED: i32 = 1;
 const POLL_INTERVAL: Duration = Duration::from_millis(5);
@@ -20,6 +21,13 @@ const POLL_INTERVAL: Duration = Duration::from_millis(5);
 pub struct WindowsOcr;
 
 impl Ocr for WindowsOcr {
+    fn max_dimension(&self) -> u32 {
+        let Ok(_apartment) = Apartment::enter() else {
+            return FALLBACK_MAX_DIMENSION;
+        };
+        OcrEngine::MaxImageDimension().unwrap_or(FALLBACK_MAX_DIMENSION)
+    }
+
     fn recognise(&self, image: &Image, language: Option<&str>) -> Result<OcrText, OcrError> {
         let _apartment = Apartment::enter()?;
         let engine = engine(language)?;

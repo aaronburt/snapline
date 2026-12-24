@@ -1,12 +1,12 @@
 use std::path::Path;
 
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 use time::{Duration, OffsetDateTime, PrimitiveDateTime, Time};
 
 use super::{
     capture_name, BorrowedFile, Capture, CaptureId, CaptureKind, Cursor, DeletedCapture,
     HistoryError, HistoryFilter, HistoryPage, HistoryStats, NewCapture, Origin, RecordedCapture,
-    Revision, UploadRecord, UploadState, UploadUpdate,
+    Revision, TextJob, UploadRecord, UploadState, UploadUpdate,
 };
 
 const PAGE_SIZE: usize = 60;
@@ -57,8 +57,8 @@ AND c.id IN (SELECT rowid FROM capture_fts WHERE capture_fts MATCH ?4)
 ";
 
 const INSERT_CAPTURE: &str = "
-INSERT INTO capture (kind, path, bytes, width, height, duration_ms, source_app, created_at, ocr_text, id, operation_id)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+INSERT INTO capture (kind, path, bytes, width, height, duration_ms, source_app, created_at, ocr_text, id, operation_id, text_state)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, CASE WHEN ?1 = 'image' AND ?9 IS NULL THEN 'new' END)
 ";
 
 const INSERT_REVISION: &str = "
@@ -272,27 +272,87 @@ impl HistoryRepo {
 
     pub fn set_ocr_text(&mut self, id: CaptureId, text: &str) -> Result<(), HistoryError> {
         let transaction = self.conn.transaction()?;
-        let row: Option<(String, Option<String>, Option<String>)> = transaction
+        replace_text(&transaction, id, Some(text))?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub fn next_text_job(&self) -> Result<Option<TextJob>, HistoryError> {
+        Ok(self
+            .conn
             .query_row(
-                "SELECT path, source_app, ocr_text FROM capture WHERE id = ?1",
-                [id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                "SELECT id, current_revision, path, text_state = 'requested' FROM capture
+                 WHERE text_state IN ('new', 'requested')
+                 ORDER BY text_state = 'requested', id DESC LIMIT 1",
+                [],
+                |row| {
+                    Ok(TextJob {
+                        capture_id: row.get(0)?,
+                        revision: row.get(1)?,
+                        path: row.get(2)?,
+                        requested: row.get(3)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    pub fn finish_text_job(
+        &mut self,
+        job: &TextJob,
+        result: Result<&str, ()>,
+    ) -> Result<bool, HistoryError> {
+        let transaction = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current: Option<CaptureId> = transaction
+            .query_row(
+                "SELECT id FROM capture WHERE id = ?1 AND current_revision = ?2 AND text_state IN ('new', 'requested')",
+                params![job.capture_id, job.revision],
+                |row| row.get(0),
             )
             .optional()?;
-        let Some((path, source_app, old_text)) = row else {
-            return Ok(());
-        };
+        if current.is_none() {
+            return Ok(false);
+        }
+        if let Ok(text) = result {
+            let text = Some(text).filter(|text| !text.trim().is_empty());
+            replace_text(&transaction, job.capture_id, text)?;
+        }
         transaction.execute(
-            "UPDATE capture SET ocr_text = ?1 WHERE id = ?2",
-            params![text, id],
+            "UPDATE capture SET text_state = ?1 WHERE id = ?2",
+            params![
+                if result.is_ok() { "done" } else { "failed" },
+                job.capture_id
+            ],
         )?;
-        transaction.execute(
-            DELETE_FTS,
-            params![id, capture_name(&path), source_app, old_text],
+        transaction.commit()?;
+        Ok(true)
+    }
+
+    pub fn skip_new_text_jobs(&self) -> Result<(), HistoryError> {
+        self.conn.execute(
+            "UPDATE capture SET text_state = NULL WHERE text_state = 'new'",
+            [],
         )?;
+        Ok(())
+    }
+
+    pub fn queue_existing_text(&self) -> Result<usize, HistoryError> {
+        Ok(self.conn.execute(
+            "UPDATE capture SET text_state = 'requested'
+             WHERE kind = 'image' AND owned = 1 AND ocr_text IS NULL
+             AND (text_state IS NULL OR text_state = 'failed')",
+            [],
+        )?)
+    }
+
+    pub fn reset_text(&mut self, id: CaptureId) -> Result<(), HistoryError> {
+        let transaction = self.conn.transaction()?;
+        replace_text(&transaction, id, None)?;
         transaction.execute(
-            INSERT_FTS,
-            params![id, capture_name(&path), source_app, text],
+            "UPDATE capture SET text_state = 'new' WHERE id = ?1 AND kind = 'image'",
+            [id],
         )?;
         transaction.commit()?;
         Ok(())
@@ -480,6 +540,36 @@ impl HistoryRepo {
         };
         Ok(HistoryPage { items, next })
     }
+}
+
+fn replace_text(
+    transaction: &rusqlite::Transaction<'_>,
+    id: CaptureId,
+    text: Option<&str>,
+) -> Result<(), HistoryError> {
+    let row: Option<(String, Option<String>, Option<String>)> = transaction
+        .query_row(
+            "SELECT path, source_app, ocr_text FROM capture WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((path, source_app, old_text)) = row else {
+        return Ok(());
+    };
+    transaction.execute(
+        "UPDATE capture SET ocr_text = ?1 WHERE id = ?2",
+        params![text, id],
+    )?;
+    transaction.execute(
+        DELETE_FTS,
+        params![id, capture_name(&path), source_app, old_text],
+    )?;
+    transaction.execute(
+        INSERT_FTS,
+        params![id, capture_name(&path), source_app, text],
+    )?;
+    Ok(())
 }
 
 fn insert_capture(
@@ -1318,5 +1408,51 @@ mod tests {
         assert!(repo
             .record(capture(CaptureKind::Image, "C:\\Pictures\\b.png", BASE + 1))
             .is_err());
+    }
+
+    #[test]
+    fn queued_text_is_searchable_and_stale_results_are_dropped() {
+        let directory = tempfile::tempdir().expect("temp");
+        let mut repo =
+            HistoryRepo::open_write(&directory.path().join("history.db")).expect("history");
+        let image = |path: &str| NewCapture {
+            kind: CaptureKind::Image,
+            path: path.to_owned(),
+            bytes: 1,
+            width: Some(1),
+            height: Some(1),
+            duration_ms: None,
+            source_app: None,
+            created_at: 1,
+            ocr_text: None,
+        };
+        let first = repo.record(image("first.png")).expect("first");
+        let second = repo.record(image("second.png")).expect("second");
+        let newest = repo.next_text_job().expect("job").expect("job");
+        assert_eq!(newest.capture_id, second);
+        assert!(repo
+            .finish_text_job(&newest, Ok("invoice total"))
+            .expect("finish"));
+        let found = repo
+            .search("invoice", HistoryFilter::All, None)
+            .expect("search");
+        assert_eq!(found.items.len(), 1);
+        assert_eq!(found.items[0].id, second);
+
+        let older = repo.next_text_job().expect("job").expect("job");
+        assert_eq!(older.capture_id, first);
+        repo.delete(first).expect("delete");
+        assert!(!repo.finish_text_job(&older, Ok("secret")).expect("finish"));
+
+        repo.reset_text(second).expect("reset");
+        assert!(repo
+            .search("invoice", HistoryFilter::All, None)
+            .expect("search")
+            .items
+            .is_empty());
+        repo.skip_new_text_jobs().expect("skip");
+        assert!(repo.next_text_job().expect("job").is_none());
+        assert_eq!(repo.queue_existing_text().expect("queue"), 1);
+        assert!(repo.next_text_job().expect("job").expect("job").requested);
     }
 }

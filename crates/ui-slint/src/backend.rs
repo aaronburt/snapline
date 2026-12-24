@@ -529,6 +529,13 @@ impl Backend {
         }
     }
 
+    pub fn index_existing_text(&self) -> anyhow::Result<usize> {
+        match self.history_request(HistoryReq::IndexExisting)? {
+            HistoryResp::IndexExisting { queued } => Ok(queued),
+            other => bail!("unexpected text index response: {other:?}"),
+        }
+    }
+
     pub fn upload_states(&self) -> anyhow::Result<Vec<UploadState>> {
         match self.upload_request(UploadReq::List)? {
             UploadResp::States(states) => Ok(states),

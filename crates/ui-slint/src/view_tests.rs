@@ -18,6 +18,7 @@ fn cell(id: i32, index: i32) -> HistoryCellData {
         id,
         name: format!("capture {id}").into(),
         meta: "".into(),
+        excerpt: Default::default(),
         tag: "PNG".into(),
         thumb: Default::default(),
         has_thumb: false,
