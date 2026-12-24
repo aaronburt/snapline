@@ -39,6 +39,18 @@ impl Document {
         }
     }
 
+    pub fn restored(image: Arc<Image>, annotations: Vec<Annotation>) -> Self {
+        let next_id = annotations
+            .iter()
+            .map(|item| item.id.0)
+            .max()
+            .map_or(1, |id| id.saturating_add(1));
+        let mut document = Self::shared(image);
+        document.annotations = annotations;
+        document.next_id = next_id;
+        document
+    }
+
     pub fn image(&self) -> &Image {
         &self.image
     }

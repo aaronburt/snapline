@@ -28,6 +28,7 @@ const STICKER_SIZE: Px = Px(48);
 pub(crate) enum Press {
     Handled,
     Text(Point),
+    EditText(ShapeId),
     Copied(Rgb),
     PickImage(Point),
 }
@@ -170,7 +171,13 @@ impl Session {
                 self.press_move(point, document, style);
                 Press::Handled
             }
-            Tool::Text => Press::Text(point),
+            Tool::Text => match text_at(document, point) {
+                Some(id) => {
+                    self.selected = Some(id);
+                    Press::EditText(id)
+                }
+                None => Press::Text(point),
+            },
             Tool::Step => {
                 let number = document.next_step();
                 if let Ok(id) = document.add(Shape::step(point, number, style.colour)) {
@@ -866,6 +873,18 @@ fn handle_at(
             .grip_at(point)
             .map(|grip| (annotation.id, grip))
     })
+}
+
+fn text_at(document: &Document, point: Point) -> Option<ShapeId> {
+    document
+        .annotations()
+        .iter()
+        .rev()
+        .find(|item| {
+            matches!(item.shape, Shape::Text { .. } | Shape::Balloon { .. })
+                && item.shape.bounds().contains(point)
+        })
+        .map(|item| item.id)
 }
 
 fn hit_shape(document: &Document, point: Point) -> Option<ShapeId> {

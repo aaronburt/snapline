@@ -5,6 +5,7 @@ pub mod command;
 pub mod cursor;
 pub mod document;
 pub mod layers;
+pub mod project;
 pub mod raster;
 pub mod shape;
 
@@ -15,6 +16,7 @@ pub use command::{Command, CommandError, History, Snapshot};
 pub use cursor::draw_cursor;
 pub use document::Document;
 pub use layers::{arrow_wings, heading_origin, layers, spotlight_dim, Layers};
+pub use project::Project;
 pub use raster::{crop_image, encode_png, Raster};
 pub use shape::{
     balloon_box, balloon_text_origin, cursor_rect, half, inflate, label_rect, label_text_origin,

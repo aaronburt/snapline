@@ -132,6 +132,12 @@ pub enum HistoryReq {
     OpenUrl {
         id: i64,
     },
+    EditState {
+        id: i64,
+    },
+    Flatten {
+        id: i64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,18 +149,40 @@ pub enum HistoryReq {
 )]
 pub enum HistoryResp {
     Pong,
-    Page { page: HistoryPage },
-    Search { page: HistoryPage },
-    Get { capture: CaptureDto },
-    Stats { stats: HistoryStats },
-    ConfirmDelete { confirmed: bool },
-    Delete { id: i64 },
-    DeleteMany { removed: Vec<i64>, failed: usize },
+    Page {
+        page: HistoryPage,
+    },
+    Search {
+        page: HistoryPage,
+    },
+    Get {
+        capture: CaptureDto,
+    },
+    Stats {
+        stats: HistoryStats,
+    },
+    ConfirmDelete {
+        confirmed: bool,
+    },
+    Delete {
+        id: i64,
+    },
+    DeleteMany {
+        removed: Vec<i64>,
+        failed: usize,
+    },
     CopyImage,
     CopyFile,
     ShowInFolder,
     OpenFile,
     OpenUrl,
+    EditState {
+        editable: bool,
+        changed_since_upload: bool,
+    },
+    Flatten {
+        flattened: bool,
+    },
 }
 
 #[cfg(test)]

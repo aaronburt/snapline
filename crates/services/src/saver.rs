@@ -1,13 +1,14 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use snapline_core::annotate::Project;
 use snapline_core::effects;
 use snapline_core::image::{Image, ImageFormat};
 use snapline_core::naming::{self, NameContext, NameFormat, TokenSource};
 use snapline_core::ports::{
     Clipboard, Clock, CodecError, ImageCodec, Notice, NoticeButton, Notifier, RichNotice, Sound,
 };
-use snapline_store::history::{CaptureId, HistoryRepo};
+use snapline_store::history::{CaptureId, HistoryError, HistoryRepo, NewRevision};
 use snapline_store::io;
 use snapline_store::settings::general::{
     General, ImageFormat as SettingsImageFormat, Subfolders, WorkflowStep, WorkflowStepKind,
@@ -17,12 +18,13 @@ use thiserror::Error;
 use time::OffsetDateTime;
 
 use crate::durable::{DurableError, Journal, Manifest, Registration, MANIFEST_VERSION};
-use crate::ServiceError;
+use crate::{projects, ServiceError};
 
 pub const THUMBNAIL_WIDTH: u32 = 320;
 pub const COUNTER_KEY: &str = "counter";
 pub const SAVED_TITLE: &str = "Screenshot saved";
 pub const HISTORY_PENDING_TITLE: &str = "Saved locally; History pending";
+pub const NOT_REPLACED_TITLE: &str = "Saved as a new copy";
 
 #[derive(Clone)]
 pub struct ServicePorts {
@@ -106,6 +108,7 @@ pub struct CaptureRequest {
     pub window_title: String,
     pub(crate) workflow_save: bool,
     pub(crate) quiet: bool,
+    pub project: Option<Arc<Project>>,
 }
 
 impl CaptureRequest {
@@ -116,7 +119,13 @@ impl CaptureRequest {
             window_title: window_title.into(),
             workflow_save: false,
             quiet: false,
+            project: None,
         }
+    }
+
+    pub fn with_project(mut self, project: Option<Arc<Project>>) -> Self {
+        self.project = project;
+        self
     }
 }
 
@@ -181,6 +190,7 @@ pub struct Saver {
     ports: ServicePorts,
     thumbs_dir: PathBuf,
     journal: Journal,
+    projects_dir: Option<PathBuf>,
     user_profile: PathBuf,
     random: Arc<dyn RandomSource>,
 }
@@ -198,6 +208,7 @@ impl Saver {
             ports,
             thumbs_dir: thumbs_dir.into(),
             journal: Journal::new(pending_dir),
+            projects_dir: None,
             user_profile: user_profile.into(),
             random: Arc::new(ThreadRandomSource),
         }
@@ -206,6 +217,144 @@ impl Saver {
     pub fn with_journal(mut self, journal: Journal) -> Self {
         self.journal = journal;
         self
+    }
+
+    pub fn with_projects(mut self, directory: impl Into<PathBuf>) -> Self {
+        self.projects_dir = Some(directory.into());
+        self
+    }
+
+    fn keep_project(
+        &self,
+        operation_id: &str,
+        project: Option<&Project>,
+        image: &Image,
+        encoded: &[u8],
+    ) {
+        let Some(root) = self.projects_dir.as_deref() else {
+            return;
+        };
+        let project =
+            project.filter(|project| !project.annotations.is_empty() && project.matches(image));
+        let kept = match project {
+            Some(project) => projects::save(
+                root,
+                operation_id,
+                project,
+                projects::file_hash(encoded),
+                self.ports.codec.as_ref(),
+            ),
+            None => projects::remove(root, operation_id),
+        };
+        if let Err(error) = kept {
+            tracing::warn!(%error, "the editable annotations could not be kept");
+        }
+    }
+
+    pub fn revise(
+        &self,
+        repo: &mut HistoryRepo,
+        capture_id: CaptureId,
+        request: CaptureRequest,
+    ) -> Result<SaveOutcome, SaveError> {
+        let history = |error: HistoryError| SaveError::History(error.to_string());
+        let capture = repo.get(capture_id).map_err(history)?;
+        let target = capture.filter(|capture| capture.owned).and_then(|capture| {
+            let path = PathBuf::from(&capture.path);
+            let format = match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+                "png" => ImageFormat::Png,
+                "jpg" | "jpeg" => ImageFormat::Jpeg,
+                "webp" => ImageFormat::WebP,
+                _ => return None,
+            };
+            Some((path, format))
+        });
+        let Some((path, format)) = target else {
+            return self.run(repo, request);
+        };
+        let settings = self
+            .settings
+            .settings()
+            .map_err(|error| SaveError::Settings(error.to_string()))?;
+        let general = &settings.general;
+        let now = self.ports.clock.now_local();
+        let created_at = now.unix_timestamp().saturating_mul(1000) + i64::from(now.millisecond());
+        let quality = quality_for(format, general.lossy_quality);
+        let image = &request.image;
+        let flattened = match format {
+            ImageFormat::Jpeg => Some(
+                effects::flatten(image, effects::Color::WHITE)
+                    .map_err(|error| SaveError::Codec(error.to_string()))?,
+            ),
+            _ => None,
+        };
+        let encoded = self
+            .ports
+            .codec
+            .encode(flattened.as_ref().unwrap_or(image), format, quality)
+            .map_err(|error| SaveError::Codec(error.to_string()))?;
+        let bytes = i64::try_from(encoded.len())
+            .map_err(|_| SaveError::Io("The encoded image is too large.".to_owned()))?;
+        let operation_id = repo
+            .operation_id(capture_id)
+            .map_err(history)?
+            .unwrap_or_else(|| Journal::operation_id(created_at, 0, &self.random.chars()));
+        self.keep_project(&operation_id, request.project.as_deref(), image, &encoded);
+        if let Err(error) = io::write_atomic(&path, &encoded) {
+            tracing::warn!(%error, "the edited capture could not replace the original");
+            self.ports.notifier.toast(Notice::new(
+                NOT_REPLACED_TITLE,
+                "The edit was saved as a new copy. The original is unchanged.".to_owned(),
+            ));
+            return self.run(repo, request);
+        }
+        repo.revise(NewRevision {
+            capture_id,
+            operation_id: &operation_id,
+            bytes,
+            width: i64::from(image.width()),
+            height: i64::from(image.height()),
+            created_at,
+        })
+        .map_err(history)?;
+        let thumbnail = self
+            .write_thumbnail(capture_id, image, quality)
+            .map_err(|error| tracing::warn!(%error, "the thumbnail could not be written"))
+            .ok();
+        if general.notifications {
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let mut notice = saved_notice(
+                &path,
+                &name,
+                image.width(),
+                image.height(),
+                request.source_app.as_deref(),
+                thumbnail,
+            );
+            notice.tag = Some(capture_tag(capture_id));
+            self.ports.notifier.toast_rich(notice);
+        }
+        let copied = step_enabled(&general.default_workflow, WorkflowStepKind::CopyImage)
+            && self.ports.clipboard.set_image(image).is_ok();
+        let file_name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned());
+        Ok(SaveOutcome {
+            capture_id: Some(capture_id),
+            file_name,
+            bytes,
+            width: image.width(),
+            height: image.height(),
+            path: Some(path),
+            copied,
+            saved: true,
+            history_pending: false,
+            operation_id: None,
+            next_counter: None,
+        })
     }
 
     pub fn pending_saves(&self) -> usize {
@@ -337,6 +486,8 @@ impl Saver {
                         SaveError::Io(format!("The save was interrupted at {point:?}."))
                     }
                 })?;
+
+        self.keep_project(&operation_id, request.project.as_deref(), &image, &encoded);
 
         let next_counter = counter;
         if let Err(error) = self.settings.set_counter(next_counter) {
@@ -894,6 +1045,68 @@ mod tests {
         let mut settings = Settings::default();
         settings.general.save_folder = "%USERPROFILE%\\Pictures\\Snapline".to_owned();
         settings
+    }
+
+    fn annotated(image: &Image) -> Option<Arc<Project>> {
+        let mut project = Project::plain(image.clone());
+        project
+            .annotations
+            .push(snapline_core::annotate::Annotation::new(
+                snapline_core::annotate::ShapeId(1),
+                snapline_core::annotate::Shape::redact(snapline_core::geometry::Rect::ZERO),
+            ));
+        Some(Arc::new(project))
+    }
+
+    #[test]
+    fn revising_a_capture_replaces_its_file_and_adds_a_revision() {
+        let mut fixture = Fixture::new(Settings::default());
+        let projects = fixture.profile.join("projects");
+        let saver = fixture.saver().with_projects(projects.clone());
+        let request = |width| CaptureRequest::new(image(width, 8), None, "shot").with_project(None);
+        let first = saver.run(&mut fixture.repo, request(10)).expect("save");
+        let id = first.capture_id.expect("id");
+        let picture = image(12, 8);
+        let edit =
+            CaptureRequest::new(picture.clone(), None, "shot").with_project(annotated(&picture));
+
+        let revised = saver.revise(&mut fixture.repo, id, edit).expect("revise");
+
+        assert_eq!(revised.capture_id, Some(id));
+        assert_eq!(revised.path, first.path);
+        let capture = fixture.repo.get(id).expect("read").expect("capture");
+        assert_eq!(capture.width, Some(12));
+        assert_eq!(fixture.repo.revisions(id).expect("revisions").len(), 2);
+        let operation = fixture
+            .repo
+            .operation_id(id)
+            .expect("read")
+            .expect("operation");
+        assert!(projects::exists(&projects, &operation));
+
+        saver
+            .revise(&mut fixture.repo, id, request(9))
+            .expect("revise again");
+
+        assert!(!projects::exists(&projects, &operation));
+    }
+
+    #[test]
+    fn a_project_that_does_not_match_the_saved_picture_is_not_kept() {
+        let mut fixture = Fixture::new(Settings::default());
+        let projects = fixture.profile.join("projects");
+        let saver = fixture.saver().with_projects(projects.clone());
+        let request =
+            CaptureRequest::new(image(10, 8), None, "shot").with_project(annotated(&image(20, 8)));
+
+        let saved = saver.run(&mut fixture.repo, request).expect("save");
+
+        let operation = fixture
+            .repo
+            .operation_id(saved.capture_id.expect("id"))
+            .expect("read")
+            .expect("operation");
+        assert!(!projects::exists(&projects, &operation));
     }
 
     #[test]

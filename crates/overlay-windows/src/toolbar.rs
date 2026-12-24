@@ -150,6 +150,7 @@ pub(crate) enum ToolbarAction {
     Redo,
     Copy,
     Save,
+    SaveCopy,
     Pin,
     Upload,
     Record,
@@ -210,6 +211,7 @@ impl ToolbarAction {
             Self::Redo => "Redo",
             Self::Copy => "Copy to clipboard",
             Self::Save => "Save",
+            Self::SaveCopy => "Save as a new copy",
             Self::Pin => "Pin to screen",
             Self::Upload => "Upload",
             Self::Record => "Record video",
@@ -359,6 +361,7 @@ pub(crate) fn layout(
     upload_label: f32,
     editing: bool,
     upload_on_finish: bool,
+    revisable: bool,
 ) -> Toolbar {
     let scale = signed(scale);
     let pad = TOOLBAR_PADDING * scale;
@@ -457,6 +460,16 @@ pub(crate) fn layout(
             gap,
             &mut placed,
         );
+        if revisable {
+            item(
+                &mut buttons,
+                &mut x,
+                ToolbarAction::SaveCopy,
+                TOOL_SIZE * scale,
+                gap,
+                &mut placed,
+            );
+        }
         item(
             &mut buttons,
             &mut x,
@@ -844,6 +857,17 @@ fn draw_button(
                 18.0 * scale,
             );
         }
+        ToolbarAction::SaveCopy => {
+            icons::draw(
+                icons,
+                gpu,
+                Icon::SaveCopy,
+                palette.text,
+                centre_x,
+                centre_y,
+                18.0 * scale,
+            );
+        }
         ToolbarAction::Record | ToolbarAction::Gif => {
             icons::draw(
                 icons,
@@ -945,7 +969,7 @@ mod tests {
 
     #[test]
     fn toolbar_order_matches_the_plan() {
-        let toolbar = layout(1, monitor(), 1.0, 47.0, true, true);
+        let toolbar = layout(1, monitor(), 1.0, 47.0, true, true, false);
         let actions = actions(&toolbar);
         let expected: Vec<ToolbarAction> = TOOLS
             .iter()
@@ -969,7 +993,7 @@ mod tests {
 
     #[test]
     fn capture_toolbar_offers_annotation_tools_and_completion() {
-        let toolbar = layout(0, monitor(), 1.0, 47.0, false, false);
+        let toolbar = layout(0, monitor(), 1.0, 47.0, false, false, false);
         let actions = actions(&toolbar);
         assert!(actions.contains(&ToolbarAction::Tool(Tool::Pen)));
         assert!(actions.contains(&ToolbarAction::Tool(Tool::Highlighter)));
@@ -980,7 +1004,7 @@ mod tests {
         assert!(!actions.contains(&ToolbarAction::Pin));
         assert!(actions.contains(&ToolbarAction::Record));
         assert!(actions.contains(&ToolbarAction::Gif));
-        let upload: Vec<_> = layout(0, monitor(), 1.0, 47.0, false, true)
+        let upload: Vec<_> = layout(0, monitor(), 1.0, 47.0, false, true, false)
             .buttons
             .iter()
             .map(|button| button.action)
@@ -991,15 +1015,15 @@ mod tests {
 
     #[test]
     fn cut_out_is_only_offered_in_the_editor() {
-        let capture = layout(0, monitor(), 1.0, 47.0, false, false);
+        let capture = layout(0, monitor(), 1.0, 47.0, false, false, false);
         assert!(!actions(&capture).contains(&ToolbarAction::Tool(Tool::CutOut)));
-        let editor = layout(0, monitor(), 1.0, 47.0, true, false);
+        let editor = layout(0, monitor(), 1.0, 47.0, true, false, false);
         assert!(actions(&editor).contains(&ToolbarAction::Tool(Tool::CutOut)));
     }
 
     #[test]
     fn the_editor_toolbar_has_no_record_buttons() {
-        let toolbar = layout(0, monitor(), 1.0, 47.0, true, false);
+        let toolbar = layout(0, monitor(), 1.0, 47.0, true, false, false);
         let actions = actions(&toolbar);
         assert!(!actions.contains(&ToolbarAction::Record));
         assert!(!actions.contains(&ToolbarAction::Gif));
@@ -1007,7 +1031,7 @@ mod tests {
 
     #[test]
     fn record_buttons_sit_between_copy_and_the_finish_button() {
-        let toolbar = layout(0, monitor(), 1.0, 47.0, false, false);
+        let toolbar = layout(0, monitor(), 1.0, 47.0, false, false, false);
         let actions = actions(&toolbar);
         let copy = actions
             .iter()
@@ -1024,7 +1048,7 @@ mod tests {
     fn toolbar_is_centred_fourteen_pixels_from_the_top() {
         for scale in [1.0_f32, 1.25, 1.5, 2.0] {
             let bounds = monitor();
-            let toolbar = layout(0, bounds, scale, 47.0 * scale, true, true);
+            let toolbar = layout(0, bounds, scale, 47.0 * scale, true, true, false);
             let centre = toolbar.rect.x.get() as f32 + toolbar.rect.width.get() as f32 / 2.0;
             let monitor_centre = bounds.x.get() as f32 + bounds.width.get() as f32 / 2.0;
             assert!((centre - monitor_centre).abs() <= 1.0);
@@ -1042,7 +1066,7 @@ mod tests {
 
     #[test]
     fn toolbar_buttons_are_the_documented_sizes() {
-        let toolbar = layout(0, monitor(), 1.0, 47.0, true, true);
+        let toolbar = layout(0, monitor(), 1.0, 47.0, true, true, false);
         for button in &toolbar.buttons {
             match button.action {
                 ToolbarAction::Tool(_) => {
@@ -1068,7 +1092,7 @@ mod tests {
 
     #[test]
     fn toolbar_buttons_never_overlap() {
-        let toolbar = layout(0, monitor(), 1.5, 70.0, true, true);
+        let toolbar = layout(0, monitor(), 1.5, 70.0, true, true, false);
         for (index, button) in toolbar.buttons.iter().enumerate() {
             for other in toolbar.buttons.iter().skip(index + 1) {
                 assert_eq!(button.rect.intersection(other.rect), None);
@@ -1079,7 +1103,7 @@ mod tests {
     #[test]
     fn a_narrow_monitor_wraps_the_toolbar_onto_two_rows() {
         let bounds = Rect::new(Px(0), Px(0), Px(1280), Px(720));
-        let toolbar = layout(0, bounds, 1.25, 59.0, true, true);
+        let toolbar = layout(0, bounds, 1.25, 59.0, true, true, false);
         assert!(toolbar.rect.x.get() >= bounds.x.get());
         assert!(toolbar.rect.right().get() <= bounds.right().get());
         assert_eq!(toolbar.separators.len(), 3);
@@ -1095,7 +1119,7 @@ mod tests {
 
     #[test]
     fn a_tool_with_options_gets_a_row_under_the_toolbar() {
-        let mut toolbar = layout(0, monitor(), 1.0, 47.0, true, true);
+        let mut toolbar = layout(0, monitor(), 1.0, 47.0, true, true, false);
         let before = toolbar.clone();
         add_options(&mut toolbar, &options_for(Tool::Pen), 1.0);
         assert_eq!(toolbar, before);
@@ -1112,7 +1136,7 @@ mod tests {
 
     #[test]
     fn hit_testing_separates_buttons_padding_and_outside() {
-        let toolbar = layout(0, monitor(), 1.0, 47.0, true, true);
+        let toolbar = layout(0, monitor(), 1.0, 47.0, true, true, false);
         let Some(first) = toolbar.buttons.first() else {
             return;
         };
@@ -1140,7 +1164,7 @@ mod tests {
     #[test]
     fn every_toolbar_button_has_a_screen_reader_name() {
         let state = state();
-        let toolbar = layout(0, monitor(), 1.0, 47.0, true, true);
+        let toolbar = layout(0, monitor(), 1.0, 47.0, true, true, false);
         for button in &toolbar.buttons {
             assert!(!button.action.label().is_empty());
             assert!(!button.action.announcement(&state).is_empty());

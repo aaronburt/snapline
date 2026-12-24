@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use snapline_core::actions::{ActionId, WORKFLOW_PREFIX};
+use snapline_core::annotate::Project;
 use snapline_core::effects::{self, EffectError, Font, Preset, Resources, TextRenderer};
 use snapline_core::ids::DestId;
 use snapline_core::image::Image;
@@ -50,7 +51,7 @@ impl RecordPort for UnavailableRecord {
 pub struct UnavailableAnnotate;
 
 impl AnnotatePort for UnavailableAnnotate {
-    fn annotate(&self, _image: &Image) -> Result<Image, WorkflowError> {
+    fn annotate(&self, _image: &Image) -> Result<(Image, Option<Arc<Project>>), WorkflowError> {
         Err(WorkflowError::NotAvailableYet)
     }
 }
@@ -58,7 +59,7 @@ impl AnnotatePort for UnavailableAnnotate {
 pub struct ServiceAnnotate;
 
 impl AnnotatePort for ServiceAnnotate {
-    fn annotate(&self, image: &Image) -> Result<Image, WorkflowError> {
+    fn annotate(&self, image: &Image) -> Result<(Image, Option<Arc<Project>>), WorkflowError> {
         crate::editor::annotate_image(image)
     }
 }
@@ -452,6 +453,7 @@ impl CapturePort for CaptureServicePort {
         .ok_or(WorkflowError::Cancelled)?;
         Ok(workflow::Captured {
             image: shot.image,
+            project: shot.project,
             annotated: region && annotate,
             action: shot.action,
             source_app: shot.source_app,
@@ -508,6 +510,7 @@ impl SavePort for WorkerSavePort {
         let window_title = request.file_name.unwrap_or_default();
         let source_app = request.source_app.map(str::to_owned);
         let mut capture = CaptureRequest::new(image.clone(), source_app, window_title);
+        capture.project = request.project;
         capture.workflow_save = true;
         capture.quiet = request.upload_follows;
         let outcome = self
@@ -667,6 +670,7 @@ impl UploadPort for QueueUploadPort {
                     let image = request.image.ok_or(WorkflowError::NotAvailableYet)?;
                     self.save.save(SaveRequest {
                         image: Some(image),
+                        project: None,
                         recording: request.recording,
                         recording_details: None,
                         converted: request.converted,
@@ -1258,9 +1262,9 @@ mod tests {
     }
 
     impl AnnotatePort for FakePorts {
-        fn annotate(&self, image: &Image) -> Result<Image, WorkflowError> {
+        fn annotate(&self, image: &Image) -> Result<(Image, Option<Arc<Project>>), WorkflowError> {
             self.log("annotate");
-            Ok(image.clone())
+            Ok((image.clone(), None))
         }
     }
 

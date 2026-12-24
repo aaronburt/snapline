@@ -5,8 +5,8 @@ use time::{Duration, OffsetDateTime, PrimitiveDateTime, Time};
 
 use super::{
     capture_name, BorrowedFile, Capture, CaptureId, CaptureKind, Cursor, DeletedCapture,
-    HistoryError, HistoryFilter, HistoryPage, HistoryStats, NewCapture, Origin, RecordedCapture,
-    Revision, UploadRecord, UploadState, UploadUpdate,
+    HistoryError, HistoryFilter, HistoryPage, HistoryStats, NewCapture, NewRevision, Origin,
+    RecordedCapture, Revision, UploadRecord, UploadState, UploadUpdate,
 };
 
 const PAGE_SIZE: usize = 60;
@@ -138,6 +138,68 @@ impl HistoryRepo {
                 |row| row.get(0),
             )
             .optional()?)
+    }
+
+    pub fn operation_id(&self, id: CaptureId) -> Result<Option<String>, HistoryError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT operation_id FROM capture WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
+    pub fn revise(&mut self, revision: NewRevision<'_>) -> Result<(), HistoryError> {
+        let transaction = self.conn.transaction()?;
+        let row: Option<(String, Option<String>, Option<String>)> = transaction
+            .query_row(
+                "SELECT path, source_app, ocr_text FROM capture WHERE id = ?1",
+                [revision.capture_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let Some((path, source_app, old_text)) = row else {
+            return Ok(());
+        };
+        transaction.execute(
+            "UPDATE capture SET bytes = ?1, width = ?2, height = ?3, ocr_text = NULL,
+             operation_id = ?4, current_revision = current_revision + 1 WHERE id = ?5",
+            params![
+                revision.bytes,
+                revision.width,
+                revision.height,
+                revision.operation_id,
+                revision.capture_id
+            ],
+        )?;
+        transaction.execute(
+            "INSERT INTO capture_revision (capture_id, revision, path, bytes, width, height, created_at)
+             SELECT id, current_revision, path, bytes, width, height, ?1 FROM capture WHERE id = ?2",
+            params![revision.created_at, revision.capture_id],
+        )?;
+        transaction.execute(
+            DELETE_FTS,
+            params![
+                revision.capture_id,
+                capture_name(&path),
+                source_app,
+                old_text
+            ],
+        )?;
+        transaction.execute(
+            INSERT_FTS,
+            params![
+                revision.capture_id,
+                capture_name(&path),
+                source_app,
+                Option::<String>::None
+            ],
+        )?;
+        transaction.commit()?;
+        Ok(())
     }
 
     pub fn current_revision(&self, id: CaptureId) -> Result<Option<Revision>, HistoryError> {

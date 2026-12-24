@@ -13,6 +13,7 @@ pub struct Paths {
     pub history_file: PathBuf,
     pub thumbs_dir: PathBuf,
     pub pending_dir: PathBuf,
+    pub projects_dir: PathBuf,
     pub upload_staging_dir: PathBuf,
     pub logs_dir: PathBuf,
     pub crashes_dir: PathBuf,
@@ -65,6 +66,11 @@ impl Paths {
         } else {
             local_dir.join("pending")
         };
+        let projects_dir = if portable {
+            data_dir.join("projects")
+        } else {
+            local_dir.join("projects")
+        };
         let upload_staging_dir = if portable {
             data_dir.join("upload-staging")
         } else {
@@ -83,6 +89,7 @@ impl Paths {
             history_file,
             thumbs_dir,
             pending_dir,
+            projects_dir,
             upload_staging_dir,
             logs_dir,
             crashes_dir: local_dir.join("crashes"),

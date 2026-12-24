@@ -16,6 +16,7 @@ use crate::dto::history::{
     CaptureDto, CaptureKindDto, Cursor, HistoryFilter, HistoryPage, HistoryReq, HistoryResp,
     HistoryStats, UploadDto, UploadStateDto,
 };
+use crate::projects;
 use crate::{ServiceError, Services};
 
 const PREVIEW_MAX_BYTES: u64 = 128 * 1024 * 1024;
@@ -122,6 +123,46 @@ impl HistoryService {
                         bytes: stats.bytes,
                         uploaded_this_week: stats.uploaded_this_week,
                     },
+                })
+            }
+            HistoryReq::EditState { id } => {
+                let paths = self.paths()?;
+                let capture = self.capture(&paths, id)?;
+                let repo = HistoryRepo::open_read(&paths.history_file).map_err(edit_error)?;
+                let editable = repo
+                    .operation_id(id)
+                    .map_err(edit_error)?
+                    .is_some_and(|operation| projects::exists(&paths.projects_dir, &operation));
+                let revised_at = repo
+                    .current_revision(id)
+                    .map_err(edit_error)?
+                    .filter(|revision| revision.revision > 1)
+                    .map(|revision| revision.created_at);
+                let changed_since_upload =
+                    revised_at
+                        .zip(capture.upload.as_ref())
+                        .is_some_and(|(revised, upload)| {
+                            upload.url.is_some() && upload.updated_at < revised
+                        });
+                Ok(HistoryResp::EditState {
+                    editable,
+                    changed_since_upload,
+                })
+            }
+            HistoryReq::Flatten { id } => {
+                let paths = self.paths()?;
+                let operation = HistoryRepo::open_read(&paths.history_file)
+                    .map_err(edit_error)?
+                    .operation_id(id)
+                    .map_err(edit_error)?;
+                if let Some(operation) = &operation {
+                    projects::remove(&paths.projects_dir, operation).map_err(|error| {
+                        tracing::warn!(%error, "an editable project could not be removed");
+                        ServiceError::Io("The annotations could not be removed.".to_owned())
+                    })?;
+                }
+                Ok(HistoryResp::Flatten {
+                    flattened: operation.is_some(),
                 })
             }
             HistoryReq::ConfirmDelete { id } => {
@@ -348,6 +389,11 @@ impl HistoryService {
                 tracing::warn!(%error, "history thumbnail could not be removed");
             }
         }
+        if let Some(operation) = repo.operation_id(id).map_err(delete_error)? {
+            if let Err(error) = projects::remove(&paths.projects_dir, &operation) {
+                tracing::warn!(%error, "an editable project could not be removed");
+            }
+        }
         repo.delete(id).map_err(delete_error)?;
         Ok(())
     }
@@ -495,6 +541,11 @@ fn read_error(error: HistoryError) -> ServiceError {
             ServiceError::Io("The History could not be read.".to_owned())
         }
     }
+}
+
+fn edit_error(error: HistoryError) -> ServiceError {
+    tracing::warn!(%error, "the History could not be read");
+    ServiceError::Io("The History could not be read.".to_owned())
 }
 
 fn delete_error(error: HistoryError) -> ServiceError {

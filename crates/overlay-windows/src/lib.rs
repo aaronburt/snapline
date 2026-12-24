@@ -35,8 +35,11 @@ pub mod toolbar;
 pub mod tools;
 pub mod window;
 
+use std::sync::Arc;
+
+use snapline_core::annotate::Project;
 use snapline_core::geometry::{Point, Rect};
-use snapline_core::image::Image;
+use snapline_core::image::{Image, ImageError};
 use snapline_core::overlay::RegionShape;
 use snapline_core::overlay::{Rgb, SnapSet, Tool};
 use snapline_core::ports::FrozenDesktop;
@@ -82,6 +85,7 @@ pub enum OverlayAction {
     Upload,
     Record,
     Gif,
+    SaveCopy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -240,22 +244,24 @@ impl SelectRequest {
 
 #[derive(Debug, Clone)]
 pub struct EditRequest {
-    pub image: Image,
+    pub project: Project,
+    pub revisable: bool,
     pub magnifier: MagnifierSettings,
     pub theme: Theme,
 }
 
 impl EditRequest {
-    pub fn new(image: Image) -> Self {
+    pub fn new(project: Project, revisable: bool) -> Self {
         Self {
-            image,
+            project,
+            revisable,
             magnifier: MagnifierSettings::default(),
             theme: Theme::Dark,
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct OverlayResult {
     pub action: Option<OverlayAction>,
     pub selection: Rect,
@@ -264,6 +270,7 @@ pub struct OverlayResult {
     pub colour: Rgb,
     pub image: Option<Image>,
     pub outline: Vec<Point>,
+    pub project: Option<Arc<Project>>,
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -276,6 +283,12 @@ pub enum OverlayError {
     Cancelled,
     #[error("The overlay could not use the graphics device: {0}")]
     Device(String),
+}
+
+impl From<ImageError> for OverlayError {
+    fn from(error: ImageError) -> Self {
+        Self::Device(error.to_string())
+    }
 }
 
 pub struct OverlayHostImpl;

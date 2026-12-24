@@ -45,6 +45,7 @@ fn execute(
     let tool = context.scene.tool;
     let colour = context.scene.colour.rgb();
     let image = context.flattened.take();
+    let project = context.project.take();
     let annotated = context.scene.annotate;
     let outline = std::mem::take(&mut context.scene.trail);
     context.destroy();
@@ -65,6 +66,7 @@ fn execute(
             colour,
             image,
             outline,
+            project,
         }),
         Some(Outcome::Cancel) | None => Err(OverlayError::Cancelled),
     }

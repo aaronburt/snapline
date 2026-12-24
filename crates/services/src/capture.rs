@@ -208,6 +208,7 @@ struct Inner {
 }
 
 pub(crate) struct Shot {
+    pub project: Option<std::sync::Arc<snapline_core::annotate::Project>>,
     pub image: Image,
     pub source_app: Option<String>,
     pub action: Option<snapline_core::ports::OverlayAction>,
@@ -282,6 +283,7 @@ impl CaptureService {
         let frozen = monitor_for(&desktop, result.monitor, result.selection.center())
             .or_else(|| desktop.monitors.first())
             .ok_or_else(no_monitor)?;
+        let project = result.project;
         let (image, rect) = if let Some(image) = result.image {
             (image, result.selection)
         } else {
@@ -295,6 +297,7 @@ impl CaptureService {
             .context
             .capture_complete(&image, settings.capture.shutter_sound);
         Ok(Some(Shot {
+            project,
             image,
             source_app,
             action: result.action,
@@ -348,6 +351,7 @@ impl CaptureService {
             .context
             .capture_complete(&image, settings.capture.shutter_sound);
         Ok(Some(Shot {
+            project: None,
             image,
             source_app,
             action: None,
@@ -395,6 +399,7 @@ impl CaptureService {
             .context
             .capture_complete(&image, settings.capture.shutter_sound);
         Ok(Some(Shot {
+            project: None,
             image,
             source_app,
             action: None,
@@ -480,6 +485,7 @@ impl CaptureService {
             .context
             .capture_complete(&image, settings.capture.shutter_sound);
         Ok(Some(Shot {
+            project: None,
             image,
             source_app,
             action: None,
@@ -548,6 +554,7 @@ impl CaptureService {
             .context
             .capture_complete(&image, settings.capture.shutter_sound);
         Ok(Some(Shot {
+            project: None,
             image,
             source_app,
             action: None,
@@ -568,6 +575,7 @@ impl CaptureService {
         let source_app = self.inner.context.process_name(window);
         self.inner.context.capture_complete(&image, sound);
         Ok(Some(Shot {
+            project: None,
             image,
             source_app,
             action: None,
@@ -1153,6 +1161,7 @@ mod tests {
 
     fn selected(rect: Rect, monitor: u32) -> Result<PortOverlayResult, PortOverlayError> {
         Ok(PortOverlayResult {
+            project: None,
             action: Some(PortOverlayAction::Copy),
             selection: rect,
             monitor: Some(monitor),

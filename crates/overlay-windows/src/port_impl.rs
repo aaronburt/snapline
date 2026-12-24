@@ -16,7 +16,7 @@ impl core_ports::OverlayHost for OverlayHostImpl {
         Ok(core_ports::OverlayResult {
             action: result.action.map(|action| match action {
                 OverlayAction::Copy => core_ports::OverlayAction::Copy,
-                OverlayAction::Save => core_ports::OverlayAction::Save,
+                OverlayAction::Save | OverlayAction::SaveCopy => core_ports::OverlayAction::Save,
                 OverlayAction::Pin => core_ports::OverlayAction::Pin,
                 OverlayAction::Upload => core_ports::OverlayAction::Upload,
                 OverlayAction::Record => core_ports::OverlayAction::Record,
@@ -27,6 +27,7 @@ impl core_ports::OverlayHost for OverlayHostImpl {
             tool: result.tool,
             colour: result.colour,
             image: result.image,
+            project: result.project,
         })
     }
 

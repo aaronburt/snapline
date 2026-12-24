@@ -334,6 +334,7 @@ pub struct OverlayResult {
     pub tool: crate::overlay::Tool,
     pub colour: crate::overlay::Rgb,
     pub image: Option<Image>,
+    pub project: Option<std::sync::Arc<crate::annotate::Project>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

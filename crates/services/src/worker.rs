@@ -26,6 +26,11 @@ enum Command {
         request: CaptureRequest,
         reply: Sender<Result<SaveOutcome, ServiceError>>,
     },
+    Revise {
+        capture_id: i64,
+        request: CaptureRequest,
+        reply: Sender<Result<SaveOutcome, ServiceError>>,
+    },
     SaveRecording {
         file: recording::RecordedFile,
         reply: Sender<Result<recording::SavedRecording, ServiceError>>,
@@ -57,6 +62,22 @@ impl Handle {
         let (reply, response) = bounded(1);
         self.commands
             .send(Command::Save { request, reply })
+            .map_err(|_| ServiceError::Busy)?;
+        response.recv().map_err(|_| ServiceError::Busy)?
+    }
+
+    pub fn revise_capture(
+        &self,
+        capture_id: i64,
+        request: CaptureRequest,
+    ) -> Result<SaveOutcome, ServiceError> {
+        let (reply, response) = bounded(1);
+        self.commands
+            .send(Command::Revise {
+                capture_id,
+                request,
+                reply,
+            })
             .map_err(|_| ServiceError::Busy)?;
         response.recv().map_err(|_| ServiceError::Busy)?
     }
@@ -95,6 +116,7 @@ impl Worker {
             .map_err(|error| ServiceError::Io(error.to_string()))?;
         let thumbs_dir = paths.thumbs_dir.clone();
         let pending_dir = paths.pending_dir.clone();
+        let projects_dir = paths.projects_dir.clone();
         let profile = user_profile(&paths);
         let (commands, inbox) = unbounded();
         let (outbox, events) = unbounded();
@@ -110,7 +132,8 @@ impl Worker {
                     }
                 };
                 let settings: Arc<dyn SettingsAccess> = Arc::new(services.clone());
-                let saver = Saver::new(settings, ports, thumbs_dir, pending_dir, profile);
+                let saver = Saver::new(settings, ports, thumbs_dir, pending_dir, profile)
+                    .with_projects(projects_dir);
                 if ready_tx.send(Ok(())).is_err() {
                     return;
                 }
@@ -190,6 +213,17 @@ fn run(
                 }
                 if let Err(error) = &outcome {
                     tracing::warn!(%error, "a capture could not be saved");
+                }
+                let _ = reply.send(outcome.map_err(ServiceError::from));
+            }
+            Command::Revise {
+                capture_id,
+                request,
+                reply,
+            } => {
+                let outcome = saver.revise(&mut repo, capture_id, request);
+                if let Err(error) = &outcome {
+                    tracing::warn!(%error, "an edited capture could not be saved");
                 }
                 let _ = reply.send(outcome.map_err(ServiceError::from));
             }
