@@ -5,8 +5,8 @@ use time::{Duration, OffsetDateTime, PrimitiveDateTime, Time};
 
 use super::{
     capture_name, BorrowedFile, Capture, CaptureId, CaptureKind, Cursor, DeletedCapture,
-    HistoryError, HistoryFilter, HistoryPage, HistoryStats, NewCapture, Origin, RecordedCapture,
-    Revision, TextJob, UploadRecord, UploadState, UploadUpdate,
+    HistoryError, HistoryFilter, HistoryPage, HistoryStats, NewCapture, NewRevision, Origin,
+    RecordedCapture, Revision, TextJob, UploadRecord, UploadState, UploadUpdate,
 };
 
 const PAGE_SIZE: usize = 60;
@@ -138,6 +138,41 @@ impl HistoryRepo {
                 |row| row.get(0),
             )
             .optional()?)
+    }
+
+    pub fn operation_id(&self, id: CaptureId) -> Result<Option<String>, HistoryError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT operation_id FROM capture WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
+    pub fn revise(&mut self, revision: NewRevision<'_>) -> Result<(), HistoryError> {
+        let transaction = self.conn.transaction()?;
+        replace_text(&transaction, revision.capture_id, None)?;
+        transaction.execute(
+            "UPDATE capture SET bytes = ?1, width = ?2, height = ?3, text_state = 'new',
+             operation_id = ?4, current_revision = current_revision + 1 WHERE id = ?5",
+            params![
+                revision.bytes,
+                revision.width,
+                revision.height,
+                revision.operation_id,
+                revision.capture_id
+            ],
+        )?;
+        transaction.execute(
+            "INSERT INTO capture_revision (capture_id, revision, path, bytes, width, height, created_at)
+             SELECT id, current_revision, path, bytes, width, height, ?1 FROM capture WHERE id = ?2",
+            params![revision.created_at, revision.capture_id],
+        )?;
+        transaction.commit()?;
+        Ok(())
     }
 
     pub fn current_revision(&self, id: CaptureId) -> Result<Option<Revision>, HistoryError> {

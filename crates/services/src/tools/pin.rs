@@ -95,6 +95,7 @@ mod tests {
         EditorPorts, EditorResult, EditorSaver, EditorUploader,
     };
     use crate::saver::SaveOutcome;
+    use snapline_core::annotate::Project;
 
     struct StubCodec;
 
@@ -122,7 +123,7 @@ mod tests {
     struct StubHost;
 
     impl EditorHost for StubHost {
-        fn open(&self, _image: Image) -> Result<EditorResult, ServiceError> {
+        fn open(&self, _source: Project, _revisable: bool) -> Result<EditorResult, ServiceError> {
             Ok(EditorResult::cancelled())
         }
     }
@@ -168,7 +169,12 @@ mod tests {
     struct StubSaver;
 
     impl EditorSaver for StubSaver {
-        fn save(&self, _image: Image, _title: String) -> Result<SaveOutcome, ServiceError> {
+        fn save(
+            &self,
+            _image: Image,
+            _title: String,
+            _project: Option<Arc<Project>>,
+        ) -> Result<SaveOutcome, ServiceError> {
             Err(ServiceError::NotYet)
         }
     }

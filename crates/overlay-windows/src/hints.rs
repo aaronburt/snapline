@@ -38,12 +38,12 @@ pub(crate) fn hint_text(tool: Tool, next_step: u32) -> String {
         Tool::Arrow => "Arrow: drag from tail to tip · drag the middle to curve it".to_string(),
         Tool::Pen => "Pen: draw freehand".to_string(),
         Tool::Highlighter => "Highlighter: drag over text".to_string(),
-        Tool::Text => "Text: click to type a label".to_string(),
+        Tool::Text => "Text: click to type a label, or click one to change it".to_string(),
         Tool::Step => format!("Step: click to place {next_step} next"),
         Tool::Blur => "Pixelate: drag over anything private".to_string(),
         Tool::Line => "Line: drag from end to end · Shift to snap to 45°".to_string(),
         Tool::FreehandArrow => "Freehand arrow: draw, the head follows your stroke".to_string(),
-        Tool::Redact => "Black out: drag over anything private".to_string(),
+        Tool::Redact => "Black out: drag over anything private · permanent once saved".to_string(),
         Tool::Spotlight => "Spotlight: drag around what should stay bright".to_string(),
         Tool::Balloon => {
             "Speech balloon: drag a box, type, then drag the tail tip to aim it".to_string()
@@ -169,7 +169,10 @@ mod tests {
             hint_text(Tool::Highlighter, 1),
             "Highlighter: drag over text"
         );
-        assert_eq!(hint_text(Tool::Text, 1), "Text: click to type a label");
+        assert_eq!(
+            hint_text(Tool::Text, 1),
+            "Text: click to type a label, or click one to change it"
+        );
         assert_eq!(hint_text(Tool::Step, 4), "Step: click to place 4 next");
         assert_eq!(
             hint_text(Tool::Blur, 1),

@@ -163,6 +163,7 @@ pub fn cleanup(host: &dyn UninstallHost, paths: &Paths) -> UninstallReport {
         remove_file(&mut report, &sidecar(&paths.history_file, "-wal"));
         remove_file(&mut report, &sidecar(&paths.history_file, "-shm"));
         remove_directory(&mut report, &paths.thumbs_dir);
+        remove_directory(&mut report, &paths.projects_dir);
         remove_directory(&mut report, &paths.logs_dir);
     }
 

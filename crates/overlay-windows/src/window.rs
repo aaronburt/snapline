@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use snapline_core::annotate::{
-    balloon_box, balloon_text_origin, crop_image, Document, Shape, ShapeId, Style,
+    balloon_box, balloon_text_origin, crop_image, Document, Project, Shape, ShapeId, Style,
 };
 use snapline_core::geometry::{Point, Px, Rect, Size};
 use snapline_core::image::Image;
@@ -137,6 +137,7 @@ pub(crate) struct Scene {
     pub trail: Vec<Point>,
     pub annotate: bool,
     pub editing: bool,
+    pub revisable: bool,
     pub upload_on_finish: bool,
     pub record: bool,
     pub cursor: Option<Point>,
@@ -205,6 +206,7 @@ pub(crate) struct Layout {
 
 pub(crate) struct Context {
     pub(crate) flattened: Option<Image>,
+    pub(crate) project: Option<std::sync::Arc<Project>>,
     pub windows: Vec<WindowState>,
     pub scene: Scene,
     pub gpu: Gpu,
@@ -228,7 +230,7 @@ pub(crate) struct Context {
     tracking_mouse: bool,
     tools: Session,
     text_edit: Option<TextInput>,
-    balloon_edit: Option<ShapeId>,
+    editing_text: Option<ShapeId>,
     pick_at: Option<Point>,
     picking: bool,
     pill: Option<tools::ColourPill>,
@@ -308,9 +310,10 @@ impl Context {
     }
 
     pub(crate) fn build_edit(req: EditRequest) -> Result<Self, OverlayError> {
+        let image = std::sync::Arc::clone(&req.project.base);
         let size = Size::new(
-            Px(i32::try_from(req.image.width()).unwrap_or(i32::MAX)),
-            Px(i32::try_from(req.image.height()).unwrap_or(i32::MAX)),
+            Px(i32::try_from(image.width()).unwrap_or(i32::MAX)),
+            Px(i32::try_from(image.height()).unwrap_or(i32::MAX)),
         );
         let origin = edit_origin(size);
         let monitor = Monitor {
@@ -327,11 +330,11 @@ impl Context {
                 scale: 1.0,
                 origin,
                 size,
-                image: std::sync::Arc::new(req.image),
+                image,
             },
             true,
         )];
-        Self::build(
+        let mut context = Self::build(
             sources,
             true,
             true,
@@ -339,7 +342,12 @@ impl Context {
             req.magnifier,
             false,
             req.theme,
-        )
+        )?;
+        context.scene.revisable = req.revisable;
+        context.scene.document = Some(req.project.document());
+        context.scene.document_rect = Rect::from_origin_size(origin, size);
+        context.scene.document_scale = req.project.scale;
+        Ok(context)
     }
 
     fn build(
@@ -382,6 +390,7 @@ impl Context {
             overlay,
             annotate,
             editing,
+            revisable: false,
             upload_on_finish: false,
             record: false,
             cursor: None,
@@ -408,6 +417,7 @@ impl Context {
         let stroke = canvas_d2d::stroke_style(&gpu);
         let context = Self {
             flattened: None,
+            project: None,
             windows: Vec::new(),
             scene,
             gpu,
@@ -431,7 +441,7 @@ impl Context {
             tracking_mouse: false,
             tools: Session::default(),
             text_edit: None,
-            balloon_edit: None,
+            editing_text: None,
             pick_at: None,
             picking: false,
             pill: None,
@@ -695,26 +705,38 @@ impl Context {
         );
     }
 
-    fn begin_balloon_text(&mut self, id: ShapeId) {
-        let origin = self.scene.document.as_ref().and_then(|document| {
+    fn begin_existing_text(&mut self, id: ShapeId) {
+        let found = self.scene.document.as_ref().and_then(|document| {
             match &document.annotation(id)?.shape {
                 Shape::Balloon {
                     rect, text, style, ..
                 } => Some((
                     balloon_text_origin(balloon_box(*rect, text, style.font.size.px())),
+                    text.clone(),
+                    style.colour,
                     style.font,
                 )),
+                Shape::Text {
+                    origin,
+                    text,
+                    colour,
+                    font,
+                } => Some((*origin, text.clone(), *colour, *font)),
                 _ => None,
             }
         });
-        let Some((origin, font)) = origin else {
+        let Some((origin, text, colour, font)) = found else {
             return;
         };
-        let chosen = self.scene.options.font;
+        let chosen = (self.scene.colour, self.scene.options.font);
+        self.scene.colour = tools::toolbar_colour(colour);
         self.scene.options.font = font;
         self.begin_text(origin);
-        self.scene.options.font = chosen;
-        self.balloon_edit = self.text_edit.is_some().then_some(id);
+        (self.scene.colour, self.scene.options.font) = chosen;
+        if let Some(edit) = &self.text_edit {
+            edit.set_text(&text.replace('\r', "").replace('\n', "\r\n"));
+            self.editing_text = Some(id);
+        }
     }
 
     fn commit_text(&mut self) {
@@ -722,11 +744,17 @@ impl Context {
             return;
         };
         let text = edit.text();
-        let balloon = self.balloon_edit.take();
+        let existing = self.editing_text.take();
         if let Some(document) = self.scene.document.as_mut() {
-            if let Some(id) = balloon {
+            if let Some(id) = existing {
                 if !text.trim().is_empty() {
                     let _ = document.edit_text(id, text);
+                } else if matches!(
+                    document.annotation(id).map(|item| &item.shape),
+                    Some(Shape::Text { .. })
+                ) {
+                    let _ = document.remove(id);
+                    self.tools.sanitize(document);
                 }
                 return;
             }
@@ -742,7 +770,7 @@ impl Context {
 
     fn cancel_text(&mut self) {
         self.text_edit = None;
-        self.balloon_edit = None;
+        self.editing_text = None;
     }
 
     fn copy_colour(&mut self, rgb: snapline_core::overlay::Rgb) {
@@ -772,6 +800,64 @@ impl Context {
         let _ = unsafe { KillTimer(Some(hwnd), PILL_TIMER_ID) };
     }
 
+    fn compose(&self, selection: Rect) -> (Option<Image>, Option<std::sync::Arc<Project>>) {
+        let Some(document) = self
+            .scene
+            .document
+            .as_ref()
+            .filter(|document| !document.is_empty())
+        else {
+            return (self.flatten(selection), None);
+        };
+        let region = if self.scene.editing {
+            Some(document.crop())
+        } else {
+            selection_in_document(
+                document.crop(),
+                self.scene.document_rect.origin(),
+                selection,
+            )
+        };
+        let Some(region) = region else {
+            return (None, None);
+        };
+        let committed = Project::commit(document, region, self.scene.document_scale, |part| {
+            self.render(part, part.crop())
+                .ok_or_else(|| OverlayError::Device("The annotations could not be drawn.".into()))
+        });
+        match committed {
+            Ok((project, image)) => {
+                let project =
+                    (!project.annotations.is_empty()).then(|| std::sync::Arc::new(project));
+                (Some(image), project)
+            }
+            Err(_) => (None, None),
+        }
+    }
+
+    fn render(&self, document: &Document, region: Rect) -> Option<Image> {
+        canvas_d2d::render_document_region(
+            &self.gpu,
+            document,
+            self.scene.document_scale,
+            self.stroke.as_ref(),
+            region,
+        )
+        .ok()
+        .or_else(|| {
+            if document
+                .annotations()
+                .iter()
+                .any(|annotation| matches!(annotation.shape, Shape::Text { .. }))
+            {
+                None
+            } else {
+                let image = document.render().ok()?;
+                crop_image(&image, local_rect(region, document.crop().origin())).ok()
+            }
+        })
+    }
+
     fn flatten(&self, selection: Rect) -> Option<Image> {
         if let Some(document) = &self.scene.document {
             let region = if self.scene.editing {
@@ -783,27 +869,7 @@ impl Context {
                     selection,
                 )?
             };
-            return canvas_d2d::render_document_region(
-                &self.gpu,
-                document,
-                self.scene.document_scale,
-                self.stroke.as_ref(),
-                region,
-            )
-            .ok()
-            .or_else(|| {
-                if document.annotations().iter().any(|annotation| {
-                    matches!(
-                        annotation.shape,
-                        snapline_core::annotate::Shape::Text { .. }
-                    )
-                }) {
-                    None
-                } else {
-                    let image = document.render().ok()?;
-                    crop_image(&image, local_rect(region, document.crop().origin())).ok()
-                }
-            });
+            return self.render(document, region);
         }
         let bounds = self
             .windows
@@ -894,7 +960,7 @@ impl Context {
         let stroke = self.stroke.as_ref();
         let focus = self.toolbar_focus;
         let text_preview = self.text_edit.as_ref().map(|edit| {
-            self.balloon_edit
+            self.editing_text
                 .and_then(|id| {
                     let shape = scene.document.as_ref()?.annotation(id)?.shape.clone();
                     shape.with_text(edit.text())
@@ -1099,7 +1165,7 @@ impl Context {
     }
 
     fn finish(&mut self, action: Option<OverlayAction>, selection: Selection) {
-        self.flattened = self.flatten(selection.rect);
+        (self.flattened, self.project) = self.compose(selection.rect);
         let monitor = if self.scene.editing {
             None
         } else {
@@ -1360,6 +1426,10 @@ impl Context {
             }
             ToolbarAction::Save => {
                 self.scene.pending_action = Some(OverlayAction::Save);
+                self.apply(Input::Upload);
+            }
+            ToolbarAction::SaveCopy => {
+                self.scene.pending_action = Some(OverlayAction::SaveCopy);
                 self.apply(Input::Upload);
             }
             ToolbarAction::Pin => {
@@ -1757,6 +1827,7 @@ impl Context {
                         }
                         match result {
                             tools::Press::Text(origin) => self.begin_text(origin),
+                            tools::Press::EditText(id) => self.begin_existing_text(id),
                             tools::Press::Copied(rgb) => self.copy_colour(rgb),
                             tools::Press::PickImage(at) => {
                                 self.pick_at = Some(at);
@@ -1804,7 +1875,7 @@ impl Context {
                             self.tools.release(local, document, shift);
                         }
                         if let Some(id) = self.tools.take_awaiting_text() {
-                            self.begin_balloon_text(id);
+                            self.begin_existing_text(id);
                         }
                     } else if matches!(self.scene.overlay.state, State::Adjusting { .. }) {
                         self.apply(Input::Release(point));
@@ -2052,6 +2123,7 @@ fn make_layout(
             upload_width,
             scene.editing,
             scene.upload_on_finish,
+            scene.revisable,
         ));
         if let Some(toolbar) = toolbar.as_mut() {
             let (options_tool, _) = scene.shown_style(selected);

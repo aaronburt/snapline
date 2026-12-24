@@ -1,8 +1,10 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use thiserror::Error;
 use time::OffsetDateTime;
 
+use crate::annotate::Project;
 use crate::image::Image;
 use crate::link_format::LinkFormat;
 use crate::ports::{Notice, SoundId};
@@ -14,6 +16,7 @@ use super::{
 
 pub struct SaveRequest<'a> {
     pub image: Option<&'a Image>,
+    pub project: Option<Arc<Project>>,
     pub recording: Option<&'a Path>,
     pub recording_details: Option<RecordingDetails>,
     pub converted: Option<&'a Path>,
@@ -56,6 +59,7 @@ pub struct Uploaded {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunContext {
     pub image: Option<Image>,
+    pub project: Option<Arc<Project>>,
     pub recording: Option<PathBuf>,
     pub recording_details: Option<RecordingDetails>,
     pub converted: Option<PathBuf>,
@@ -400,6 +404,7 @@ fn execute_step(
                 .capture_for_workflow(*kind, annotate)
                 .map_err(|error| port_error(index, step, error))?;
             context.image = Some(captured.image);
+            context.project = captured.project;
             context.source_app = captured.source_app;
             context.capture_annotated = captured.annotated;
             context.capture_action = captured.action;
@@ -452,12 +457,14 @@ fn execute_step(
                     .annotate(image)
                     .map_err(|error| port_error(index, step, error))?
             };
-            context.image = Some(annotated);
+            context.image = Some(annotated.0);
+            context.project = annotated.1;
             Ok(StepStatus::Done)
         }
         Step::Save => {
             let request = SaveRequest {
                 image: context.image.as_ref(),
+                project: context.project.clone(),
                 recording: context.recording.as_deref(),
                 recording_details: context.recording_details,
                 converted: context.converted.as_deref(),
@@ -1051,6 +1058,7 @@ mod tests {
         ) -> Result<crate::workflow::Captured, WorkflowError> {
             self.capture_annotation_requested.set(annotate);
             Ok(crate::workflow::Captured {
+                project: None,
                 image: self.capture(kind)?,
                 annotated: self.capture_has_annotation.get(),
                 action: self.capture_action.get(),
@@ -1096,10 +1104,10 @@ mod tests {
     }
 
     impl AnnotatePort for Fake {
-        fn annotate(&self, _image: &Image) -> Result<Image, WorkflowError> {
+        fn annotate(&self, _image: &Image) -> Result<(Image, Option<Arc<Project>>), WorkflowError> {
             self.annotate_calls.set(self.annotate_calls.get() + 1);
             match self.annotate_mode.get() {
-                Mode::Ready => Ok(self.image.clone()),
+                Mode::Ready => Ok((self.image.clone(), None)),
                 Mode::NotAvailable => Err(WorkflowError::NotAvailableYet),
                 Mode::Fail => Err(WorkflowError::Failed("annotate failed".to_string())),
             }

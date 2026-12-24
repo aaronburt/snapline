@@ -157,6 +157,7 @@ impl OverlayHost for LinuxOverlay {
         match choice {
             Choice::Cancelled => Err(OverlayError::Cancelled),
             Choice::Selected(selection) => Ok(OverlayResult {
+                project: None,
                 action: None,
                 selection,
                 monitor: Some(monitor),

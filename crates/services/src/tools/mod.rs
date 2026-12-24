@@ -115,6 +115,7 @@ fn editor_outcome(outcome: EditorOutcome) -> EditorOutcomeDto {
             EditorAction::Save => EditorActionDto::Save,
             EditorAction::Pin => EditorActionDto::Pin,
             EditorAction::Upload => EditorActionDto::Upload,
+            EditorAction::SaveCopy => EditorActionDto::Save,
         }),
         capture_id: outcome.capture_id,
         path: outcome.path.map(|path| path.to_string_lossy().into_owned()),

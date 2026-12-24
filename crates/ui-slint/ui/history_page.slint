@@ -717,6 +717,50 @@ component DetailPane inherits Rectangle {
                 InfoRow { label: "Captured from"; value: HistoryState.detail-source; }
                 InfoRow { label: "Destination"; value: HistoryState.detail-destination; }
                 InfoRow { label: "Saved to"; value: HistoryState.detail-folder; }
+                if HistoryState.detail-editable: InfoRow { label: "Annotations"; value: "Editable"; }
+                if HistoryState.detail-editable && flatten-row.armed != HistoryState.selected-id: HorizontalLayout {
+                    alignment: start;
+                    padding-top: 6px;
+                    SmallButton {
+                        label: "Flatten permanently";
+                        clicked => { flatten-row.armed = HistoryState.selected-id; }
+                    }
+                }
+                if HistoryState.detail-editable && flatten-row.armed == HistoryState.selected-id: VerticalLayout {
+                    padding-top: 6px;
+                    spacing: 6px;
+                    Text {
+                        text: "Annotations become part of the picture and can't be changed again.";
+                        color: Tokens.text3;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: 6px;
+                        SmallButton {
+                            label: "Flatten";
+                            clicked => {
+                                flatten-row.armed = -1;
+                                HistoryState.flatten(HistoryState.selected-id);
+                            }
+                        }
+                        SmallButton {
+                            label: "Cancel";
+                            clicked => { flatten-row.armed = -1; }
+                        }
+                    }
+                }
+                flatten-row := Rectangle {
+                    property <int> armed: -1;
+                    height: 0px;
+                }
+                if HistoryState.detail-link-stale: Text {
+                    text: "Edited since the last upload. The shared link still shows the earlier version.";
+                    color: Tokens.text3;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
             }
         }
     }

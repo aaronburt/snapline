@@ -454,6 +454,8 @@ export global HistoryState {
     in-out property <bool> detail-is-image: false;
     in-out property <bool> detail-owned: false;
     in-out property <bool> detail-missing: false;
+    in-out property <bool> detail-editable: false;
+    in-out property <bool> detail-link-stale: false;
     in-out property <string> detail-dimensions;
     in-out property <string> detail-size;
     in-out property <string> detail-duration;
@@ -490,6 +492,7 @@ export global HistoryState {
     callback preview-action(string);
     callback preview-toggle-play();
     callback annotate(int);
+    callback flatten(int);
     callback copy-image(int);
     callback show-in-folder(int);
     callback pin-capture(int);

@@ -1,9 +1,11 @@
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::Arc;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use thiserror::Error;
 
+use crate::annotate::Project;
 use crate::chord::Chord;
 use crate::ids::{DestId, WorkflowId};
 use crate::image::Image;
@@ -251,6 +253,7 @@ pub trait CapturePort {
         _annotate: bool,
     ) -> Result<Captured, WorkflowError> {
         Ok(Captured {
+            project: None,
             image: self.capture(kind)?,
             annotated: self.includes_annotation(kind),
             action: None,
@@ -265,6 +268,7 @@ pub trait CapturePort {
 
 pub struct Captured {
     pub image: Image,
+    pub project: Option<Arc<Project>>,
     pub annotated: bool,
     pub action: Option<crate::ports::OverlayAction>,
     pub source_app: Option<String>,
@@ -279,7 +283,7 @@ pub trait EffectsPort {
 }
 
 pub trait AnnotatePort {
-    fn annotate(&self, image: &Image) -> Result<Image, WorkflowError>;
+    fn annotate(&self, image: &Image) -> Result<(Image, Option<Arc<Project>>), WorkflowError>;
 }
 
 pub trait SavePort {

@@ -838,6 +838,8 @@ struct HistoryController {
     anchor_id: Option<i64>,
     focus_id: Option<i64>,
     shown_detail_id: Option<i64>,
+    edit_state: Option<(i64, bool, bool)>,
+    edit_state_requested: Option<i64>,
     pending_select: Option<i64>,
     filter_index: i32,
     query: String,
@@ -878,6 +880,8 @@ impl HistoryController {
             anchor_id: None,
             focus_id: None,
             shown_detail_id: None,
+            edit_state: None,
+            edit_state_requested: None,
             pending_select: None,
             filter_index: 0,
             query: String::new(),
@@ -1116,6 +1120,12 @@ impl HistoryController {
         s.set_detail_is_image(matches!(capture.kind, CaptureKindDto::Image));
         s.set_detail_owned(capture.owned);
         s.set_detail_missing(capture.missing);
+        let (editable, stale) = self
+            .edit_state
+            .filter(|(id, _, _)| *id == capture.id)
+            .map_or((false, false), |(_, editable, stale)| (editable, stale));
+        s.set_detail_editable(editable);
+        s.set_detail_link_stale(stale);
         s.set_detail_dimensions(match (capture.width, capture.height) {
             (Some(w), Some(h)) => format!("{w} × {h}").into(),
             _ => "—".into(),
@@ -1322,6 +1332,7 @@ impl HistoryHandle {
     }
 
     pub fn refresh_keep(&self, backend: &Backend) {
+        self.lock().edit_state_requested = None;
         self.fetch_page(backend, true);
     }
 
@@ -1514,7 +1525,63 @@ impl HistoryHandle {
         );
     }
 
+    pub fn load_edit_state(&self, backend: &Backend) {
+        let id = {
+            let mut ctrl = self.lock();
+            let selected = ctrl.single_selected().filter(|id| {
+                ctrl.items
+                    .iter()
+                    .any(|item| item.id == *id && matches!(item.kind, CaptureKindDto::Image))
+            });
+            if ctrl.edit_state_requested == selected {
+                return;
+            }
+            ctrl.edit_state_requested = selected;
+            selected
+        };
+        let Some(id) = id else {
+            return;
+        };
+        let handle = self.clone();
+        spawn_bg(
+            backend,
+            move |bg| bg.history_request(HistoryReq::EditState { id }),
+            move |_, result| {
+                if let Ok(HistoryResp::EditState {
+                    editable,
+                    changed_since_upload,
+                }) = result
+                {
+                    let mut ctrl = handle.lock();
+                    ctrl.edit_state = Some((id, editable, changed_since_upload));
+                    ctrl.sync_ui();
+                }
+            },
+        );
+    }
+
+    pub fn flatten(&self, backend: &Backend, id: i64) {
+        let handle = self.clone();
+        spawn_bg(
+            backend,
+            move |bg| bg.history_request(HistoryReq::Flatten { id }),
+            move |ui_bg, result| {
+                {
+                    let mut ctrl = handle.lock();
+                    match result {
+                        Ok(_) => ctrl.error_message.clear(),
+                        Err(error) => ctrl.error_message = format!("{error:#}"),
+                    }
+                    ctrl.edit_state_requested = None;
+                    ctrl.sync_ui();
+                }
+                handle.load_edit_state(&ui_bg);
+            },
+        );
+    }
+
     pub fn schedule_reload(&self, cache: &ThumbCache, backend: &Rc<Backend>) {
+        self.load_edit_state(backend);
         if !cache.queue_reload() {
             return;
         }
@@ -1925,6 +1992,7 @@ impl HistoryHandle {
                 };
                 if edited_id.is_some() {
                     handle.refresh_keep(&ui_bg);
+                    handle.load_edit_state(&ui_bg);
                     tools::refresh_history_choices(&weak, &ui_bg);
                 }
             },
@@ -2454,6 +2522,11 @@ pub fn wire(app: &SnaplineWindow, backend: Rc<Backend>, cache: Arc<ThumbCache>) 
     let (b, h) = (backend.clone(), handle.clone());
     s.on_annotate(move |id| {
         h.annotate(&b, i64::from(id));
+    });
+
+    let (b, h) = (backend.clone(), handle.clone());
+    s.on_flatten(move |id| {
+        h.flatten(&b, i64::from(id));
     });
 
     let (b, h) = (backend.clone(), handle.clone());

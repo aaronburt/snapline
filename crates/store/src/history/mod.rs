@@ -134,6 +134,16 @@ pub struct RecordedCapture {
     pub created: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NewRevision<'a> {
+    pub capture_id: CaptureId,
+    pub operation_id: &'a str,
+    pub bytes: i64,
+    pub width: i64,
+    pub height: i64,
+    pub created_at: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextJob {
     pub capture_id: CaptureId,

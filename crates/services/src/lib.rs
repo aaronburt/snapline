@@ -23,6 +23,7 @@ pub mod history;
 pub mod hotkeys;
 pub mod intake;
 pub mod job;
+pub mod projects;
 pub mod recording;
 pub mod saver;
 pub mod settings;

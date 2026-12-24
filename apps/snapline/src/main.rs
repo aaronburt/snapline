@@ -140,8 +140,12 @@ impl snapline_services::tools::combine::CombineHost for CombineHostImpl {
 struct EditorHostImpl;
 
 impl EditorHost for EditorHostImpl {
-    fn open(&self, image: snapline_core::image::Image) -> Result<EditorResult, ServiceError> {
-        let mut request = snapline_overlay::EditRequest::new(image);
+    fn open(
+        &self,
+        source: snapline_core::annotate::Project,
+        revisable: bool,
+    ) -> Result<EditorResult, ServiceError> {
+        let mut request = snapline_overlay::EditRequest::new(source, revisable);
         request.theme = if snapline_win::theme::is_light() {
             snapline_overlay::Theme::Light
         } else {
@@ -151,6 +155,7 @@ impl EditorHost for EditorHostImpl {
             Ok(result) => Ok(EditorResult {
                 action: result.action.map(editor_action),
                 image: result.image,
+                project: result.project,
             }),
             Err(snapline_overlay::OverlayError::Cancelled) => Ok(EditorResult::cancelled()),
             Err(error) => Err(ServiceError::Invalid(error.to_string())),
@@ -164,6 +169,7 @@ fn editor_action(action: snapline_overlay::OverlayAction) -> EditorAction {
         snapline_overlay::OverlayAction::Save => EditorAction::Save,
         snapline_overlay::OverlayAction::Pin => EditorAction::Pin,
         snapline_overlay::OverlayAction::Upload => EditorAction::Upload,
+        snapline_overlay::OverlayAction::SaveCopy => EditorAction::SaveCopy,
         snapline_overlay::OverlayAction::Record | snapline_overlay::OverlayAction::Gif => {
             EditorAction::Copy
         }

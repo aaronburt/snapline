@@ -2,12 +2,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
+use snapline_core::annotate::Project;
 use snapline_core::image::Image;
 use snapline_core::ports::Clipboard;
 use snapline_store::history::{CaptureKind, HistoryRepo};
 use snapline_store::settings::uploads::DestinationRef;
 
 use crate::dto::upload::UploadResp;
+use crate::projects;
 use crate::saver::{CaptureRequest, SaveOutcome};
 use crate::uploads::UploadService;
 use crate::{ServiceError, Services};
@@ -22,12 +24,14 @@ pub enum EditorAction {
     Save,
     Pin,
     Upload,
+    SaveCopy,
 }
 
 #[derive(Debug, Clone)]
 pub struct EditorResult {
     pub action: Option<EditorAction>,
     pub image: Option<Image>,
+    pub project: Option<Arc<Project>>,
 }
 
 impl EditorResult {
@@ -35,6 +39,7 @@ impl EditorResult {
         Self {
             action: None,
             image: None,
+            project: None,
         }
     }
 }
@@ -86,7 +91,7 @@ pub enum EditorClipboardContent {
 }
 
 pub trait EditorHost: Send + Sync {
-    fn open(&self, image: Image) -> Result<EditorResult, ServiceError>;
+    fn open(&self, source: Project, revisable: bool) -> Result<EditorResult, ServiceError>;
 }
 
 pub trait EditorFileDialog: Send + Sync {
@@ -98,7 +103,22 @@ pub trait EditorClipboardSource: Send + Sync {
 }
 
 pub trait EditorSaver: Send + Sync {
-    fn save(&self, image: Image, title: String) -> Result<SaveOutcome, ServiceError>;
+    fn save(
+        &self,
+        image: Image,
+        title: String,
+        project: Option<Arc<Project>>,
+    ) -> Result<SaveOutcome, ServiceError>;
+
+    fn revise(
+        &self,
+        _capture_id: i64,
+        image: Image,
+        title: String,
+        project: Option<Arc<Project>>,
+    ) -> Result<SaveOutcome, ServiceError> {
+        self.save(image, title, project)
+    }
 }
 
 pub trait EditorUploader: Send + Sync {
@@ -119,13 +139,28 @@ pub trait EditorPin: Send + Sync {
 }
 
 impl EditorSaver for crate::worker::Handle {
-    fn save(&self, image: Image, title: String) -> Result<SaveOutcome, ServiceError> {
-        self.save_capture(CaptureRequest::new(
-            image,
-            Some(String::from("Snapline")),
-            title,
-        ))
+    fn save(
+        &self,
+        image: Image,
+        title: String,
+        project: Option<Arc<Project>>,
+    ) -> Result<SaveOutcome, ServiceError> {
+        self.save_capture(editor_request(image, title, project))
     }
+
+    fn revise(
+        &self,
+        capture_id: i64,
+        image: Image,
+        title: String,
+        project: Option<Arc<Project>>,
+    ) -> Result<SaveOutcome, ServiceError> {
+        self.revise_capture(capture_id, editor_request(image, title, project))
+    }
+}
+
+fn editor_request(image: Image, title: String, project: Option<Arc<Project>>) -> CaptureRequest {
+    CaptureRequest::new(image, Some(String::from("Snapline")), title).with_project(project)
 }
 
 impl EditorUploader for UploadService {
@@ -180,15 +215,18 @@ pub fn install(ports: EditorPorts) -> Result<(), ServiceError> {
         .map_err(|_| ServiceError::Internal("The image editor is already available.".to_owned()))
 }
 
-pub fn annotate_image(image: &Image) -> Result<Image, snapline_core::workflow::WorkflowError> {
+pub fn annotate_image(
+    image: &Image,
+) -> Result<(Image, Option<Arc<Project>>), snapline_core::workflow::WorkflowError> {
     let ports = installed().ok_or(snapline_core::workflow::WorkflowError::NotAvailableYet)?;
     let result = ports
         .host
-        .open(image.clone())
+        .open(Project::plain(image.clone()), false)
         .map_err(|error| snapline_core::workflow::WorkflowError::Failed(error.to_string()))?;
-    result
+    let image = result
         .image
-        .ok_or(snapline_core::workflow::WorkflowError::Cancelled)
+        .ok_or(snapline_core::workflow::WorkflowError::Cancelled)?;
+    Ok((image, result.project))
 }
 
 fn installed() -> Option<Arc<EditorPorts>> {
@@ -221,8 +259,8 @@ impl EditorService {
 
     pub fn open_history(&self, capture_id: i64) -> Result<EditorOutcome, ServiceError> {
         self.ports()?;
-        let (image, title) = self.history_image(capture_id)?;
-        self.edit(image, title)
+        let (project, title) = self.history_project(capture_id)?;
+        self.edit(project, title, Some(capture_id))
     }
 
     pub fn open_file(&self) -> Result<EditorOutcome, ServiceError> {
@@ -231,12 +269,12 @@ impl EditorService {
             return Ok(EditorOutcome::cancelled());
         };
         let (image, title) = file_image(&path, self.services.codec()?)?;
-        self.edit(image, title)
+        self.edit(Project::plain(image), title, None)
     }
 
     pub fn open_clipboard(&self) -> Result<EditorOutcome, ServiceError> {
         let (image, title) = self.clipboard_image()?;
-        self.edit(image, title)
+        self.edit(Project::plain(image), title, None)
     }
 
     pub fn pin_available(&self) -> bool {
@@ -284,24 +322,61 @@ impl EditorService {
         }
     }
 
-    fn edit(&self, image: Image, title: String) -> Result<EditorOutcome, ServiceError> {
-        let result = self.ports()?.host.open(image)?;
+    fn history_project(&self, capture_id: i64) -> Result<(Project, String), ServiceError> {
+        let paths = self.services.paths()?;
+        if capture_id > 0 && paths.history_file.is_file() {
+            let repo = HistoryRepo::open_read(&paths.history_file).map_err(history_error)?;
+            let capture = repo.get(capture_id).map_err(history_error)?;
+            let operation_id = repo.operation_id(capture_id).map_err(history_error)?;
+            if let (Some(capture), Some(operation_id)) = (capture, operation_id) {
+                let kept = projects::load(
+                    &paths.projects_dir,
+                    &operation_id,
+                    Path::new(&capture.path),
+                    self.services.codec()?.as_ref(),
+                );
+                if let Some(project) = kept {
+                    return Ok((project, capture.name().to_owned()));
+                }
+            }
+        }
+        let (image, title) = self.history_image(capture_id)?;
+        Ok((Project::plain(image), title))
+    }
+
+    fn edit(
+        &self,
+        source: Project,
+        title: String,
+        capture_id: Option<i64>,
+    ) -> Result<EditorOutcome, ServiceError> {
+        let result = self.ports()?.host.open(source, capture_id.is_some())?;
         let Some(action) = result.action else {
             return Ok(EditorOutcome::cancelled());
         };
         let image = result.image.ok_or_else(|| {
             ServiceError::Internal("The editor did not return an image.".to_owned())
         })?;
-        self.apply(action, image, &title)
+        self.apply(action, image, result.project, &title, capture_id)
     }
 
     fn apply(
         &self,
         action: EditorAction,
         image: Image,
+        project: Option<Arc<Project>>,
         title: &str,
+        revising: Option<i64>,
     ) -> Result<EditorOutcome, ServiceError> {
         let ports = self.ports()?;
+        let store = |image: Image| match revising {
+            Some(capture_id) if action != EditorAction::SaveCopy => {
+                ports
+                    .saver
+                    .revise(capture_id, image, title.to_owned(), project.clone())
+            }
+            _ => ports.saver.save(image, title.to_owned(), project.clone()),
+        };
         match action {
             EditorAction::Copy => {
                 ports
@@ -314,12 +389,12 @@ impl EditorService {
                 ports.pin.pin(image)?;
                 Ok(EditorOutcome::performed(EditorAction::Pin))
             }
-            EditorAction::Save => {
-                let saved = ports.saver.save(image, title.to_owned())?;
-                Ok(saved_outcome(EditorAction::Save, saved)?)
+            EditorAction::Save | EditorAction::SaveCopy => {
+                let saved = store(image)?;
+                Ok(saved_outcome(action, saved)?)
             }
             EditorAction::Upload => {
-                let saved = ports.saver.save(image, title.to_owned())?;
+                let saved = store(image)?;
                 if saved.history_pending {
                     let destination = self.default_destination()?;
                     let (Some(operation_id), Some(path)) =
@@ -523,6 +598,7 @@ mod tests {
                 result: Mutex::new(EditorResult {
                     action: Some(action),
                     image: Some(image),
+                    project: None,
                 }),
             }
         }
@@ -538,7 +614,8 @@ mod tests {
     }
 
     impl EditorHost for FakeHost {
-        fn open(&self, image: Image) -> Result<EditorResult, ServiceError> {
+        fn open(&self, source: Project, _revisable: bool) -> Result<EditorResult, ServiceError> {
+            let image = source.base;
             self.calls
                 .lock()
                 .expect("calls")
@@ -601,7 +678,12 @@ mod tests {
     }
 
     impl EditorSaver for FakeSaver {
-        fn save(&self, image: Image, title: String) -> Result<SaveOutcome, ServiceError> {
+        fn save(
+            &self,
+            image: Image,
+            title: String,
+            _project: Option<Arc<Project>>,
+        ) -> Result<SaveOutcome, ServiceError> {
             self.calls
                 .lock()
                 .expect("calls")
