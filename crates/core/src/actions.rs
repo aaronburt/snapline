@@ -42,6 +42,7 @@ pub struct ActionDef {
 }
 
 pub const WORKFLOW_PREFIX: &str = "workflow:";
+pub const PAUSE_HOTKEYS: &str = "app_pause_hotkeys";
 
 pub const CATALOGUE: &[ActionDef] = &[
     ActionDef {
@@ -311,7 +312,7 @@ pub const CATALOGUE: &[ActionDef] = &[
         available_from_milestone: 1,
     },
     ActionDef {
-        id: "app_pause_hotkeys",
+        id: PAUSE_HOTKEYS,
         label: "Pause hotkeys",
         default_chord: None,
         group: "app",

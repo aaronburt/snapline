@@ -254,6 +254,7 @@ fn activation_handler(shell: Shell) -> snapline_linux::notify::ActivationHandler
 pub fn run_action(shell: &Shell, action: &str) {
     match action {
         "app_open" => return shell.open_main("/history"),
+        "tool_qr" => return shell.open_main("/tools?qr="),
         "app_settings" => return shell.open_main("/settings/general"),
         _ => {}
     }

@@ -36,6 +36,8 @@ export global SettingsState {
     in-out property <string> update-message;
     in-out property <bool> update-checking: false;
     in-out property <string> update-url;
+    in-out property <bool> update-installable: false;
+    in-out property <bool> update-installing: false;
     callback check-updates();
     callback open-update();
     in-out property <bool> launch-at-sign-in: true;
@@ -125,6 +127,7 @@ export global SettingsState {
     in-out property <[HotkeyRowData]> capture-hotkeys;
     in-out property <[HotkeyRowData]> recording-hotkeys;
     in-out property <[HotkeyRowData]> tool-hotkeys;
+    in-out property <[HotkeyRowData]> app-hotkeys;
     in-out property <bool> take-over-prtsc: true;
     in-out property <bool> warn-clashes: true;
     in-out property <string> prtsc-hint;

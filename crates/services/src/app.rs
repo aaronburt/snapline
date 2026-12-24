@@ -113,6 +113,7 @@ pub fn run(action: &ActionId, services: &Services) -> Result<(), ServiceError> {
         crate::shell_actions::OPEN_SAVE_FOLDER => {
             crate::shell_actions::run(action.as_str(), services)
         }
+        snapline_core::actions::PAUSE_HOTKEYS => services.hotkeys().toggle_paused(),
         _ => Err(ServiceError::NotYet),
     }
 }

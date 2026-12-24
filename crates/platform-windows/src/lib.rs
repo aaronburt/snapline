@@ -15,6 +15,7 @@ pub mod ffmpeg;
 pub mod gif_player;
 pub mod image_dialog;
 pub mod input;
+mod job;
 pub mod known_hosts;
 pub mod menu;
 pub mod monitors;

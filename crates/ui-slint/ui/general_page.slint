@@ -77,13 +77,14 @@ export component GeneralPage inherits VerticalLayout {
                         Text { text: SettingsState.update-message; color: Tokens.text3; font-size: 12px; wrap: word-wrap; horizontal-alignment: right; }
                     }
                     if SettingsState.update-url != "": Button {
-                        label: "Update available";
+                        label: SettingsState.update-installing ? "Installing..." : SettingsState.update-installable ? "Install update" : "Update available";
                         kind: "accent";
+                        disabled: SettingsState.update-installing;
                         clicked => { SettingsState.open-update(); }
                     }
                     Button {
                         label: SettingsState.update-checking ? "Checking..." : "Check updates";
-                        disabled: SettingsState.update-checking;
+                        disabled: SettingsState.update-checking || SettingsState.update-installing;
                         clicked => { SettingsState.check-updates(); }
                     }
                 }

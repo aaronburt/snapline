@@ -14,6 +14,7 @@ use snapline_core::recording::{RecordingEvent, RecordingMachine, RecordingState,
 
 use crate::AppEvent;
 
+use super::journal::Entry;
 use super::notices::mark_reported;
 use super::{
     remove_file, status_dto, AudioOptions, AudioSession, BorderHandle, BorderRequest,
@@ -53,6 +54,7 @@ pub(super) struct SessionPlan {
     pub(super) output: PathBuf,
     pub(super) converted: Option<PathBuf>,
     pub(super) recovery: PathBuf,
+    pub(super) journal: PathBuf,
     pub(super) settings: SessionSettings,
 }
 
@@ -166,6 +168,7 @@ impl Session {
                     )),
                     ok => ok,
                 };
+                journal_entry(&plan).remove(&plan.journal);
                 let _ = results.send(outcome);
             })
             .map_err(|error| RecordError::Invalid(error.to_string()))?;
@@ -194,6 +197,17 @@ impl Session {
             )),
         }
     }
+}
+
+fn journal_entry(plan: &SessionPlan) -> Entry {
+    Entry::new(
+        plan.kind,
+        &plan.output,
+        plan.converted.as_deref(),
+        plan.target.width(),
+        plan.target.height(),
+        plan.target.title(),
+    )
 }
 
 struct Callbacks {
@@ -275,6 +289,10 @@ impl Segments<'_> {
             })
             .map_err(|error| RecordError::Invalid(error.to_string()))?,
         };
+        let command = ffmpeg_args::crash_safe(
+            command,
+            self.ports.ffmpeg.supports_hybrid_mp4(&settings.ffmpeg),
+        );
         let process = self
             .ports
             .ffmpeg
@@ -353,7 +371,7 @@ impl Segments<'_> {
     }
 }
 
-fn sibling(path: &Path, label: &str) -> PathBuf {
+pub(super) fn sibling(path: &Path, label: &str) -> PathBuf {
     let extension = path
         .extension()
         .and_then(|extension| extension.to_str())
@@ -464,11 +482,11 @@ pub(super) fn finish_failed_session(
     error
 }
 
-fn has_content(path: &Path) -> bool {
+pub(super) fn has_content(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|meta| meta.len() > 0)
 }
 
-fn recover(path: &Path, folder: &Path) -> PathBuf {
+pub(super) fn recover(path: &Path, folder: &Path) -> PathBuf {
     let Some(name) = path.file_name() else {
         return path.to_path_buf();
     };
@@ -564,6 +582,8 @@ fn run_session(
         output_index,
         paths: Vec::new(),
     };
+    let mut entry = journal_entry(plan);
+    entry.write(&plan.journal);
     segments.start(&mut resources)?;
     transition(
         machine,
@@ -579,11 +599,12 @@ fn run_session(
         &mut resources,
         &mut segments,
         inbox,
-        plan.settings.limit_ms,
+        &mut entry,
     );
     let duration_ms = match ended {
         Ok(Ended::Stopped(duration_ms)) => duration_ms,
         Ok(Ended::Cancelled) => {
+            entry.remove(&plan.journal);
             resources.abort();
             segments.remove_parts();
             return discard(plan, ports, machine, status, &mut resources);
@@ -717,6 +738,7 @@ fn discard(
     status: &Arc<Mutex<RecordStatus>>,
     resources: &mut SessionResources,
 ) -> Result<SessionOutcome, RecordError> {
+    journal_entry(plan).remove(&plan.journal);
     resources.abort();
     remove_file(&plan.output);
     if let Some(converted) = &plan.converted {
@@ -739,8 +761,9 @@ fn record_until_stop(
     resources: &mut SessionResources,
     segments: &mut Segments<'_>,
     inbox: &Receiver<Command>,
-    limit_ms: Option<u64>,
+    entry: &mut Entry,
 ) -> Result<Ended, RecordError> {
+    let limit_ms = segments.plan.settings.limit_ms;
     let mut banked = 0;
     let mut since = Some(Instant::now());
     loop {
@@ -752,6 +775,10 @@ fn record_until_stop(
         let elapsed = banked + since.map_or(0, elapsed_millis);
         if machine.state() == RecordingState::Recording {
             let _ = machine.apply(RecordingEvent::Tick(elapsed));
+            if matches!(received, Err(RecvTimeoutError::Timeout)) {
+                entry.duration_ms = elapsed;
+                entry.write(&segments.plan.journal);
+            }
             if limit_ms.is_some_and(|limit| elapsed >= limit)
                 && matches!(received, Err(RecvTimeoutError::Timeout))
             {

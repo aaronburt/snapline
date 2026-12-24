@@ -86,6 +86,14 @@ pub trait Host: Send + Sync {
         Err("Opening links is not available here.".to_owned())
     }
 
+    fn can_install_updates(&self) -> bool {
+        false
+    }
+
+    fn install_update(&self, _installer: &Path) -> Result<(), String> {
+        Err("Installing updates is not available here.".to_owned())
+    }
+
     fn save_png(&self, _suggested_name: &str, _bytes: &[u8]) -> Result<Option<String>, String> {
         Err("Saving images is not available here.".to_owned())
     }

@@ -126,7 +126,43 @@ impl HotkeysService {
         if let Err(error) = self.sync_prtsc() {
             tracing::warn!(%error, "the PrtSc key setting could not be changed");
         }
-        self.compute(true)
+        self.compute(true)?;
+        self.resume_if_pause_key_is_gone()
+    }
+
+    pub fn toggle_paused(&self) -> Result<(), ServiceError> {
+        let paused = !self.runtime()?.paused;
+        self.set_paused(paused)?;
+        let own = self.runtime()?.notifier.clone();
+        if let Some(notifier) = own.or_else(|| self.services.notifier()) {
+            let body = if paused {
+                "Press the pause hotkey again to turn them back on."
+            } else {
+                "Your hotkeys work again."
+            };
+            let title = if paused {
+                "Hotkeys paused"
+            } else {
+                "Hotkeys resumed"
+            };
+            notifier.toast(Notice::new(title, body));
+        }
+        Ok(())
+    }
+
+    fn resume_if_pause_key_is_gone(&self) -> Result<(), ServiceError> {
+        let stranded = {
+            let runtime = self.runtime()?;
+            runtime.paused
+                && !runtime
+                    .bindings
+                    .iter()
+                    .any(|(owner, _)| owner.as_str() == actions::PAUSE_HOTKEYS)
+        };
+        if stranded {
+            self.set_paused(false)?;
+        }
+        Ok(())
     }
 
     pub fn on_resume(&self) -> Result<(), ServiceError> {
@@ -170,11 +206,12 @@ impl HotkeysService {
             (runtime.input.clone(), runtime.paused)
         };
         let external = match input {
-            Some(input) if paused => {
-                input.pause()?;
-                Vec::new()
+            Some(input) => {
+                if paused {
+                    input.pause()?;
+                }
+                input.rebind(plan.bind.clone())?
             }
-            Some(input) => input.rebind(plan.bind.clone())?,
             None => Vec::new(),
         };
         let failures: Vec<Chord> = external.iter().map(|blocked| blocked.chord).collect();
@@ -183,11 +220,13 @@ impl HotkeysService {
             let mut runtime = self.runtime()?;
             let changed = runtime.blocked != full.blocked;
             runtime.entries = entries;
-            runtime.bindings = if runtime.paused {
-                Vec::new()
-            } else {
-                full.bind.clone()
-            };
+            let paused = runtime.paused;
+            runtime.bindings = full
+                .bind
+                .iter()
+                .filter(|(owner, _)| !paused || owner.as_str() == actions::PAUSE_HOTKEYS)
+                .cloned()
+                .collect();
             runtime.blocked = full.blocked.clone();
             runtime.external = failures;
             runtime.labels = labels;
@@ -796,6 +835,47 @@ mod tests {
                 assert!(!paused);
                 assert!(!bindings.is_empty());
             }
+            other => panic!("unexpected response: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_pause_hotkey_stays_live_while_paused_and_toggles_back() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let input = Arc::new(FakeInput::default());
+        let services = services(directory.path()).with_hotkey_input(input);
+        services
+            .update_settings(&serde_json::json!({
+                "hotkeys": { "bindings": { "app_pause_hotkeys": "Ctrl+Alt+P" } }
+            }))
+            .expect("settings");
+        services.hotkeys().on_settings_changed().expect("refresh");
+        services.hotkeys().toggle_paused().expect("pause");
+        match services.hotkeys().handle(HotkeysReq::Get).expect("get") {
+            HotkeysResp::State {
+                paused, bindings, ..
+            } => {
+                assert!(paused);
+                assert_eq!(bindings.len(), 1);
+                assert_eq!(bindings[0].owner, "app_pause_hotkeys");
+            }
+            other => panic!("unexpected response: {other:?}"),
+        }
+        services.hotkeys().toggle_paused().expect("resume");
+        match services.hotkeys().handle(HotkeysReq::Get).expect("get") {
+            HotkeysResp::State { paused, .. } => assert!(!paused),
+            other => panic!("unexpected response: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn removing_the_pause_hotkey_while_paused_resumes() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let services = services(directory.path());
+        services.hotkeys().set_paused(true).expect("pause");
+        services.hotkeys().on_settings_changed().expect("refresh");
+        match services.hotkeys().handle(HotkeysReq::Get).expect("get") {
+            HotkeysResp::State { paused, .. } => assert!(!paused),
             other => panic!("unexpected response: {other:?}"),
         }
     }

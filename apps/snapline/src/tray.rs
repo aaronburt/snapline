@@ -70,7 +70,7 @@ fn capture_on_click(shell: &Shell) -> bool {
         .is_some_and(|settings| settings.general.tray_click_capture)
 }
 
-fn is_recording() -> bool {
+pub fn is_recording() -> bool {
     state().recording_seconds.is_some()
 }
 
@@ -200,6 +200,10 @@ pub fn set_recording(elapsed_seconds: Option<u64>) {
 const EXIT_ID: &str = "app_exit";
 
 pub fn request_exit(_shell: &Shell) {
+    exit();
+}
+
+pub fn exit() {
     static EXITING: AtomicBool = AtomicBool::new(false);
     if EXITING.swap(true, Ordering::SeqCst) {
         main_loop::quit();
@@ -215,6 +219,10 @@ pub fn run_action(shell: &Shell, action: &str) {
     }
     if action == "app_open" {
         shell.open_main("/history");
+        return;
+    }
+    if action == "tool_qr" {
+        shell.open_main("/tools?qr=");
         return;
     }
     if action == "app_settings" {

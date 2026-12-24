@@ -67,7 +67,7 @@ use snapline_upload::sftp::{HostKeyConfirmer, HostKeyPrompt, HostKeyState, HostK
 use snapline_win::audio::{AudioCapture, AudioRequest, PcmFormat};
 use snapline_win::capture::{CaptureBackend, CaptureOptions};
 use snapline_win::clipboard::Clipboard;
-use snapline_win::ffmpeg::{detect, RunningFfmpeg, StopOutcome};
+use snapline_win::ffmpeg::{detect, supports_hybrid_mp4, RunningFfmpeg, StopOutcome};
 use snapline_win::input::{InputEvent, InputHandle};
 use snapline_win::known_hosts::{HostKeyStatus, Store};
 use snapline_win::ports_impls::{SoundPlayer, ToastNotifier};
@@ -853,6 +853,10 @@ impl FfmpegRunner for RecordingFfmpegImpl {
         snapline_win::capture::dxgi::output_bounds()
     }
 
+    fn supports_hybrid_mp4(&self, ffmpeg: &std::path::Path) -> bool {
+        supports_hybrid_mp4(ffmpeg)
+    }
+
     fn best_encoder(&self, ffmpeg: &std::path::Path, format: VideoFormat) -> VideoEncoder {
         match detect(ffmpeg) {
             Ok(support) => support
@@ -1095,6 +1099,26 @@ fn recording_ports(shell: Shell, worker: worker::Handle) -> RecordingPorts {
     }
 }
 
+fn notify_recovery(recovery: &recording::Recovery, services: &Services) {
+    match recovery {
+        recording::Recovery::Saved(saved) => {
+            let thumbnail = services
+                .paths()
+                .ok()
+                .zip(saved.capture_id)
+                .map(|(paths, id)| paths.thumbs_dir.join(format!("{id}.webp")))
+                .filter(|path| path.is_file());
+            let mut notice = recording::recording_saved_notice(saved, thumbnail);
+            "Unfinished recording recovered".clone_into(&mut notice.title);
+            ToastNotifier.toast_rich(notice);
+        }
+        recording::Recovery::Kept { path, reason } => ToastNotifier.toast(Notice::new(
+            "Recording could not be recovered",
+            format!("{reason} The file was kept at {}.", path.display()),
+        )),
+    }
+}
+
 struct KnownHosts(Store);
 
 impl HostKeyStore for KnownHosts {
@@ -1198,6 +1222,9 @@ impl snapline_services::tools::highlighter::HighlighterPort for HighlighterImpl 
     }
 }
 
+static HOTKEY_DIALOG_OPEN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 fn forward_input(shell: &Shell, event: InputEvent) {
     match event {
         InputEvent::Action(action) => {
@@ -1207,7 +1234,15 @@ fn forward_input(shell: &Shell, event: InputEvent) {
             if slint_ui::start_screen_tool(&services, action.as_str()) {
                 return;
             }
-            let background = action.as_str().starts_with("workflow:");
+            if matches!(action.as_str(), "app_open" | "tool_qr") {
+                crate::tray::run_action(shell, action.as_str());
+                return;
+            }
+            let dialog = matches!(action.as_str(), "upload_file" | "tool_editor" | "tool_pin");
+            if dialog && HOTKEY_DIALOG_OPEN.swap(true, AtomicOrdering::SeqCst) {
+                return;
+            }
+            let background = dialog || action.as_str().starts_with("workflow:");
             let run = move || {
                 if let Err(error) =
                     snapline_services::actions::dispatch_notifying(&action, &services)
@@ -1215,6 +1250,9 @@ fn forward_input(shell: &Shell, event: InputEvent) {
                     if !matches!(error, ServiceError::NotYet) {
                         tracing::warn!(%action, %error, "hotkey action failed");
                     }
+                }
+                if dialog {
+                    HOTKEY_DIALOG_OPEN.store(false, AtomicOrdering::SeqCst);
                 }
             };
             if background {
@@ -1475,6 +1513,14 @@ fn main() -> anyhow::Result<()> {
         shell.clone(),
         worker_handle.clone(),
     ))?;
+    let recovery_services = services.clone();
+    if let Err(error) =
+        snapline_services::recording::recover_interrupted(&services, move |recovery| {
+            notify_recovery(recovery, &recovery_services);
+        })
+    {
+        tracing::warn!(%error, "interrupted recordings could not be recovered");
+    }
     services.hotkeys().on_settings_changed()?;
     let event_shell = shell.clone();
     std::thread::spawn(move || {
