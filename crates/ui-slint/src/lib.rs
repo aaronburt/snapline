@@ -108,7 +108,19 @@ const HOTKEY_ROWS: &[(&str, &str, &str, &str)] = &[
     ("tools", "tool_colour", "Colour picker", ""),
     ("tools", "tool_ruler", "Screen ruler", ""),
     ("tools", "tool_highlighter", "Mouse highlighter", ""),
+    ("tools", "tool_qr", "QR code", ""),
+    ("tools", "tool_editor", "Image editor", ""),
+    ("tools", "tool_pin", "Pin to screen", ""),
     ("tools", "upload_clipboard", "Upload from clipboard", ""),
+    ("tools", "upload_file", "Upload file", ""),
+    ("tools", "upload_copy_last_link", "Copy last link", ""),
+    ("app", "app_open", "Open SnapLine", ""),
+    (
+        "app",
+        "app_pause_hotkeys",
+        "Pause hotkeys",
+        "Press again to turn them back on",
+    ),
 ];
 
 const EXTERNAL_OFF: &str = "Off: another app is using this shortcut.";
@@ -162,6 +174,7 @@ pub(crate) fn hotkey_group_visible(group: &str, query: &str) -> bool {
         "capture" => "Capture",
         "recording" => "Recording",
         "tools" => "Tools",
+        "app" => "SnapLine",
         _ => "",
     };
     text_matches(heading, "", query)
@@ -607,7 +620,7 @@ fn hotkey_rows(
         }
         string_of(&settings["hotkeys"]["bindings"][owner])
     };
-    ["capture", "recording", "tools"]
+    ["capture", "recording", "tools", "app"]
         .iter()
         .map(|group| {
             HOTKEY_ROWS
@@ -684,6 +697,7 @@ pub(crate) fn reload(app: &Weak<SnaplineWindow>, backend: &Backend) -> Result<()
     s.set_capture_hotkeys(rows(0));
     s.set_recording_hotkeys(rows(1));
     s.set_tool_hotkeys(rows(2));
+    s.set_app_hotkeys(rows(3));
 
     let destinations: Vec<DestinationItem> = backend
         .destinations()?

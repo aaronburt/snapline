@@ -221,6 +221,10 @@ pub fn run_action(shell: &Shell, action: &str) {
         shell.open_main("/history");
         return;
     }
+    if action == "tool_qr" {
+        shell.open_main("/tools?qr=");
+        return;
+    }
     if action == "app_settings" {
         shell.open_main("/settings/general");
         return;

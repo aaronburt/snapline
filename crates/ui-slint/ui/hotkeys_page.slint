@@ -20,6 +20,11 @@ component HotkeyRowView inherits Rectangle {
         : root.data.owner == "tool_colour" ? Icons.palette
         : root.data.owner == "tool_highlighter" ? Icons.cursor
         : root.data.owner == "tool_ruler" ? Icons.ruler
+        : root.data.owner == "tool_qr" ? Icons.qr
+        : root.data.owner == "tool_editor" ? Icons.edit
+        : root.data.owner == "tool_pin" ? Icons.pin
+        : root.data.owner == "upload_file" ? Icons.upload
+        : root.data.owner == "upload_copy_last_link" ? Icons.link
         : root.data.owner == "upload_clipboard" ? Icons.clip : Icons.hotkeys;
     property <length> field-width: max(170px, min(354px, root.width * 0.46));
     min-height: 68px;
@@ -67,6 +72,7 @@ export component HotkeysPage inherits VerticalLayout {
     property <bool> capture-visible: SettingsState.hotkey-group-visible("capture", root.filter);
     property <bool> recording-visible: SettingsState.hotkey-group-visible("recording", root.filter);
     property <bool> tools-visible: SettingsState.hotkey-group-visible("tools", root.filter);
+    property <bool> app-visible: SettingsState.hotkey-group-visible("app", root.filter);
     property <bool> take-over-visible: SettingsState.text-matches("Take over the PrtSc key", "Stops Windows opening Snipping Tool when you press PrtSc", root.filter);
     property <bool> clash-visible: SettingsState.text-matches("Warn about clashes", "Tell me when another app already uses a hotkey", root.filter);
     property <bool> show-behaviour: SettingsState.text-matches("Behaviour", "", root.filter)
@@ -95,6 +101,15 @@ export component HotkeysPage inherits VerticalLayout {
     if tools-visible: Section {
         heading: "Tools";
         for row in SettingsState.tool-hotkeys: VerticalLayout {
+            if SettingsState.text-matches(row.label, row.description, root.filter): HotkeyRowView {
+                data: row;
+                chord-committed(owner, chord) => { SettingsState.update-chord(owner, chord); }
+            }
+        }
+    }
+    if app-visible: Section {
+        heading: "SnapLine";
+        for row in SettingsState.app-hotkeys: VerticalLayout {
             if SettingsState.text-matches(row.label, row.description, root.filter): HotkeyRowView {
                 data: row;
                 chord-committed(owner, chord) => { SettingsState.update-chord(owner, chord); }

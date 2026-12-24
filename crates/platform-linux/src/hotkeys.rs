@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use ashpd::desktop::global_shortcuts::{BindShortcutsOptions, GlobalShortcuts, NewShortcut};
 use ashpd::desktop::Session;
 use futures_util::StreamExt;
+use snapline_core::actions::PAUSE_HOTKEYS;
 use snapline_core::chord::{Chord, Modifiers};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -204,7 +205,7 @@ async fn listen(shared: Arc<Shared>, on_activated: ActivatedHandler) {
         }
     };
     while let Some(activated) = stream.next().await {
-        if shared.paused.load(Ordering::SeqCst) {
+        if shared.paused.load(Ordering::SeqCst) && activated.shortcut_id() != PAUSE_HOTKEYS {
             continue;
         }
         on_activated(activated.shortcut_id().to_owned());

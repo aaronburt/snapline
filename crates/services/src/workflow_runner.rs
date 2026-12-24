@@ -722,15 +722,10 @@ impl HotkeyGate {
 
 impl WorkflowGate for HotkeyGate {
     fn allows(&self, owner: &str) -> Result<bool, ServiceError> {
-        let HotkeysResp::State {
-            blocked, paused, ..
-        } = self.services.hotkeys().handle(HotkeysReq::Get)?
+        let HotkeysResp::State { blocked, .. } = self.services.hotkeys().handle(HotkeysReq::Get)?
         else {
             return Ok(false);
         };
-        if paused {
-            return Ok(false);
-        }
         Ok(!blocked.iter().any(|blocked| blocked.owner == owner))
     }
 }
@@ -1838,7 +1833,7 @@ mod tests {
     }
 
     #[test]
-    fn a_paused_hotkey_plan_skips_the_default_workflow() {
+    fn pausing_hotkeys_leaves_captures_from_the_window_working() {
         let directory = tempfile::tempdir().expect("temp");
         let services = services(directory.path()).with_hotkey_input(Arc::new(FakeInput {
             external: Vec::new(),
@@ -1860,8 +1855,8 @@ mod tests {
         let outcome = WorkflowRunner::new(&services, ports.ports())
             .run_action(&ActionId::new("capture_region"))
             .expect("run");
-        assert_eq!(outcome, RunOutcome::Skipped);
-        assert!(ports.entries().is_empty());
+        assert_ne!(outcome, RunOutcome::Skipped);
+        assert!(!ports.entries().is_empty());
     }
 
     #[test]

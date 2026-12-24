@@ -3,7 +3,7 @@ use std::ffi::c_void;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crossbeam_channel::{bounded, unbounded, Receiver, Sender, TryRecvError};
-use snapline_core::actions::ActionId;
+use snapline_core::actions::{ActionId, PAUSE_HOTKEYS};
 use snapline_core::chord::{Chord, Key, Modifiers};
 use snapline_core::hotkey_plan::{Blocked, Owner};
 use thiserror::Error;
@@ -314,11 +314,13 @@ fn drain(context: &Context) {
                 let mut state = state(context);
                 state.paused = true;
                 unregister(&mut state);
+                register(&mut state);
             }
             Ok(InputCmd::Resume) => {
                 let mut state = state(context);
                 if state.paused {
                     state.paused = false;
+                    unregister(&mut state);
                     register(&mut state);
                 }
             }
@@ -353,11 +355,12 @@ fn apply_entries(
     let mut state = state(context);
     unregister(&mut state);
     state.entries = bindings;
-    if state.paused {
-        return Ok(Vec::new());
-    }
+    let paused = state.paused;
     let mut blocked = Vec::new();
     for (index, (owner, chord)) in state.entries.clone().into_iter().enumerate() {
+        if !active(&owner, paused) {
+            continue;
+        }
         let id = i32::try_from(index + 1).map_err(|_| InputError::Start)?;
         let modifiers = hot_modifiers(&chord);
         let key = virtual_key(chord.key)?;
@@ -417,6 +420,9 @@ fn register(state: &mut BindState) {
     let entries = state.entries.clone();
     state.registered.clear();
     for (index, (owner, chord)) in entries.into_iter().enumerate() {
+        if !active(&owner, state.paused) {
+            continue;
+        }
         let Ok(id) = i32::try_from(index + 1) else {
             continue;
         };
@@ -428,6 +434,10 @@ fn register(state: &mut BindState) {
             state.registered.push(Registered { id, owner });
         }
     }
+}
+
+fn active(owner: &Owner, paused: bool) -> bool {
+    !paused || owner.as_str() == PAUSE_HOTKEYS
 }
 
 fn hot_modifiers(chord: &Chord) -> HOT_KEY_MODIFIERS {
