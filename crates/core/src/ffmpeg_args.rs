@@ -713,6 +713,39 @@ pub fn video_command(request: &VideoRequest) -> Result<FfmpegCommand, FfmpegArgs
     build(&request.ffmpeg, args)
 }
 
+pub fn crash_safe(mut command: FfmpegCommand, hybrid_mp4: bool) -> FfmpegCommand {
+    let Some(output) = command.args.pop() else {
+        return command;
+    };
+    let extension = Path::new(&output)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase);
+    let options: &[&str] = match extension.as_deref() {
+        Some("mp4") if hybrid_mp4 => &[
+            "-movflags",
+            "+hybrid_fragmented",
+            "-frag_duration",
+            "1000000",
+            "-flush_packets",
+            "1",
+        ],
+        Some("mp4") => &[
+            "-movflags",
+            "+frag_keyframe+empty_moov+default_base_moof",
+            "-frag_duration",
+            "1000000",
+            "-flush_packets",
+            "1",
+        ],
+        Some("mkv" | "webm") => &["-cluster_time_limit", "1000", "-flush_packets", "1"],
+        _ => &[],
+    };
+    command.args.extend(options.iter().map(|value| os(value)));
+    command.args.push(output);
+    command
+}
+
 pub fn gif_capture_command(request: &GifCaptureRequest) -> Result<FfmpegCommand, FfmpegArgsError> {
     let source = ddagrab_source(
         request.target,
@@ -1919,5 +1952,35 @@ mod tests {
         assert!(lossless.contains("-c copy"));
         assert!(args(request(true, "out.mp4")).contains("-c:v libx264"));
         assert!(args(request(false, "out.gif")).contains("paletteuse"));
+    }
+
+    #[test]
+    fn captures_are_written_so_a_crash_leaves_a_readable_file() {
+        let command = |output: &str| {
+            build(
+                Path::new(if cfg!(windows) {
+                    r"C:\Tools\ffmpeg.exe"
+                } else {
+                    "/opt/ffmpeg"
+                }),
+                vec![os("-y"), os(output)],
+            )
+            .expect("command")
+        };
+        let args = |output: &str, hybrid: bool| {
+            crash_safe(command(output), hybrid)
+                .args()
+                .iter()
+                .map(|value| value.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        assert_eq!(
+            args("a.mp4", true),
+            "-y -movflags +hybrid_fragmented -frag_duration 1000000 -flush_packets 1 a.mp4"
+        );
+        assert!(args("a.mp4", false).contains("empty_moov"));
+        assert!(args("a.mkv", true).contains("-cluster_time_limit 1000"));
+        assert_eq!(args("a.gif", true), "-y a.gif");
     }
 }
