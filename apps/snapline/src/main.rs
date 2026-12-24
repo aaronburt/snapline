@@ -1192,6 +1192,9 @@ impl snapline_services::tools::highlighter::HighlighterPort for HighlighterImpl 
     }
 }
 
+static HOTKEY_DIALOG_OPEN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 fn forward_input(shell: &Shell, event: InputEvent) {
     match event {
         InputEvent::Action(action) => {
@@ -1201,7 +1204,15 @@ fn forward_input(shell: &Shell, event: InputEvent) {
             if slint_ui::start_screen_tool(&services, action.as_str()) {
                 return;
             }
-            let background = action.as_str().starts_with("workflow:");
+            if matches!(action.as_str(), "app_open" | "tool_qr") {
+                crate::tray::run_action(shell, action.as_str());
+                return;
+            }
+            let dialog = matches!(action.as_str(), "upload_file" | "tool_editor" | "tool_pin");
+            if dialog && HOTKEY_DIALOG_OPEN.swap(true, AtomicOrdering::SeqCst) {
+                return;
+            }
+            let background = dialog || action.as_str().starts_with("workflow:");
             let run = move || {
                 if let Err(error) =
                     snapline_services::actions::dispatch_notifying(&action, &services)
@@ -1209,6 +1220,9 @@ fn forward_input(shell: &Shell, event: InputEvent) {
                     if !matches!(error, ServiceError::NotYet) {
                         tracing::warn!(%action, %error, "hotkey action failed");
                     }
+                }
+                if dialog {
+                    HOTKEY_DIALOG_OPEN.store(false, AtomicOrdering::SeqCst);
                 }
             };
             if background {
