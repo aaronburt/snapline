@@ -41,6 +41,9 @@ pub(crate) fn actions_for(
     }
     if !item.link.is_empty() {
         actions.push(("copy-link", "Copy link", "link"));
+        if is_web_link(&item.link) {
+            actions.push(("open-link", "Open link in browser", "open"));
+        }
     }
     if matches!(item.kind, CaptureKindDto::Video | CaptureKindDto::Gif) {
         actions.push(("trim", "Trim", "film"));
@@ -54,6 +57,10 @@ pub(crate) fn actions_for(
     };
     actions.push(("open", open, "open"));
     actions
+}
+
+fn is_web_link(link: &str) -> bool {
+    link.starts_with("https://") || link.starts_with("http://")
 }
 
 fn action_done(action: &str) -> &'static str {
@@ -282,6 +289,15 @@ impl PreviewHandle {
                 .copy_text(&item.link)
                 .map(|()| action_done(action).to_owned())
                 .map_err(|_| "The link could not be copied.".to_owned());
+            self.notify(current, outcome);
+            return;
+        }
+        if action == "open-link" {
+            let outcome = backend
+                .host()
+                .open_url(&item.link)
+                .map(|()| String::new())
+                .map_err(|_| "The link could not be opened.".to_owned());
             self.notify(current, outcome);
             return;
         }
@@ -626,13 +642,28 @@ mod tests {
     }
 
     #[test]
+    fn only_web_links_offer_open_in_browser() {
+        let mut shared = item(CaptureKindDto::Image);
+        shared.link = "ftp://example.test/a.png".into();
+        assert!(ids(&shared).contains(&"copy-link"));
+        assert!(!ids(&shared).contains(&"open-link"));
+    }
+
+    #[test]
     fn uploaded_captures_offer_the_link_and_borrowed_ones_no_file_copy() {
         let mut shared = item(CaptureKindDto::Gif);
         shared.link = "https://example.test/a.gif".into();
         shared.owned = false;
         assert_eq!(
             ids(&shared),
-            ["copy-link", "trim", "copy-path", "show-folder", "open"]
+            [
+                "copy-link",
+                "open-link",
+                "trim",
+                "copy-path",
+                "show-folder",
+                "open"
+            ]
         );
     }
 
