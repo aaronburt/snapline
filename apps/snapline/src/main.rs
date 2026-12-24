@@ -1338,6 +1338,12 @@ fn main() -> anyhow::Result<()> {
     })?;
     let worker_handle = worker.handle.clone();
     let worker_events = worker.events;
+    if let Err(error) = snapline_services::text_index::start(
+        services.clone(),
+        Arc::new(snapline_win::ocr::WindowsOcr),
+    ) {
+        tracing::warn!(%error, "screenshot text indexing could not be started");
+    }
     snapline_services::tools::auto_capture::install(Arc::new(worker_handle.clone()));
     snapline_services::tools::combine::install_host(Arc::new(CombineHostImpl {
         worker: worker_handle.clone(),

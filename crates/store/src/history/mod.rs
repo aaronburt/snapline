@@ -145,6 +145,14 @@ pub struct NewRevision<'a> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextJob {
+    pub capture_id: CaptureId,
+    pub revision: i64,
+    pub path: String,
+    pub requested: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Revision {
     pub capture_id: CaptureId,
     pub revision: i64,

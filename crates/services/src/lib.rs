@@ -30,6 +30,7 @@ pub mod settings;
 pub mod shell_actions;
 pub mod sxie;
 pub mod text_file;
+pub mod text_index;
 pub mod thumbs;
 pub mod tools;
 pub mod uninstall;

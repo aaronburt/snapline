@@ -1077,6 +1077,8 @@ mod tests {
         let capture = fixture.repo.get(id).expect("read").expect("capture");
         assert_eq!(capture.width, Some(12));
         assert_eq!(fixture.repo.revisions(id).expect("revisions").len(), 2);
+        let queued = fixture.repo.next_text_job().expect("read").expect("queued");
+        assert_eq!((queued.capture_id, queued.revision), (id, 2));
         let operation = fixture
             .repo
             .operation_id(id)

@@ -12,7 +12,7 @@ A lightweight Windows tray app for screenshots and screen recordings. Capture a 
 - Screenshots and recordings (video or GIF through FFmpeg)
 - Annotation tools
 - Uploads to S3-compatible storage, SFTP, FTP/FTPS, Dropbox, Google Drive, OneDrive, GitHub Gist and custom `.sxcu` destinations
-- Capture history, global hotkeys and a tray icon
+- Capture history with search by the text inside screenshots (Windows), global hotkeys and a tray icon
 
 Windows 10 or 11 (x64) only. Releases are on the GitHub releases page; the installer is not code signed, so SmartScreen may warn.
 
@@ -51,7 +51,7 @@ cargo clippy --workspace --all-targets
 
 ## Privacy
 
-Snapline does not track you. There is no telemetry, analytics or account, and nothing about you or how you use the app is collected. Captures, history and settings stay on your PC.
+Snapline does not track you. There is no telemetry, analytics or account, and nothing about you or how you use the app is collected. Captures, history and settings stay on your PC, and screenshot text is read on your PC by Windows.
 
 The app only touches the network when you ask it to:
 

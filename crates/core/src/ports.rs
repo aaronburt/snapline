@@ -108,6 +108,10 @@ pub enum OcrError {
 
 pub trait Ocr {
     fn recognise(&self, image: &Image, language: Option<&str>) -> Result<OcrText, OcrError>;
+
+    fn max_dimension(&self) -> u32 {
+        u32::MAX
+    }
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]

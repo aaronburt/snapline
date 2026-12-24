@@ -128,6 +128,9 @@ export global SettingsState {
     in-out property <bool> take-over-prtsc: true;
     in-out property <bool> warn-clashes: true;
     in-out property <string> prtsc-hint;
+    in-out property <bool> index-screenshot-text: true;
+    in-out property <bool> text-search-available: false;
+    in-out property <string> text-index-message;
 
     callback update-bool(string, bool);
     callback update-text(string, string);
@@ -136,6 +139,7 @@ export global SettingsState {
     callback update-chord(string, string);
     callback preview-name-requested(string);
     callback browse-folder();
+    callback index-existing-text();
     callback reset-ffmpeg();
     callback browse-ffmpeg();
     callback run-capture();
@@ -363,6 +367,7 @@ export struct HistoryCellData {
     id: int,
     name: string,
     meta: string,
+    excerpt: string,
     tag: string,
     thumb: image,
     has-thumb: bool,
