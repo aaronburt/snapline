@@ -44,7 +44,8 @@ export component GeneralPage inherits VerticalLayout {
         || folder-visible || subfolders-visible || format-visible || quality-visible;
 
     property <bool> preview-visible: SettingsState.text-matches("Preview on click", "Clicking an image, video or GIF in History opens a larger preview", root.filter);
-    property <bool> show-history: SettingsState.text-matches("History", "", root.filter) || preview-visible;
+    property <bool> search-text-visible: SettingsState.text-search-available && SettingsState.text-matches("Search screenshot text", "Read new screenshots on this PC so History search can find the words in them", root.filter);
+    property <bool> show-history: SettingsState.text-matches("History", "", root.filter) || preview-visible || search-text-visible;
 
     property <bool> naming-visible: SettingsState.text-matches("File naming", "Click a token to add it. Tokens are filled in at the moment of capture.", root.filter)
         || SettingsState.text-matches("Name pattern", "", root.filter)
@@ -125,6 +126,10 @@ export component GeneralPage inherits VerticalLayout {
         heading: "History";
         if preview-visible: Row { icon: Icons.image; title: "Preview on click"; description: "Clicking an image, video or GIF in History opens a larger preview";
             Toggle { label: "Preview on click"; checked: SettingsState.click-to-preview; toggled(v) => { SettingsState.update-bool("general.click_to_preview", v); } } }
+        if search-text-visible: Row { icon: Icons.search-plus; title: "Search screenshot text"; description: "Read new screenshots on this PC so History search can find the words in them";
+            Toggle { label: "Search screenshot text"; checked: SettingsState.index-screenshot-text; toggled(v) => { SettingsState.update-bool("general.index_screenshot_text", v); } } }
+        if search-text-visible: Row { icon: Icons.search-plus; title: "Older screenshots"; description: SettingsState.text-index-message == "" ? "Read the screenshots already in History" : SettingsState.text-index-message;
+            Button { label: "Read them now"; clicked => { SettingsState.index-existing-text(); } } }
     }
 
     if show-saving: Section {

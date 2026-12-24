@@ -137,7 +137,7 @@ component CaptureCell inherits Rectangle {
             Text { text: root.data.name; color: Tokens.text; font-size: 12px; font-weight: 500; overflow: elide; }
             HorizontalLayout {
                 spacing: 6px;
-                Text { text: root.data.meta; color: Tokens.text3; font-size: 11px; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+                Text { text: root.data.excerpt != "" ? root.data.excerpt : root.data.meta; color: Tokens.text3; font-size: 11px; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
                 Badge { label: root.data.badge; tone: root.data.badge-tone; }
             }
             if root.data.show-progress: Progress { value: root.data.progress; }
@@ -205,7 +205,8 @@ component ListRow inherits Rectangle {
                 spacing: 4px;
                 horizontal-stretch: 1;
                 Text { text: root.data.name; color: Tokens.text; font-size: 12px; overflow: elide; }
-                if root.compact: Text {
+                if root.data.excerpt != "": Text { text: root.data.excerpt; color: Tokens.text3; font-size: 11px; overflow: elide; }
+                if root.compact && root.data.excerpt == "": Text {
                     text: root.data.type-label + " · " + root.data.captured + (root.data.timed != "" ? " · " + root.data.timed : "") + (root.inline-size ? " · " + root.data.size : "");
                     color: Tokens.text3;
                     font-size: 11px;

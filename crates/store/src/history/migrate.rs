@@ -6,7 +6,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 
 use super::HistoryError;
 
-pub const CURRENT_VERSION: u32 = 6;
+pub const CURRENT_VERSION: u32 = 7;
 pub const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
 const MIGRATIONS: &[&str] = &[
@@ -16,6 +16,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0004_files.sql"),
     include_str!("../../migrations/0005_revisions.sql"),
     include_str!("../../migrations/0006_upload_jobs.sql"),
+    include_str!("../../migrations/0007_text_index.sql"),
 ];
 static MIGRATION_LOCK: Mutex<()> = Mutex::new(());
 

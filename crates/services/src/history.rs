@@ -95,9 +95,16 @@ impl HistoryService {
                         .map_err(read_error)?,
                     None => empty_page(),
                 };
-                Ok(HistoryResp::Search {
-                    page: page_dto(page, &paths),
-                })
+                let excerpts: Vec<Option<String>> = page
+                    .items
+                    .iter()
+                    .map(|capture| text_excerpt(capture, &text))
+                    .collect();
+                let mut page = page_dto(page, &paths);
+                for (item, excerpt) in page.items.iter_mut().zip(excerpts) {
+                    item.excerpt = excerpt;
+                }
+                Ok(HistoryResp::Search { page })
             }
             HistoryReq::Get { id } => {
                 let paths = self.paths()?;
@@ -123,6 +130,18 @@ impl HistoryService {
                         uploaded_this_week: stats.uploaded_this_week,
                     },
                 })
+            }
+            HistoryReq::IndexExisting => {
+                let paths = self.paths()?;
+                let queued = if paths.history_file.is_file() {
+                    HistoryRepo::open_write(&paths.history_file)
+                        .and_then(|repo| repo.queue_existing_text())
+                        .map_err(read_error)?
+                } else {
+                    0
+                };
+                crate::text_index::nudge();
+                Ok(HistoryResp::IndexExisting { queued })
             }
             HistoryReq::ConfirmDelete { id } => {
                 let paths = self.paths()?;
@@ -403,6 +422,45 @@ fn page_dto(page: StorePage, paths: &Paths) -> HistoryPage {
     }
 }
 
+const EXCERPT_LEAD: usize = 24;
+const EXCERPT_LENGTH: usize = 80;
+
+fn text_excerpt(capture: &Capture, query: &str) -> Option<String> {
+    let words: Vec<String> = query
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    let elsewhere = format!(
+        "{} {}",
+        capture.name(),
+        capture.source_app.as_deref().unwrap_or_default()
+    )
+    .to_lowercase();
+    if words.iter().all(|word| elsewhere.contains(word)) {
+        return None;
+    }
+    capture.ocr_text.as_deref()?.lines().find_map(|line| {
+        let characters: Vec<char> = line.trim().chars().collect();
+        let start = (0..characters.len()).find(|&index| {
+            let starts_word = index == 0 || !characters[index - 1].is_alphanumeric();
+            starts_word && {
+                let rest: String = characters[index..]
+                    .iter()
+                    .collect::<String>()
+                    .to_lowercase();
+                words.iter().any(|word| rest.starts_with(word))
+            }
+        })?;
+        let from = start.saturating_sub(EXCERPT_LEAD);
+        let to = characters.len().min(from + EXCERPT_LENGTH);
+        let body: String = characters[from..to].iter().collect();
+        let lead = if from > 0 { "…" } else { "" };
+        let tail = if to < characters.len() { "…" } else { "" };
+        Some(format!("{lead}{}{tail}", body.trim()))
+    })
+}
+
 fn capture_dto(capture: &Capture, paths: &Paths) -> CaptureDto {
     CaptureDto {
         id: capture.id,
@@ -441,6 +499,7 @@ fn capture_dto(capture: &Capture, paths: &Paths) -> CaptureDto {
             attempts: upload.attempts,
             updated_at: upload.updated_at,
         }),
+        excerpt: None,
     }
 }
 
@@ -1068,5 +1127,31 @@ mod tests {
             service.open_from_notification(9_999),
             Err(ServiceError::NotFound)
         ));
+    }
+
+    #[test]
+    fn an_excerpt_shows_the_line_that_matched_only_when_the_text_did() {
+        let capture = Capture {
+            id: 1,
+            kind: CaptureKind::Image,
+            origin: snapline_store::history::Origin::Capture,
+            owned: true,
+            path: "chrome_shot.png".to_owned(),
+            bytes: 1,
+            source_modified_ms: None,
+            width: None,
+            height: None,
+            duration_ms: None,
+            source_app: None,
+            created_at: 1,
+            ocr_text: Some("Welcome\nYour Invoice total is 42".to_owned()),
+            upload: None,
+        };
+        assert_eq!(
+            text_excerpt(&capture, "invo"),
+            Some("Your Invoice total is 42".to_owned())
+        );
+        assert_eq!(text_excerpt(&capture, "chrome"), None);
+        assert_eq!(text_excerpt(&capture, "voice"), None);
     }
 }

@@ -62,6 +62,7 @@ pub struct CaptureDto {
     pub created_at: i64,
     pub folder: String,
     pub upload: Option<UploadDto>,
+    pub excerpt: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,6 +109,7 @@ pub enum HistoryReq {
         id: i64,
     },
     Stats,
+    IndexExisting,
     ConfirmDelete {
         id: i64,
     },
@@ -147,6 +149,7 @@ pub enum HistoryResp {
     Search { page: HistoryPage },
     Get { capture: CaptureDto },
     Stats { stats: HistoryStats },
+    IndexExisting { queued: usize },
     ConfirmDelete { confirmed: bool },
     Delete { id: i64 },
     DeleteMany { removed: Vec<i64>, failed: usize },
