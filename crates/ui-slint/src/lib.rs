@@ -25,7 +25,7 @@ mod workflows_page;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use anyhow::{bail, Result};
@@ -41,6 +41,7 @@ pub use runner::{OpenFailed, UiHandle};
 use snapline_core::chord::{Chord, ChordError, Key, Modifiers};
 use snapline_services::dto::hotkeys::HotkeysResp;
 use snapline_services::dto::settings::SettingsDto;
+use snapline_upload::update::Installer;
 use uploads::{DestinationItem, KEEP_HISTORY, PROXY, RETRY, TIMEOUT};
 use workflows_page::{Editor, SharedEditor};
 
@@ -950,6 +951,40 @@ pub(crate) fn update_history_count(app: &Weak<SnaplineWindow>, backend: &Backend
     }
 }
 
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn install_update(
+    weak: Weak<SnaplineWindow>,
+    host: Arc<dyn Host>,
+    offered: Arc<Mutex<Option<Installer>>>,
+    wanted: Installer,
+) {
+    std::thread::spawn(move || {
+        let folder = std::env::temp_dir().join("snapline-update");
+        let result = std::panic::catch_unwind(|| {
+            snapline_upload::update::download(&wanted, &folder).map_err(|error| error.to_string())
+        })
+        .unwrap_or_else(|_| Err("The download failed unexpectedly.".to_owned()))
+        .and_then(|path| host.install_update(&path));
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let state = app.global::<SettingsState>();
+            match result {
+                Ok(()) => state.set_update_message("Closing to install...".into()),
+                Err(error) => {
+                    tracing::warn!("update install failed: {error}");
+                    state.set_update_installing(false);
+                    state.set_update_installable(false);
+                    *lock(&offered) = None;
+                    state.set_update_message(format!("Couldn't install: {error}").into());
+                }
+            }
+        });
+    });
+}
+
 pub fn create_window(backend: Rc<Backend>, dev_hooks: bool) -> Result<SnaplineWindow> {
     create_window_with_cache(backend, Arc::new(history::ThumbCache::default()), dev_hooks)
         .map(|(app, _)| app)
@@ -1214,17 +1249,23 @@ pub(crate) fn create_window_with_cache(
         );
     });
 
+    let installer: Arc<Mutex<Option<Installer>>> = Arc::default();
     let w = weak.clone();
+    let (found, b) = (installer.clone(), backend.clone());
     s.on_check_updates(move || {
         let Some(app) = w.upgrade() else { return };
         let state = app.global::<SettingsState>();
-        if state.get_update_checking() {
+        if state.get_update_checking() || state.get_update_installing() {
             return;
         }
         state.set_update_checking(true);
         state.set_update_message("".into());
         state.set_update_url("".into());
+        state.set_update_installable(false);
+        *lock(&found) = None;
         let w2 = w.clone();
+        let found = found.clone();
+        let can_install = b.host().can_install_updates();
         std::thread::spawn(move || {
             let result = std::panic::catch_unwind(|| {
                 snapline_upload::update::check(env!("CARGO_PKG_VERSION"))
@@ -1239,9 +1280,16 @@ pub(crate) fn create_window_with_cache(
                 let state = app.global::<SettingsState>();
                 state.set_update_checking(false);
                 match result {
-                    Ok(snapline_upload::update::UpdateStatus::Available { tag, url }) => {
+                    Ok(snapline_upload::update::UpdateStatus::Available {
+                        tag,
+                        url,
+                        installer,
+                    }) => {
                         state.set_update_message(format!("{tag} is available").into());
                         state.set_update_url(url.into());
+                        let installer = installer.filter(|_| can_install);
+                        state.set_update_installable(installer.is_some());
+                        *lock(&found) = installer;
                     }
                     Ok(snapline_upload::update::UpdateStatus::UpToDate) => {
                         state.set_update_message("You're up to date".into());
@@ -1260,7 +1308,17 @@ pub(crate) fn create_window_with_cache(
     let (b, w) = (backend.clone(), weak.clone());
     s.on_open_update(move || {
         let Some(app) = w.upgrade() else { return };
-        let url = app.global::<SettingsState>().get_update_url().to_string();
+        let state = app.global::<SettingsState>();
+        if state.get_update_installing() {
+            return;
+        }
+        if let Some(wanted) = lock(&installer).clone() {
+            state.set_update_installing(true);
+            state.set_update_message("Downloading the update...".into());
+            install_update(w.clone(), b.host().clone(), installer.clone(), wanted);
+            return;
+        }
+        let url = state.get_update_url().to_string();
         if let Err(error) = b.host().open_url(&url) {
             tracing::warn!("could not open the release page: {error}");
             app.global::<SettingsState>()

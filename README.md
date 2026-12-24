@@ -55,7 +55,7 @@ Snapline does not track you. There is no telemetry, analytics or account, and no
 
 The app only touches the network when you ask it to:
 
-- **Check updates** (the button on the General page) sends one request to GitHub's releases API. It never runs on its own, not even at startup. It downloads nothing; it compares the version and links to the release page. GitHub sees your IP address and the app version, as with any web request.
+- **Check updates** (the button on the General page) sends one request to GitHub's releases API. It never runs on its own, not even at startup. It compares the version and downloads nothing by itself. On an installed Windows copy, **Install update** then downloads that release's installer from GitHub, checks it against the SHA-256 digest GitHub publishes, runs it and closes SnapLine; other copies link to the release page. GitHub sees your IP address and the app version, as with any web request.
 - **Uploads** go only to the destinations you set up (S3-compatible storage, SFTP, FTP/FTPS, Dropbox, Google Drive, OneDrive, GitHub Gist, custom).
 - **Link shortener** is off by default. If you pick is.gd, v.gd, TinyURL or your own uploader, that service receives each uploaded file's link.
 - **Crash reports** are never sent automatically. After a crash, Snapline offers to open a prefilled GitHub issue in your browser, and nothing is sent until you press Submit. Your user name and personal paths are removed.

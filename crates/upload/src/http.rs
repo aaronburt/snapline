@@ -408,18 +408,29 @@ pub struct HttpClient {
 }
 
 const MAX_REDIRECTS: usize = 10;
+const LARGE_DOWNLOAD_BODY_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 impl HttpClient {
     pub fn new(timeout: HttpTimeout, proxy: ProxySetting) -> Result<Self, UploadError> {
         Self::build(Duration::from_secs(timeout.seconds()), proxy)
     }
 
+    pub fn for_large_download(proxy: ProxySetting) -> Result<Self, UploadError> {
+        Self::build_with_tls(
+            Duration::from_secs(HttpTimeout::ThirtySeconds.seconds()),
+            LARGE_DOWNLOAD_BODY_TIMEOUT,
+            proxy,
+            production_tls(),
+        )
+    }
+
     fn build(timeout: Duration, proxy: ProxySetting) -> Result<Self, UploadError> {
-        Self::build_with_tls(timeout, proxy, production_tls())
+        Self::build_with_tls(timeout, timeout, proxy, production_tls())
     }
 
     fn build_with_tls(
         timeout: Duration,
+        body_timeout: Duration,
         proxy: ProxySetting,
         tls: TlsConfig,
     ) -> Result<Self, UploadError> {
@@ -439,7 +450,7 @@ impl HttpClient {
             .timeout_send_request(Some(timeout))
             .timeout_send_body(Some(timeout + SEND_BODY_ALLOWANCE))
             .timeout_recv_response(Some(timeout))
-            .timeout_recv_body(Some(timeout))
+            .timeout_recv_body(Some(body_timeout))
             .tls_config(tls)
             .proxy(proxy)
             .build();
@@ -496,7 +507,7 @@ impl HttpClient {
 
     #[cfg(test)]
     fn with_tls(timeout: Duration, tls: TlsConfig) -> Self {
-        Self::build_with_tls(timeout, ProxySetting::None, tls).expect("test client")
+        Self::build_with_tls(timeout, timeout, ProxySetting::None, tls).expect("test client")
     }
 }
 
